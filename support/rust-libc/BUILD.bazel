@@ -9,9 +9,10 @@ bootstrap_sysroot(
     platform = "//platforms:x86_64-unknown-muffin-std-bootstrap",
 )
 
-# Reachable from generated @crates repos, which cannot see `@rust_libc` by its
-# apparent name (MODULE.bazel's memmap2 annotation). `manual` keeps `//...`
-# from compiling it for the host, where it does not build.
+# The generated @user_crates targets cannot see `@rust_libc` by its apparent name, so
+# they use this alias. The memmap2 and parking_lot_core annotations in
+# MODULE.bazel add it. `manual` keeps `//...` from a host build of it, because
+# it does not build for the host.
 alias(
     name = "libc",
     actual = "@rust_libc//:libc",

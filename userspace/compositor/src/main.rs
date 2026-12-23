@@ -4,8 +4,7 @@
 //! clients and reads their requests. The input thread reads all input
 //! devices through `libinput` into a ring buffer, and the forward thread
 //! sends the buffered events to the channel. The main thread owns the
-//! display and the windows. It draws and writes the responses. The escape
-//! key powers the machine off.
+//! display and the windows. It draws and writes the responses.
 //!
 //! The scene texture holds the desktop without the cursor. Each change to
 //! the screen copies the changed part of the scene to the scanout. Then it
@@ -36,7 +35,9 @@ use compositor_protocol::{
     FinishResponse, NewWindowRequest, NewWindowResponse, Request, Response, SOCKET_PATH,
     read_message, write_message,
 };
-use gfx::api::{CommandRecorder, GfxAllocator, GfxCompiler, GfxQueue, PipelineDesc, Rect};
+use gfx::api::{
+    BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxQueue, PipelineDesc, Rect,
+};
 use gfx::backend::virtio::tgsi::{
     GOURAUD_ATTRIBUTES, GOURAUD_FRAGMENT, GOURAUD_STRIDE, GOURAUD_VERTEX,
 };
@@ -47,7 +48,7 @@ use gfx::backend::virtio::{
 use gfx::error::GfxError;
 use kernel_abi::gfx::{BufferDesc, TextureDesc, TextureFormat};
 use kernel_abi::{PollEvents, PollFd};
-use libinput::{DeviceEvent, InputBuffer, InputDevices, KeyCode, KeyState};
+use libinput::{DeviceEvent, InputBuffer, InputDevices};
 use muffin_sys::{EINTR, Errno};
 
 const CURSOR_VERTEX_BYTES: usize = VERTEX_COUNT * GOURAUD_STRIDE;
@@ -131,6 +132,8 @@ impl Frame {
                 pixel_shader: &frag,
                 vertex_stride: GOURAUD_STRIDE,
                 vertex_attributes: &GOURAUD_ATTRIBUTES,
+                blend: BlendMode::Replace,
+                scissor: false,
             })
             .map_err(gfx_error)?;
 
@@ -687,13 +690,6 @@ impl Compositor {
                 self.clients.remove(&client);
             }
             Event::Input(batch) => {
-                let escape = libinput::Event::Key {
-                    code: KeyCode::ESC,
-                    state: KeyState::Pressed,
-                };
-                if batch.iter().any(|input| input.event == escape) {
-                    muffin_sys::poweroff();
-                }
                 let changes = self
                     .frame
                     .move_cursor(batch.into_iter().map(|input| input.event))?;

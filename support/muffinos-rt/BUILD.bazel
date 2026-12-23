@@ -16,7 +16,7 @@ rust_library(
     deps = [
         "//kernel/abi",
         "//userspace/libs/sys",
-        "@crates//libm",
+        "@user_crates//libm",
         "@rust_libc//:libc",
     ],
 )

@@ -25,6 +25,7 @@ The project is structured as a modular Bazel build with a kernel and userspace c
 - **ACPI support** - Power management and hardware discovery via ACPI tables
 - **ELF loader** - Dynamic ELF binary loading for userspace programs
 - **Userspace foundation** - Init process, a minimal C library (minilib) and the Rust standard library for userspace development
+- **egui GUI** - egui runs as a compositor client and draws through virgl. The shell uses egui.
 - **Stack unwinding** - Kernel panic backtraces for debugging
 
 ## POSIX Compliance

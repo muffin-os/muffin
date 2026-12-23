@@ -1,0 +1,30 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "egui_muffin",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    deps = [
+        "//kernel/abi",
+        "//userspace/compositor:cursor",
+        "//userspace/libs/gfx",
+        "//userspace/libs/input",
+        "@user_crates//egui",
+    ] + select({
+        # The window, the device reader and the painter build only for the
+        # muffin platform. The host test compiles the pure mappings.
+        "@platforms//os:none": [
+            "//userspace/libs/compositor-protocol",
+            "//userspace/libs/sys",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+rust_test(
+    name = "test",
+    crate = ":egui_muffin",
+    size = "small",
+)

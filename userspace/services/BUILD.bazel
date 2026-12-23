@@ -8,7 +8,7 @@ rust_binary(
     edition = "2024",
     platform = "//platforms:x86_64-unknown-muffin",
     deps = [
-        "@crates//rust-yaml",
-        "@crates//serde",
+        "@user_crates//rust-yaml",
+        "@user_crates//serde",
     ],
 )

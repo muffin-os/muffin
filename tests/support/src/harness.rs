@@ -252,19 +252,21 @@ impl KernelTest {
         }
     }
 
-    /// Boots and waits for the guest to power QEMU off by itself, without
-    /// parsing the `test-init` contract.
+    /// `run_until_poweroff` boots and waits for QEMU to exit, without parsing
+    /// the `test-init` contract.
     #[must_use]
     pub fn run_until_poweroff(self) -> Vec<String> {
         self.run_until_poweroff_observing(|_| Ok(()))
     }
 
     /// Does the same as [`Self::run_until_poweroff`], and also gives each
-    /// serial line to `observe`. Success is QEMU exiting with status 0 before
-    /// the deadline. Guest-initiated ACPI poweroff is the only way that
-    /// happens: a panic parks in a hlt loop (deadline), a triple fault
-    /// reboots (deadline). Panics on a `kernel panicked` line, on the
-    /// deadline, on a nonzero exit status, and when `observe` rejects a line.
+    /// serial line to `observe`. The run succeeds when QEMU exits with status 0
+    /// before the deadline. Only an ACPI poweroff that the guest starts or a QMP `quit`
+    /// from the test ([`crate::qmp::Qmp::quit`]) causes this exit. A panic
+    /// stops in a hlt loop and a triple fault reboots, so both reach the
+    /// deadline. The function panics on a
+    /// `kernel panicked` line, on the deadline, on a nonzero exit status, and
+    /// when `observe` rejects a line.
     #[must_use]
     pub fn run_until_poweroff_observing(
         &self,
@@ -281,7 +283,7 @@ impl KernelTest {
             if now >= deadline {
                 fail(
                     &mut child,
-                    "deadline expired before the guest powered off".to_owned(),
+                    "deadline expired before QEMU exited".to_owned(),
                 );
             }
             match rx.recv_timeout(deadline - now) {
@@ -302,7 +304,7 @@ impl KernelTest {
                 Err(RecvTimeoutError::Timeout) => {
                     fail(
                         &mut child,
-                        "deadline expired before the guest powered off".to_owned(),
+                        "deadline expired before QEMU exited".to_owned(),
                     );
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -314,7 +316,7 @@ impl KernelTest {
 
         assert!(
             status.success(),
-            "QEMU exited with {status}, expected a guest-initiated poweroff with status 0"
+            "QEMU exited with {status}, expected a poweroff or a QMP quit with status 0"
         );
 
         transcript

@@ -12,11 +12,11 @@ load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 # //tools/miri writes them into real manifests.
 
 def crate_label(package):
-    """Returns the @crates label for a Cargo package name."""
-    return "@crates//" + package
+    """Returns the @kernel_crates label for a Cargo package name."""
+    return "@kernel_crates//" + package
 
-# `deps` are sibling kernel crates named by their package name, `crates` are
-# external packages in @crates.
+# `deps` names sibling kernel crates by package name. `crates` names external
+# packages in @kernel_crates.
 KERNEL_CRATES = {
     "abi": struct(deps = [], crates = ["bitflags"]),
     "backtrace": struct(deps = [], crates = ["thiserror", "zerocopy"]),
@@ -115,16 +115,12 @@ def kernel_crate_closure(name):
 
     return sorted(closure)
 
-# The `[workspace.dependencies]` table the Miri shim writes into its synthesized
-# Cargo workspace. Versions and feature lists must stay in sync with the
-# crate.spec tags in MODULE.bazel. Nothing checks that automatically, and a
-# divergence means Miri validates different code than Bazel builds.
+# The Miri shim writes this `[workspace.dependencies]` table into its generated
+# Cargo workspace. Make the versions and feature lists the same as the
+# kernel_crates crate.spec tags in MODULE.bazel. No check finds a difference.
+# If they differ, Miri validates different code than Bazel builds.
 MIRI_WORKSPACE_DEPENDENCIES = """\
 acpi = "5.2"
-addr2line = { version = "0.26", default-features = false, features = [
-  "fallible-iterator",
-  "rustc-demangle",
-] }
 bitfield = "0.19"
 bitflags = "2.11"
 conquer-once = { version = "0.4", default-features = false }
@@ -145,14 +141,6 @@ thiserror = { version = "2.0", default-features = false }
 tracing = { version = "0.1", default-features = false, features = ["attributes"] }
 tracing-core = { version = "0.1", default-features = false }
 uart_16550 = "0.4"
-unwinding = { version = "0.2.10", default-features = false, features = [
-  "dwarf-expr",
-  "fde-custom",
-  "hide-trace",
-  "panic",
-  "personality",
-  "unwinder",
-] }
 virtio-drivers = "0.13"
 volatile = { version = "0.6", features = ["derive"] }
 x2apic = "0.5"

@@ -44,6 +44,7 @@ package(default_visibility = ["//visibility:public"])
     )
     for name, directory in {
         "compositor_smoke": "compositor-smoke",
+        "egui_demo_smoke": "egui-demo-smoke",
         "exit_code": "exit-code",
         "shell_smoke": "shell-smoke",
         "std_panic_exit": "std-panic-exit",
@@ -76,6 +77,17 @@ rust_binary(
     deps = [
         "//kernel/abi",
         "//userspace/libs/sys",
+    ],
+)
+
+rust_binary(
+    name = "gfx_egui_probe",
+    srcs = ["gfx-egui-probe/src/main.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//kernel/abi",
+        "//userspace/libs/gfx",
     ],
 )
 

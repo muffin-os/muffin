@@ -13,9 +13,9 @@ rust_stdlib_filegroup(
     srcs = ["//support/rust:core_sysroot"],
 )
 
-# rules_rust turns each file into `-L <dir>`, which is how unmodifiable @crates
-# targets resolve core/alloc/compiler_builtins without per-crate deps, and how
-# user binaries find std.
+# rules_rust turns each file into `-L <dir>`. As a result, the unmodifiable
+# crate_universe targets resolve core/alloc/compiler_builtins without per-crate
+# deps, and user binaries find std.
 rust_stdlib_filegroup(
     name = "muffin_std",
     srcs = [

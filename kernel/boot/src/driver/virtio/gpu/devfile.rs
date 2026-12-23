@@ -9,8 +9,8 @@ use core::ptr::NonNull;
 use core::slice;
 
 use kernel_abi::{
-    FbScreenInfo, GpuFenceInfo, GpuFlush, GpuImport, GpuInfo, GpuSetScanout, GpuTransfer,
-    GpuWaitFence, IoctlRequest, S_IFCHR,
+    FbScreenInfo, GpuFenceInfo, GpuFlush, GpuImport, GpuInfo, GpuRelease, GpuSetScanout,
+    GpuTransfer, GpuWaitFence, IoctlRequest, S_IFCHR,
 };
 use kernel_devfs::DevFile;
 use kernel_vfs::{
@@ -127,6 +127,7 @@ impl DevFile for FbDevFile {
             | IoctlRequest::GpuWaitFence
             | IoctlRequest::GpuSetScanout
             | IoctlRequest::GpuFlush
+            | IoctlRequest::GpuRelease
             | IoctlRequest::InputGetInfo
             | IoctlRequest::InputGetSupportedCodes => Err(IoctlError::NotSupported),
         }
@@ -175,7 +176,7 @@ impl Drop for GpuDevFile {
 fn ioctl_error(err: GpuError) -> IoctlError {
     match err {
         GpuError::No3d => IoctlError::NotSupported,
-        GpuError::DisplayOwned => IoctlError::Busy,
+        GpuError::DisplayOwned | GpuError::Shown => IoctlError::Busy,
         GpuError::InvalidArgument | GpuError::Device(_) | GpuError::Queue(_) => {
             IoctlError::InvalidArgument
         }
@@ -303,6 +304,14 @@ impl DevFile for GpuDevFile {
                 self.device
                     .lock()
                     .flush(self.context()?, flush)
+                    .map_err(ioctl_error)?;
+                Ok(0)
+            }
+            IoctlRequest::GpuRelease => {
+                let release = decode(arg, GpuRelease::from_bytes)?;
+                self.device
+                    .lock()
+                    .release_import(self.context()?, ResourceId::from_abi(release.resource))
                     .map_err(ioctl_error)?;
                 Ok(0)
             }

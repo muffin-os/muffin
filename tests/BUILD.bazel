@@ -8,6 +8,9 @@ limine_iso(
 
 _HELLO = "muffin says hi\n"
 
+# Fastbuild egui binaries are large. docs/egui-port.md gives their sizes.
+_EGUI_IMAGE_SIZE = "256M"
+
 # The kernel cmdline in limine.conf names `/bin/init`, so every disk puts
 # `test-init` there. `test-init` forks and execs every file in `/bin/tests` in
 # byte-wise sorted name order. The assertions index that order, so a disk that
@@ -431,8 +434,35 @@ ext2_image(
         "bin/compositor": "//userspace/compositor",
         "bin/shell": "//userspace/shell",
     },
-    # Three std debug binaries do not fit into the 64M default.
-    image_size = "128M",
+    image_size = _EGUI_IMAGE_SIZE,
+)
+
+ext2_image(
+    name = "egui_smoke_disk",
+    files = {
+        "bin/init": "//tests/bins:test_init",
+        "bin/tests/egui-smoke": "//userspace/egui-smoke",
+    },
+    image_size = _EGUI_IMAGE_SIZE,
+)
+
+ext2_image(
+    name = "gfx_egui_probe_disk",
+    files = {
+        "bin/init": "//tests/bins:test_init",
+        "bin/tests/gfx-egui-probe": "//tests/bins:gfx_egui_probe",
+    },
+)
+
+ext2_image(
+    name = "egui_demo_disk",
+    files = {
+        "bin/init": "//tests/bins:test_init",
+        "bin/tests/egui-demo-smoke": "//tests/bins:egui_demo_smoke",
+        "bin/compositor": "//userspace/compositor",
+        "bin/egui-demo": "//userspace/egui-demo",
+    },
+    image_size = _EGUI_IMAGE_SIZE,
 )
 
 # `services` is `/bin/init` here because it never exits. `off` powers the
@@ -497,6 +527,8 @@ ext2_image(
         "backtrace",
         "compositor",
         "cow_clone",
+        "egui_demo",
+        "egui_smoke",
         "event_waits",
         "exec_identity",
         "exit_codes",
@@ -508,6 +540,7 @@ ext2_image(
         "file_write",
         "floats",
         "fork",
+        "gfx_egui_probe",
         "gpu_nodes",
         "heap_bounds",
         "input_nodes",

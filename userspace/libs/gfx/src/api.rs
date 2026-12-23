@@ -50,6 +50,8 @@ pub enum AttributeFormat {
     F32x2,
     F32x3,
     F32x4,
+    /// The attribute has four `u8` channels that the shader reads as floats from 0.0 to 1.0.
+    Unorm8x4,
 }
 
 impl AttributeFormat {
@@ -61,6 +63,7 @@ impl AttributeFormat {
             Self::F32x2 => 8,
             Self::F32x3 => 12,
             Self::F32x4 => 16,
+            Self::Unorm8x4 => 4,
         }
     }
 }
@@ -70,6 +73,17 @@ impl AttributeFormat {
 pub struct VertexAttribute {
     pub offset: usize,
     pub format: AttributeFormat,
+}
+
+/// `BlendMode` sets how a draw combines the fragment color with the target color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlendMode {
+    /// The fragment color replaces the target color.
+    Replace,
+    /// The draw writes `color = src + dst * (1 - src.a)` and
+    /// `alpha = src.a * (1 - dst.a) + dst.a`. The mode is for colors with
+    /// premultiplied alpha.
+    PremultipliedAlpha,
 }
 
 /// Queries hardware capabilities and limits.
@@ -106,6 +120,9 @@ pub struct PipelineDesc<'a, S> {
     pub vertex_stride: usize,
     /// The layout of one vertex. Attribute `i` feeds shader input `i`.
     pub vertex_attributes: &'a [VertexAttribute],
+    pub blend: BlendMode,
+    /// When `true`, draws write only inside the scissor rectangle of the recorder.
+    pub scissor: bool,
 }
 
 /// Compiles shader programs and render state descriptions into

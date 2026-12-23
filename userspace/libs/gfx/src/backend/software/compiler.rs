@@ -1,5 +1,5 @@
 use super::ATTRIBUTE_BYTES;
-use crate::api::{GfxCompiler, PipelineDesc};
+use crate::api::{AttributeFormat, BlendMode, GfxCompiler, PipelineDesc};
 use crate::error::{GfxError, Result};
 
 /// A single shader stage as a Rust function pointer. The software backend
@@ -60,6 +60,14 @@ impl GfxCompiler for SoftCompiler {
         };
         if desc.vertex_stride == 0 || !desc.vertex_stride.is_multiple_of(ATTRIBUTE_BYTES) {
             return Err(GfxError::InvalidVertexStride);
+        }
+        // The rasterizer reads every vertex as `f32`s and writes without blend or scissor.
+        let unsupported_format = desc
+            .vertex_attributes
+            .iter()
+            .any(|attribute| attribute.format == AttributeFormat::Unorm8x4);
+        if desc.blend != BlendMode::Replace || desc.scissor || unsupported_format {
+            return Err(GfxError::UnsupportedState);
         }
         for attribute in desc.vertex_attributes {
             let end = attribute.offset.checked_add(attribute.format.byte_len());

@@ -22,7 +22,7 @@ The project uses a modular Bazel build:
 │   ├── boot/                   # //kernel/boot, the bootable ELF + kernel lib
 │   │   └── linker-x86_64.ld    # Custom linker script
 │   └── <subsystem>/            # //kernel/abi, //kernel/pci, ... crate kernel_<name>
-├── userspace/                  # init, compositor, compositor-demo, shell, minilib, libs/gfx, libs/input
+├── userspace/                  # init, compositor, compositor-demo, shell, egui-demo, egui-smoke, minilib, libs/gfx, libs/input, libs/egui_muffin
 ├── tests/                      # QEMU integration tests, test-kernel, test bins
 ├── platforms/                  # The x86_64-unknown-none target platform
 ├── bazel/                      # Crate graph, image rules, external BUILD files
@@ -101,13 +101,44 @@ The build process automatically:
 ### Updating External Crates
 
 External Rust dependencies are declared as `crate.spec` tags in `MODULE.bazel`.
-After editing them, repin the lock files:
+They go into one of two crate sets:
+
+- `@kernel_crates` is for the kernel and for the `no_std` libraries that the
+  kernel and userspace share (for example `//kernel/abi`). It is also for host
+  code that links a kernel library (for example `//tools/ksym`).
+- `@user_crates` is for all of userspace and for all other host code (for
+  example `//muffinos` and the tests).
+
+Cargo gives each crate in a set all the features that any user in the set asks
+for. A crate annotation cannot remove a feature. The kernel and userspace
+build for the same triple (the comment on the platform in
+`platforms/BUILD.bazel` tells why). If both sides use one set, userspace `std`
+features reach the `no_std` kernel. Give each spec and each annotation
+`repositories = ["kernel_crates"]` or `repositories = ["user_crates"]`. A tag
+without `repositories` goes into both sets. If both sides need a crate, write
+one spec in each set. Do not send the types of a crate from one set into code
+that uses the other set.
+
+If a crate needs a patch, patch it in the set of its users. Do not make a new
+set for it:
+
+- Use `crate.annotation` with `deps`, or `crate.annotation_select`, to add a
+  dependency edge that a missing `cfg` removes. For examples, see `memmap2` and
+  `parking_lot_core` in `MODULE.bazel`.
+- Use `crate.annotation` with `patches` for a small source change.
+- Use `override_target_lib` for a large port in this repository. For an example, see
+  `rust_libc` (`support/rust-libc`).
+
+After you edit the specs, repin the lock files:
 
 ```bash
 CARGO_BAZEL_REPIN=1 bazel mod deps
 ```
 
-Commit the resulting `bazel/Cargo.Bazel.lock` and `bazel/cargo-bazel-lock.json`.
+Commit the resulting `bazel/kernel.Cargo.Bazel.lock`,
+`bazel/kernel-cargo-bazel-lock.json`, `bazel/user.Cargo.Bazel.lock` and
+`bazel/user-cargo-bazel-lock.json`. To repin one set only, add
+`CARGO_BAZEL_REPIN_ONLY=kernel_crates` or `CARGO_BAZEL_REPIN_ONLY=user_crates`.
 
 ### IDE Support
 

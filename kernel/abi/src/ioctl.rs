@@ -1,6 +1,6 @@
 use crate::{
-    ENOTTY, Errno, GpuFenceInfo, GpuFlush, GpuImport, GpuInfo, GpuSetScanout, GpuTransfer,
-    GpuWaitFence, InputDeviceInfo, InputSupportedCodes,
+    ENOTTY, Errno, GpuFenceInfo, GpuFlush, GpuImport, GpuInfo, GpuRelease, GpuSetScanout,
+    GpuTransfer, GpuWaitFence, InputDeviceInfo, InputSupportedCodes,
 };
 
 /// A device control request, the typed form of the raw request number
@@ -28,11 +28,13 @@ pub enum IoctlRequest {
     InputGetInfo = 9,
     /// Fills the codes of one event type, see [`InputSupportedCodes`].
     InputGetSupportedCodes = 10,
+    /// This request ends the import of a resource. See [`GpuRelease`].
+    GpuRelease = 11,
 }
 
 impl IoctlRequest {
     /// All requests, in the order of their numbers.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::FbGetScreenInfo,
         Self::GpuGetInfo,
         Self::GpuImport,
@@ -43,6 +45,7 @@ impl IoctlRequest {
         Self::GpuFlush,
         Self::InputGetInfo,
         Self::InputGetSupportedCodes,
+        Self::GpuRelease,
     ];
 }
 
@@ -62,6 +65,7 @@ impl IoctlRequest {
             Self::GpuFlush => GpuFlush::SIZE,
             Self::InputGetInfo => InputDeviceInfo::SIZE,
             Self::InputGetSupportedCodes => InputSupportedCodes::SIZE,
+            Self::GpuRelease => GpuRelease::SIZE,
         }
     }
 
@@ -87,6 +91,7 @@ impl TryFrom<usize> for IoctlRequest {
             8 => Ok(Self::GpuFlush),
             9 => Ok(Self::InputGetInfo),
             10 => Ok(Self::InputGetSupportedCodes),
+            11 => Ok(Self::GpuRelease),
             _ => Err(ENOTTY),
         }
     }

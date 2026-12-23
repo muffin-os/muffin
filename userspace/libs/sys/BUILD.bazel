@@ -1,5 +1,4 @@
 load("@rules_rust//rust:defs.bzl", "rust_library")
-load("//bazel:kernel_crates.bzl", "crate_label")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -10,6 +9,6 @@ rust_library(
     edition = "2024",
     deps = [
         "//kernel/abi",
-        crate_label("linked_list_allocator"),
+        "@user_crates//linked_list_allocator",
     ],
 )

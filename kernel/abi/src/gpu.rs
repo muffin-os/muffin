@@ -286,3 +286,27 @@ impl GpuFlush {
         })
     }
 }
+
+/// The `GpuRelease` request ends the import of a resource by the calling
+/// context. The device destroys the resource when no context imports it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GpuRelease {
+    pub resource: u32,
+}
+
+impl GpuRelease {
+    pub const SIZE: usize = size_of::<Self>();
+
+    #[must_use]
+    pub fn to_bytes(self) -> [u8; Self::SIZE] {
+        self.resource.to_ne_bytes()
+    }
+
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; Self::SIZE]) -> Option<Self> {
+        Some(Self {
+            resource: u32::from_ne_bytes(bytes),
+        })
+    }
+}

@@ -11,7 +11,9 @@ use compositor_protocol::{
     DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewWindowRequest,
     NewWindowResponse, Request, Response, call, connect,
 };
-use gfx::api::{CommandRecorder, GfxAllocator, GfxCompiler, GfxFence, GfxQueue, PipelineDesc};
+use gfx::api::{
+    BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxFence, GfxQueue, PipelineDesc,
+};
 use gfx::backend::virtio::tgsi::{
     GOURAUD_ATTRIBUTES, GOURAUD_FRAGMENT, GOURAUD_STRIDE, GOURAUD_VERTEX,
 };
@@ -111,6 +113,8 @@ impl Circle {
                 pixel_shader: &frag,
                 vertex_stride: GOURAUD_STRIDE,
                 vertex_attributes: &GOURAUD_ATTRIBUTES,
+                blend: BlendMode::Replace,
+                scissor: false,
             })
             .map_err(gfx_error)?;
         let vertices = backend

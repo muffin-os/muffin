@@ -8,8 +8,8 @@ rust_binary(
     edition = "2024",
     deps = [
         "//kernel/backtrace",
-        "@crates//elf",
-        "@crates//rustc-demangle",
-        "@crates//zerocopy",
+        "@kernel_crates//elf",
+        "@kernel_crates//rustc-demangle",
+        "@kernel_crates//zerocopy",
     ],
 )

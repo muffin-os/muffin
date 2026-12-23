@@ -1,5 +1,4 @@
 load("@rules_rust//rust:defs.bzl", "rust_library")
-load("//bazel:kernel_crates.bzl", "crate_label")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -9,9 +8,9 @@ rust_library(
     edition = "2024",
     deps = [
         "//userspace/libs/sys",
-        crate_label("addr2line"),
-        crate_label("elf"),
-        crate_label("rustc-demangle"),
-        crate_label("unwinding"),
+        "@user_crates//addr2line",
+        "@user_crates//elf",
+        "@user_crates//rustc-demangle",
+        "@user_crates//unwinding",
     ],
 )

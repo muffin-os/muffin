@@ -7,12 +7,16 @@ pub const BACKSPACE: char = '\u{8}';
 /// The character that [`Keyboard::apply`] gives for the Tab key.
 pub const TAB: char = '\t';
 
-/// The state of a keyboard with the US layout. It tracks the Shift keys and
-/// Caps Lock, and turns key presses into characters.
+/// `Keyboard` holds the state of a keyboard with the US layout. It tracks the Shift, Ctrl and
+/// Alt keys and Caps Lock, and turns key presses into characters.
 #[derive(Debug, Default, Clone)]
 pub struct Keyboard {
     is_left_shift_down: bool,
     is_right_shift_down: bool,
+    is_left_ctrl_down: bool,
+    is_right_ctrl_down: bool,
+    is_left_alt_down: bool,
+    is_right_alt_down: bool,
     is_caps_lock_on: bool,
 }
 
@@ -41,6 +45,10 @@ impl Keyboard {
         match code {
             KeyCode::LEFT_SHIFT => self.is_left_shift_down = is_down,
             KeyCode::RIGHT_SHIFT => self.is_right_shift_down = is_down,
+            KeyCode::LEFT_CTRL => self.is_left_ctrl_down = is_down,
+            KeyCode::RIGHT_CTRL => self.is_right_ctrl_down = is_down,
+            KeyCode::LEFT_ALT => self.is_left_alt_down = is_down,
+            KeyCode::RIGHT_ALT => self.is_right_alt_down = is_down,
             KeyCode::CAPS_LOCK if state == KeyState::Pressed => {
                 self.is_caps_lock_on = !self.is_caps_lock_on;
             }
@@ -52,6 +60,14 @@ impl Keyboard {
 
     pub fn is_shift_down(&self) -> bool {
         self.is_left_shift_down || self.is_right_shift_down
+    }
+
+    pub fn is_ctrl_down(&self) -> bool {
+        self.is_left_ctrl_down || self.is_right_ctrl_down
+    }
+
+    pub fn is_alt_down(&self) -> bool {
+        self.is_left_alt_down || self.is_right_alt_down
     }
 
     pub fn is_caps_lock_on(&self) -> bool {
@@ -165,5 +181,17 @@ mod tests {
             keyboard.apply(key(KeyCode::BACKSPACE, KeyState::Released)),
             None
         );
+    }
+
+    #[test]
+    fn ctrl_and_alt_track_both_keys_and_type_nothing() {
+        let mut keyboard = Keyboard::new();
+        assert_eq!(press(&mut keyboard, KeyCode::LEFT_CTRL), None);
+        assert_eq!(press(&mut keyboard, KeyCode::RIGHT_ALT), None);
+        assert!(keyboard.is_ctrl_down() && keyboard.is_alt_down());
+
+        keyboard.apply(key(KeyCode::LEFT_CTRL, KeyState::Released));
+        keyboard.apply(key(KeyCode::RIGHT_ALT, KeyState::Released));
+        assert!(!keyboard.is_ctrl_down() && !keyboard.is_alt_down());
     }
 }

@@ -68,7 +68,156 @@ RUST_TRIPLES = [
     "x86_64-unknown-none",
 ]
 
-crate.spec(package = "acpi", version = "5.2")
+# The specs go into two crate sets, kernel_crates and user_crates.
+# CONTRIBUTING.md ("Updating External Crates") gives the rule and the reason.
+
+crate.spec(
+    package = "acpi",
+    repositories = ["kernel_crates"],
+    version = "5.2",
+)
+crate.spec(
+    package = "bitfield",
+    repositories = ["kernel_crates"],
+    version = "0.19",
+)
+crate.spec(
+    package = "bitflags",
+    repositories = ["kernel_crates"],
+    version = "2.11",
+)
+crate.spec(
+    default_features = False,
+    package = "conquer-once",
+    repositories = ["kernel_crates"],
+    version = "0.4",
+)
+crate.spec(
+    default_features = False,
+    features = ["alloc"],
+    package = "cordyceps",
+    repositories = ["kernel_crates"],
+    version = "0.3",
+)
+crate.spec(
+    default_features = False,
+    features = ["nightly"],
+    package = "elf",
+    repositories = ["kernel_crates"],
+    version = "0.7",
+)
+crate.spec(
+    default_features = False,
+    features = ["use_alloc"],
+    package = "itertools",
+    repositories = ["kernel_crates"],
+    version = "0.14.0",
+)
+crate.spec(
+    default_features = False,
+    features = ["alloc"],
+    package = "jiff",
+    repositories = ["kernel_crates"],
+    version = "0.2",
+)
+crate.spec(
+    package = "limine",
+    repositories = ["kernel_crates"],
+    version = "0.5",
+)
+crate.spec(
+    package = "linked_list_allocator",
+    repositories = ["kernel_crates"],
+    version = "0.10",
+)
+crate.spec(
+    package = "linkme",
+    repositories = ["kernel_crates"],
+    version = "0.3",
+)
+crate.spec(
+    package = "raw-cpuid",
+    repositories = ["kernel_crates"],
+    version = "11",
+)
+crate.spec(
+    package = "rustc-demangle",
+    repositories = ["kernel_crates"],
+    version = "0.1",
+)
+crate.spec(
+    default_features = False,
+    package = "sha3",
+    repositories = ["kernel_crates"],
+    version = "0.11.0-rc.8",
+)
+crate.spec(
+    package = "spin",
+    repositories = ["kernel_crates"],
+    version = "0.10",
+)
+crate.spec(
+    default_features = False,
+    package = "thiserror",
+    repositories = ["kernel_crates"],
+    version = "2.0",
+)
+crate.spec(
+    default_features = False,
+    features = ["attributes"],
+    package = "tracing",
+    repositories = ["kernel_crates"],
+    version = "0.1",
+)
+crate.spec(
+    default_features = False,
+    package = "tracing-core",
+    repositories = ["kernel_crates"],
+    version = "0.1",
+)
+crate.spec(
+    package = "uart_16550",
+    repositories = ["kernel_crates"],
+    version = "0.4",
+)
+crate.spec(
+    package = "virtio-drivers",
+    repositories = ["kernel_crates"],
+    version = "0.13",
+)
+crate.spec(
+    features = ["derive"],
+    package = "volatile",
+    repositories = ["kernel_crates"],
+    version = "0.6",
+)
+crate.spec(
+    package = "x2apic",
+    repositories = ["kernel_crates"],
+    version = "0.5",
+)
+crate.spec(
+    package = "x86_64",
+    repositories = ["kernel_crates"],
+    version = "0.15",
+)
+crate.spec(
+    features = [
+        "alloc",
+        "derive",
+    ],
+    package = "zerocopy",
+    repositories = ["kernel_crates"],
+    version = "0.9.0-alpha.0",
+)
+crate.from_specs(
+    name = "kernel_crates",
+    cargo_lockfile = "//bazel:kernel.Cargo.Bazel.lock",
+    lockfile = "//bazel:kernel-cargo-bazel-lock.json",
+    supported_platform_triples = RUST_TRIPLES,
+)
+use_repo(crate, "kernel_crates")
+
 crate.spec(
     default_features = False,
     features = [
@@ -76,98 +225,68 @@ crate.spec(
         "rustc-demangle",
     ],
     package = "addr2line",
+    repositories = ["user_crates"],
     version = "0.26",
 )
-crate.spec(package = "bitfield", version = "0.19")
-crate.spec(package = "bitflags", version = "2.11")
 crate.spec(
     features = ["derive"],
     package = "clap",
+    repositories = ["user_crates"],
     version = "4.5",
 )
 crate.spec(
     default_features = False,
-    package = "conquer-once",
-    version = "0.4",
-)
-crate.spec(
-    default_features = False,
-    features = ["alloc"],
-    package = "cordyceps",
-    version = "0.3",
+    features = ["default_fonts"],
+    package = "egui",
+    repositories = ["user_crates"],
+    version = "0.37",
 )
 crate.spec(
     default_features = False,
     features = ["nightly"],
     package = "elf",
+    repositories = ["user_crates"],
     version = "0.7",
 )
 crate.spec(
-    default_features = False,
-    package = "font8x8",
-    version = "0.3",
-)
-crate.spec(
-    default_features = False,
-    features = ["use_alloc"],
-    package = "itertools",
-    version = "0.14.0",
-)
-crate.spec(
-    default_features = False,
-    features = ["alloc"],
-    package = "jiff",
+    package = "libm",
+    repositories = ["user_crates"],
     version = "0.2",
 )
-crate.spec(package = "libm", version = "0.2")
-crate.spec(package = "limine", version = "0.5")
-crate.spec(package = "linked_list_allocator", version = "0.10")
-crate.spec(package = "linkme", version = "0.3")
-crate.spec(package = "raw-cpuid", version = "11")
+crate.spec(
+    package = "linked_list_allocator",
+    repositories = ["user_crates"],
+    version = "0.10",
+)
 crate.spec(
     features = ["serde"],
     package = "rust-yaml",
+    repositories = ["user_crates"],
     version = "1.1",
 )
-
-# crate_universe only resolves `[target.'cfg(unix)'.dependencies]` for the
-# triples it knows, and muffin is not one of them, so memmap2 loses its libc
-# edge. The sysroot's libc rlib is not in the extern prelude, hence an explicit
-# dependency on the same patched crate.
-crate.annotation(
-    crate = "memmap2",
-    deps = ["@@//support/rust-libc:libc"],
+crate.spec(
+    package = "rustc-demangle",
+    repositories = ["user_crates"],
+    version = "0.1",
 )
-crate.spec(package = "rustc-demangle", version = "0.1")
 crate.spec(
     features = ["derive"],
     package = "serde",
+    repositories = ["user_crates"],
     version = "1.0",
 )
-crate.spec(package = "serde_json", version = "1.0")
 crate.spec(
-    default_features = False,
-    package = "sha3",
-    version = "0.11.0-rc.8",
+    package = "serde_json",
+    repositories = ["user_crates"],
+    version = "1.0",
 )
-crate.spec(package = "spin", version = "0.10")
-crate.spec(
-    default_features = False,
-    package = "thiserror",
-    version = "2.0",
-)
-crate.spec(
-    default_features = False,
-    features = ["attributes"],
-    package = "tracing",
-    version = "0.1",
-)
-crate.spec(
-    default_features = False,
-    package = "tracing-core",
-    version = "0.1",
-)
-crate.spec(package = "uart_16550", version = "0.4")
+
+# unwinding 0.2.11 calls `core::intrinsics::abort_immediate`, the new name of
+# `core::intrinsics::abort` (upstream commit
+# https://github.com/nbdd0121/unwinding/commit/afb810fb2d65eb69b5e31d59386e68fb2b12d9f3).
+# The pinned nightly in `rust.toolchain` above has only the old name.
+# A nightly with the new name does not build 0.2.10. When you change the pin
+# to such a nightly, remove the `=`.
 crate.spec(
     default_features = False,
     features = [
@@ -179,32 +298,36 @@ crate.spec(
         "unwinder",
     ],
     package = "unwinding",
-    version = "0.2.10",
-)
-crate.spec(package = "virtio-drivers", version = "0.13")
-crate.spec(
-    features = ["derive"],
-    package = "volatile",
-    version = "0.6",
-)
-crate.spec(package = "x2apic", version = "0.5")
-crate.spec(package = "x86_64", version = "0.15")
-crate.spec(
-    features = [
-        "alloc",
-        "derive",
-    ],
-    package = "zerocopy",
-    version = "0.9.0-alpha.0",
+    repositories = ["user_crates"],
+    version = "=0.2.10",
 )
 
+# crate_universe resolves `[target.'cfg(unix)'.dependencies]` only for the
+# triples that it knows. muffin is not one of them, so memmap2 (through
+# rust-yaml) loses its libc edge. The libc rlib of the sysroot is not in the
+# extern prelude, so memmap2 gets an explicit dependency on the same patched crate.
+crate.annotation(
+    crate = "memmap2",
+    repositories = ["user_crates"],
+    deps = ["@@//support/rust-libc:libc"],
+)
+
+# parking_lot_core (through egui) has the same cfg(unix) libc gap as memmap2.
+# Only the muffin triple gets the muffin libc. The host triple is unix and has
+# the crates.io libc, so egui also builds for host tests.
+crate.annotation_select(
+    crate = "parking_lot_core",
+    repositories = ["user_crates"],
+    triples = ["x86_64-unknown-none"],
+    deps = ["@@//support/rust-libc:libc"],
+)
 crate.from_specs(
-    name = "crates",
-    cargo_lockfile = "//bazel:Cargo.Bazel.lock",
-    lockfile = "//bazel:cargo-bazel-lock.json",
+    name = "user_crates",
+    cargo_lockfile = "//bazel:user.Cargo.Bazel.lock",
+    lockfile = "//bazel:user-cargo-bazel-lock.json",
     supported_platform_triples = RUST_TRIPLES,
 )
-use_repo(crate, "crates")
+use_repo(crate, "user_crates")
 
 rust_support = use_extension("//support:extensions.bzl", "rust_support")
 use_repo(rust_support, "ci_llvm", "rust_libc", "rust_src", "rustc_src")

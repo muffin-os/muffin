@@ -41,6 +41,8 @@ pub enum GpuError {
     Queue(virtio_drivers::Error),
     #[error("another context owns the display")]
     DisplayOwned,
+    #[error("the resource is on the display")]
+    Shown,
 }
 
 /// Physically contiguous pages that the device reads and writes.
@@ -119,6 +121,8 @@ pub struct GpuDevice {
     /// The context that called `set_scanout` first. Only it changes or
     /// flushes the display, until it drops.
     display_owner: Option<ContextId>,
+    /// This is the resource of the last `CMD_SET_SCANOUT`.
+    shown: Option<ResourceId>,
 }
 
 impl GpuDevice {
@@ -154,6 +158,7 @@ impl GpuDevice {
             resources: BTreeMap::new(),
             by_phys: BTreeMap::new(),
             display_owner: None,
+            shown: None,
         };
         let info: RespDisplayInfo = device.request(CtrlHeader::new(CMD_GET_DISPLAY_INFO), &[])?;
         check_response(&info.hdr, RESP_OK_DISPLAY_INFO)?;
@@ -248,7 +253,9 @@ impl GpuDevice {
                 resource_id: resource.to_wire(),
             },
             &[],
-        )
+        )?;
+        self.shown = Some(resource);
+        Ok(())
     }
 
     fn resource_flush(&mut self, rect: Rect, resource: ResourceId) -> Result<(), GpuError> {
@@ -437,6 +444,15 @@ impl GpuDevice {
         );
         self.by_phys.insert(key, id);
         Ok(id)
+    }
+
+    /// This function ends the import of `resource` by `ctx` before the context closes.
+    /// The resource on the display stays, because the host must not destroy it.
+    pub fn release_import(&mut self, ctx: ContextId, resource: ResourceId) -> Result<(), GpuError> {
+        if self.shown == Some(resource) {
+            return Err(GpuError::Shown);
+        }
+        self.release(ctx, resource)
     }
 
     /// Detaches `resource` from `ctx`; destroys it when no context uses it.

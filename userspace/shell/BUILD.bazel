@@ -2,15 +2,14 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
-# The text grid, the paths and the commands have no device code, so they
-# build and test on the host.
+# The paths and the commands have no device code, so they build and test on
+# the host.
 rust_library(
     name = "core",
     srcs = glob(["src/core/*.rs"]),
     crate_name = "shell_core",
     crate_root = "src/core/lib.rs",
     edition = "2024",
-    deps = ["@crates//font8x8"],
 )
 
 rust_test(
@@ -26,9 +25,8 @@ rust_binary(
     platform = "//platforms:x86_64-unknown-muffin",
     deps = [
         ":core",
-        "//userspace/libs/compositor-protocol",
-        "//userspace/libs/gfx",
-        "//userspace/libs/input",
+        "//userspace/libs/egui_muffin",
         "//userspace/libs/sys",
+        "@user_crates//egui",
     ],
 )

@@ -282,7 +282,8 @@ impl DevFile for InputDevFile {
             | IoctlRequest::GpuFenceInfo
             | IoctlRequest::GpuWaitFence
             | IoctlRequest::GpuSetScanout
-            | IoctlRequest::GpuFlush => Err(IoctlError::NotSupported),
+            | IoctlRequest::GpuFlush
+            | IoctlRequest::GpuRelease => Err(IoctlError::NotSupported),
         }
     }
 

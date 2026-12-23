@@ -1,4 +1,6 @@
 exports_files([
-    "Cargo.Bazel.lock",
-    "cargo-bazel-lock.json",
+    "kernel.Cargo.Bazel.lock",
+    "kernel-cargo-bazel-lock.json",
+    "user.Cargo.Bazel.lock",
+    "user-cargo-bazel-lock.json",
 ])

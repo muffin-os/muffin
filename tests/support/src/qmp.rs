@@ -51,22 +51,45 @@ impl Qmp {
             greeting.contains("QMP"),
             "unexpected qmp greeting: {greeting}"
         );
-        let reply = qmp
-            .send("{\"execute\":\"qmp_capabilities\"}")
-            .expect("qmp capabilities reply");
-        assert!(
-            reply.contains("\"return\""),
-            "unexpected qmp reply: {reply}"
-        );
+        qmp.execute("{\"execute\":\"qmp_capabilities\"}")
+            .unwrap_or_else(|e| panic!("{e}"));
         qmp
     }
 
-    /// Sends one command line and returns the reply. Returns `None` after QEMU
-    /// closes the socket.
+    /// This function sends one command line and returns the reply. It skips
+    /// the event lines, because QEMU can send an event at any time, for example
+    /// when a VNC client connects. It returns `None` after QEMU closes the
+    /// socket.
     pub fn send(&mut self, command: &str) -> Option<String> {
         self.stream.write_all(command.as_bytes()).ok()?;
         self.stream.write_all(b"\n").ok()?;
-        self.read_line()
+        loop {
+            let line = self.read_line()?;
+            if !line.starts_with("{\"timestamp\"") {
+                return Some(line);
+            }
+        }
+    }
+
+    /// This function makes QEMU exit with status 0, so a host-side test can end the run.
+    /// QEMU can close the socket before the reply, so this function ignores the
+    /// reply.
+    pub fn quit(&mut self) {
+        let _ = self.send("{\"execute\":\"quit\"}");
+    }
+
+    /// This function sends `command` and checks that QEMU accepts it. It
+    /// returns an error when QEMU closes the socket before the reply, or when
+    /// the reply has no `return` member.
+    pub fn execute(&mut self, command: &str) -> Result<(), String> {
+        let reply = self
+            .send(command)
+            .ok_or_else(|| format!("qmp closed before {command}"))?;
+        if reply.contains("\"return\"") {
+            Ok(())
+        } else {
+            Err(format!("qmp rejected {command}: {reply}"))
+        }
     }
 
     fn read_line(&mut self) -> Option<String> {
@@ -99,11 +122,22 @@ pub fn mouse_button(button: &str, is_down: bool) -> String {
     ))
 }
 
-/// Returns a press of the key with the QEMU code `qcode`, for example `a`.
-pub fn key_press(qcode: &str) -> String {
-    input_event(&format!(
-        "{{\"type\":\"key\",\"data\":{{\"down\":true,\"key\":{{\"type\":\"qcode\",\"data\":\"{qcode}\"}}}}}}"
-    ))
+fn key(qcode: &str, is_down: bool) -> String {
+    format!(
+        "{{\"type\":\"key\",\"data\":{{\"down\":{is_down},\"key\":{{\"type\":\"qcode\",\"data\":\"{qcode}\"}}}}}}"
+    )
+}
+
+/// `key_event` returns a press or a release of the key with the QEMU code
+/// `qcode`, for example `a`.
+pub fn key_event(qcode: &str, is_down: bool) -> String {
+    input_event(&key(qcode, is_down))
+}
+
+/// `key_stroke` returns a press and a release of the key with the QEMU code
+/// `qcode` as one command.
+pub fn key_stroke(qcode: &str) -> String {
+    input_event(&format!("{},{}", key(qcode, true), key(qcode, false)))
 }
 
 /// Sends `commands` in sequence again and again until QEMU closes the

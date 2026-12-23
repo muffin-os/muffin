@@ -27,7 +27,7 @@ fn input_nodes() {
             let commands = if line.contains("input-nodes: await mouse") {
                 vec![qmp::mouse_motion('x', MOTION_X)]
             } else if line.contains("input-nodes: await keyboard") {
-                vec![qmp::key_press("a")]
+                vec![qmp::key_event("a", true)]
             } else if line.contains("input-nodes: await batch") {
                 vec![qmp::mouse_motion('x', MOTION_X); BATCH_MOTIONS]
             } else {

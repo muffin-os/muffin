@@ -30,12 +30,14 @@ constraint_value(name = "bootstrap", constraint_setting = ":std_source")
 
 constraint_value(name = "core_only", constraint_setting = ":std_source")
 
-# `os:none` here does not agree with the spec's `"os": "muffin"`, and must not be
-# changed to match it. Every `@crates` target gates `target_compatible_with` on
-# `@rules_rust//rust/platform:x86_64-unknown-none`, which resolves through
-# `@platforms//os:none`. crate_universe cannot be handed a JSON triple to generate
-# a `muffin` condition from, so moving this constraint makes all of userspace
-# resolve to `@platforms//:incompatible`.
+# `os:none` here is different from `"os": "muffin"` in the spec. Do not change
+# it to match the spec. Every `@kernel_crates` and `@user_crates` target sets
+# `target_compatible_with` to `@rules_rust//rust/platform:x86_64-unknown-none`,
+# which resolves through `@platforms//os:none`. crate_universe cannot make a
+# `muffin` condition from a JSON triple. If you change this constraint, all of
+# userspace resolves to `@platforms//:incompatible`. The kernel and
+# userspace share one triple. CONTRIBUTING.md ("Updating External Crates") tells
+# why this needs two crate sets.
 platform(
     name = "x86_64-unknown-muffin",
     constraint_values = [

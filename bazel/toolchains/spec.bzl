@@ -31,12 +31,8 @@ The compiler patch `support/rust/patches/compiler/*-add-the-x86_64-unknown-muffi
 adds the twin of this spec as `compiler/rustc_target/src/spec/targets/x86_64_unknown_muffin.rs`.
 Change both together. `--config=stage2` builds with that twin.
 
-The Bazel platform deliberately keeps `@platforms//os:none` and does not follow this
-field. Every `@crates` target gates `target_compatible_with` on
-`@rules_rust//rust/platform:x86_64-unknown-none`, which resolves through
-`@platforms//os:none`, and crate_universe cannot be given a JSON triple to generate a
-`muffin` condition from. Moving the platform onto a `muffin` OS constraint makes all of
-userspace resolve to `@platforms//:incompatible`.
+The Bazel platform keeps `@platforms//os:none` on purpose and does not follow this field.
+The comment on the `x86_64-unknown-muffin` platform in `platforms/BUILD.bazel` gives the reason.
 
 rustc rejects unknown JSON target spec keys. A stale or hand-edited field therefore
 fails loudly at toolchain resolution, not as a silent miscompile.

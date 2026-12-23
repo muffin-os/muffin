@@ -21,7 +21,7 @@ rust_binary(
         "OVMF_X86_64_CODE": "$(rootpath @ovmf//:x64_code)",
         "OVMF_X86_64_VARS": "$(rootpath @ovmf//:x64_vars)",
     },
-    deps = ["@crates//clap"],
+    deps = ["@user_crates//clap"],
 )
 
 ext2_image(
@@ -31,6 +31,7 @@ ext2_image(
     files = {
         "bin/compositor": "//userspace/compositor",
         "bin/compositor-demo": "//userspace/compositor-demo",
+        "bin/egui-demo": "//userspace/egui-demo",
         "bin/evtest": "//userspace/utilities/evtest",
         "bin/services": "//userspace/services",
         "bin/shell": "//userspace/shell",
@@ -39,8 +40,8 @@ ext2_image(
         "bin/true": "//userspace/utilities/true",
         "bin/poweroff": "//userspace/utilities/poweroff",
     },
-    # The std binaries do not fit into the 64M default.
-    image_size = "256M",
+    # Fastbuild egui binaries are large. docs/egui-port.md gives their sizes.
+    image_size = "1G",
 )
 
 limine_iso(

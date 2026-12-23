@@ -8,8 +8,8 @@ rust_library(
     crate_name = "compositor_protocol",
     edition = "2024",
     deps = [
-        "@crates//serde",
-        "@crates//serde_json",
+        "@user_crates//serde",
+        "@user_crates//serde_json",
     ],
 )
 

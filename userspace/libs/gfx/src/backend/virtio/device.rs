@@ -9,12 +9,12 @@ use core::ptr::NonNull;
 
 use kernel_abi::gfx::{BufferDesc, TextureDesc};
 use kernel_abi::{
-    EEXIST, EINVAL, EIO, FdNum, GpuFenceInfo, GpuFlush, GpuImport, GpuInfo, GpuResourceKind,
-    GpuSetScanout, GpuTransfer, GpuTransferDirection, GpuWaitFence, IoctlRequest, MapFlags,
-    O_CREAT, O_EXCL, O_RDWR, ProtFlags, Stat,
+    EEXIST, EINVAL, EIO, FdNum, GpuFenceInfo, GpuFlush, GpuImport, GpuInfo, GpuRelease,
+    GpuResourceKind, GpuSetScanout, GpuTransfer, GpuTransferDirection, GpuWaitFence, IoctlRequest,
+    MapFlags, O_CREAT, O_EXCL, O_RDWR, ProtFlags, Stat,
 };
 
-use super::encode::Stream;
+use super::encode::{IndexFormat, ObjectType, ShaderKind, Stream, TextureFilter, TextureWrap};
 use super::{VIEWPORT_Y_SIGN, VirtioPipeline, VirtioShader, clip_blit};
 use crate::api::{
     CommandRecorder, GfxAllocator, GfxBackend, GfxCompiler, GfxFence, GfxQueue, PipelineDesc, Rect,
@@ -94,6 +94,14 @@ impl VirtioDevice {
         };
         ioctl(self.fd, IoctlRequest::GpuImport, &mut arg)?;
         Ok(arg.resource)
+    }
+
+    /// This function ends the import of `resource` by this device. The kernel
+    /// destroys the resource when no other device imports it. The function
+    /// fails with `EBUSY` for the resource on the display.
+    pub fn release(&self, resource: u32) -> Result<()> {
+        let mut arg = GpuRelease { resource };
+        ioctl(self.fd, IoctlRequest::GpuRelease, &mut arg)
     }
 
     /// Submits `stream` and returns the fence id of the submit.
@@ -270,7 +278,9 @@ impl Drop for Mapping {
 }
 
 /// A linear buffer resource that the CPU writes through [`VirtioBuffer::data_mut`].
+/// Drop releases the resource.
 pub struct VirtioBuffer {
+    device: Rc<VirtioDevice>,
     resource: u32,
     mapping: Mapping,
 }
@@ -291,12 +301,28 @@ impl VirtioBuffer {
     }
 }
 
-/// A 2D texture resource with `0xAARRGGBB` pixels in its memory.
+impl Drop for VirtioBuffer {
+    fn drop(&mut self) {
+        let _ = self.device.release(self.resource);
+    }
+}
+
+/// `VirtioTexture` is a 2D texture resource with `0xAARRGGBB` pixels in its
+/// memory. Drop releases the import of this device. A sampler view or a
+/// surface on the texture keeps the host copy.
 pub struct VirtioTexture {
+    device: Rc<VirtioDevice>,
     resource: u32,
     width: u32,
     height: u32,
     mapping: Mapping,
+}
+
+impl Drop for VirtioTexture {
+    fn drop(&mut self) {
+        // The resource on the display gives `EBUSY` and stays until the device closes.
+        let _ = self.device.release(self.resource);
+    }
 }
 
 impl VirtioTexture {
@@ -342,6 +368,40 @@ impl VirtioTexture {
     }
 }
 
+/// `VirtioTextureView` is a sampler view of level 0 of one texture. Drop destroys the view object.
+pub struct VirtioTextureView {
+    device: Rc<VirtioDevice>,
+    handle: u32,
+}
+
+impl VirtioTextureView {
+    #[must_use]
+    pub fn handle(&self) -> u32 {
+        self.handle
+    }
+}
+
+impl Drop for VirtioTextureView {
+    fn drop(&mut self) {
+        let mut stream = Stream::new();
+        stream.destroy_object(ObjectType::SamplerView, self.handle);
+        let _ = self.device.submit(&stream);
+    }
+}
+
+/// `VirtioSampler` is a sampler state object. The device keeps it until the device closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VirtioSampler {
+    handle: u32,
+}
+
+impl VirtioSampler {
+    #[must_use]
+    pub fn handle(&self) -> u32 {
+        self.handle
+    }
+}
+
 fn texture_len(width: u32, height: u32) -> usize {
     width as usize * height as usize * BYTES_PER_PIXEL
 }
@@ -376,10 +436,37 @@ impl VirtioBackend {
             self.device
                 .import(mapping.file.0, GpuResourceKind::Texture, width, height)?;
         Ok(VirtioTexture {
+            device: self.device.clone(),
             resource,
             width,
             height,
             mapping,
+        })
+    }
+
+    /// This function creates a sampler state with `filter` for minification
+    /// and magnification and `wrap` on every axis.
+    pub fn create_sampler(
+        &mut self,
+        filter: TextureFilter,
+        wrap: TextureWrap,
+    ) -> Result<VirtioSampler> {
+        let handle = self.device.next_handle();
+        let mut stream = Stream::new();
+        stream.create_sampler_state(handle, filter, wrap);
+        self.device.submit(&stream)?;
+        Ok(VirtioSampler { handle })
+    }
+
+    /// This function creates a sampler view of `texture` for [`VirtioRecorder::bind_texture`].
+    pub fn create_texture_view(&mut self, texture: &VirtioTexture) -> Result<VirtioTextureView> {
+        let handle = self.device.next_handle();
+        let mut stream = Stream::new();
+        stream.create_sampler_view(handle, texture.resource());
+        self.device.submit(&stream)?;
+        Ok(VirtioTextureView {
+            device: self.device.clone(),
+            handle,
         })
     }
 }
@@ -392,7 +479,11 @@ impl GfxAllocator for VirtioBackend {
         let (resource, mapping) =
             self.device
                 .alloc_resource(desc.size, GpuResourceKind::Buffer, desc.size as u32, 1)?;
-        Ok(VirtioBuffer { resource, mapping })
+        Ok(VirtioBuffer {
+            device: self.device.clone(),
+            resource,
+            mapping,
+        })
     }
 
     fn alloc_texture(&mut self, desc: &TextureDesc) -> Result<VirtioTexture> {
@@ -403,6 +494,7 @@ impl GfxAllocator for VirtioBackend {
             desc.height,
         )?;
         Ok(VirtioTexture {
+            device: self.device.clone(),
             resource,
             width: desc.width,
             height: desc.height,
@@ -426,14 +518,7 @@ impl GfxCompiler for VirtioBackend {
     ) -> Result<VirtioPipeline> {
         let handles = [(); 6].map(|()| self.device.next_handle());
         let mut stream = Stream::new();
-        let pipeline = VirtioPipeline::encode(
-            &mut stream,
-            handles,
-            desc.vertex_shader,
-            desc.pixel_shader,
-            desc.vertex_stride,
-            desc.vertex_attributes,
-        )?;
+        let pipeline = VirtioPipeline::encode(&mut stream, handles, desc)?;
         self.device.submit(&stream)?;
         Ok(pipeline)
     }
@@ -479,6 +564,7 @@ impl GfxQueue<VirtioBackend> for VirtioQueue {
             stream: Stream::new(),
             pipeline: None,
             vertex_buffer: None,
+            index_buffer: None,
             uploads: Vec::new(),
             target: self.target,
             width: self.width,
@@ -488,8 +574,8 @@ impl GfxQueue<VirtioBackend> for VirtioQueue {
         rec.stream
             .set_viewport(self.width, self.height, VIEWPORT_Y_SIGN);
         recorder_cmds(&mut rec)?;
-        // The CPU wrote the vertex buffers before this submit; the device
-        // reads them only after a transfer.
+        // The CPU writes the vertex and index buffers before this submit. The
+        // device reads them only after a transfer.
         for (resource, len) in rec.uploads {
             self.device.transfer(GpuTransfer {
                 resource,
@@ -524,11 +610,57 @@ pub struct VirtioRecorder {
     pipeline: Option<VirtioPipeline>,
     /// Resource id and byte length of the bound vertex buffer.
     vertex_buffer: Option<(u32, usize)>,
-    /// Every vertex buffer that this recording binds. The submit transfers each one first.
+    /// This is the resource id and the index format of the bound index buffer.
+    index_buffer: Option<(u32, IndexFormat)>,
+    /// These are all vertex and index buffers that this recording binds. The submit transfers each one first.
     uploads: Vec<(u32, usize)>,
     target: u32,
     width: u32,
     height: u32,
+}
+
+/// `VirtioRecorder` has these commands of the egui pipeline in addition to [`CommandRecorder`].
+impl VirtioRecorder {
+    /// This function binds `buf` as the index buffer of [`VirtioRecorder::draw_indexed`].
+    pub fn bind_index_buffer(&mut self, buf: &VirtioBuffer, format: IndexFormat) {
+        self.index_buffer = Some((buf.resource(), format));
+        self.uploads.push((buf.resource(), buf.data().len()));
+    }
+
+    /// This function sets the constants `CONST[0..]` of the `kind` stage. Four floats fill one constant.
+    pub fn set_constants(&mut self, kind: ShaderKind, constants: &[f32]) {
+        self.stream.set_constant_buffer(kind, constants);
+    }
+
+    /// This function limits the draws of a pipeline with `scissor` to `rect`
+    /// in target pixels. Row 0 is at the top. The rectangle applies to
+    /// all later submits.
+    pub fn set_scissor(&mut self, rect: Rect) {
+        self.stream.set_scissor(rect);
+    }
+
+    /// This function makes `view` and `sampler` the texture and sampler 0 of the fragment shader.
+    pub fn bind_texture(&mut self, view: &VirtioTextureView, sampler: VirtioSampler) {
+        self.stream
+            .set_sampler_views(ShaderKind::Fragment, &[view.handle()]);
+        self.stream
+            .bind_sampler_states(ShaderKind::Fragment, &[sampler.handle()]);
+    }
+
+    /// This function draws a triangle list from indices
+    /// `first_index..first_index + count` of the index buffer. The draw adds
+    /// `base_vertex` to each index.
+    pub fn draw_indexed(&mut self, first_index: u32, count: u32, base_vertex: i32) -> Result<()> {
+        let pipeline = self.pipeline.ok_or(GfxError::PipelineNotBound)?;
+        let (vertices, _) = self.vertex_buffer.ok_or(GfxError::VertexBufferNotBound)?;
+        let (indices, format) = self.index_buffer.ok_or(GfxError::IndexBufferNotBound)?;
+        self.stream
+            .set_vertex_buffers(pipeline.stride() as u32, vertices);
+        self.stream
+            .set_index_buffer(indices, format, first_index * format.byte_len());
+        self.stream.draw_indexed(count, base_vertex);
+        Ok(())
+    }
 }
 
 impl CommandRecorder<VirtioBackend> for VirtioRecorder {

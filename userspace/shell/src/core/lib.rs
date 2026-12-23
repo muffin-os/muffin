@@ -3,5 +3,4 @@
 
 pub mod command;
 pub mod path;
-pub mod terminal;
 pub mod tree;

@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 use kernel_abi::gfx::BufferDesc;
 
 use crate::api::{
-    AttributeFormat, CommandRecorder, GfxAllocator, GfxCompiler, GfxQueue, PipelineDesc, Rect,
-    VertexAttribute,
+    AttributeFormat, BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxQueue, PipelineDesc,
+    Rect, VertexAttribute,
 };
 use crate::backend::software::{
     ATTRIBUTE_BYTES, SoftAllocator, SoftBackend, SoftCmd, SoftCompiler, SoftQueue, SoftRecorder,
@@ -90,6 +90,8 @@ fn simple_pipeline(
             pixel_shader: &frag,
             vertex_stride,
             vertex_attributes: &POSITION,
+            blend: BlendMode::Replace,
+            scissor: false,
         })
         .unwrap()
 }
@@ -197,6 +199,8 @@ fn wrong_shader_kind_is_rejected() {
         pixel_shader: &vert,
         vertex_stride: 2 * ATTRIBUTE_BYTES,
         vertex_attributes: &POSITION,
+        blend: BlendMode::Replace,
+        scissor: false,
     });
     assert!(result.is_err());
 }
@@ -253,6 +257,8 @@ fn invalid_pipeline_parameters_are_rejected() {
             pixel_shader: &frag,
             vertex_stride: stride,
             vertex_attributes: &POSITION,
+            blend: BlendMode::Replace,
+            scissor: false,
         });
         assert_eq!(
             result.err(),
@@ -270,6 +276,8 @@ fn invalid_pipeline_parameters_are_rejected() {
         pixel_shader: &frag,
         vertex_stride: 2 * ATTRIBUTE_BYTES,
         vertex_attributes: &POSITION,
+        blend: BlendMode::Replace,
+        scissor: false,
     });
     assert_eq!(result.err(), Some(GfxError::InvalidOutputCount));
 }
@@ -348,6 +356,8 @@ fn interpolants_vary_across_triangle() {
             pixel_shader: &frag,
             vertex_stride: 3 * ATTRIBUTE_BYTES,
             vertex_attributes: &POSITION_INTENSITY,
+            blend: BlendMode::Replace,
+            scissor: false,
         })
         .unwrap();
 
@@ -419,6 +429,8 @@ fn gouraud_triangle_blends_per_vertex_colors() {
             pixel_shader: &frag,
             vertex_stride: 5 * ATTRIBUTE_BYTES,
             vertex_attributes: &POSITION_COLOR,
+            blend: BlendMode::Replace,
+            scissor: false,
         })
         .unwrap();
 
@@ -581,8 +593,40 @@ fn attribute_past_the_stride_is_rejected() {
             offset: 4,
             format: AttributeFormat::F32x2,
         }],
+        blend: BlendMode::Replace,
+        scissor: false,
     });
     assert_eq!(result.err(), Some(GfxError::InvalidVertexAttribute));
+}
+
+#[test]
+fn blend_scissor_and_unorm_attributes_are_rejected() {
+    let mut backend = SoftBackend(SoftAllocator, SoftCompiler);
+    let vert = SoftShaderDef::Vertex {
+        func: passthrough_vert,
+        output_count: 2,
+    };
+    let frag = SoftShaderDef::Fragment(white_frag);
+    let unorm = [VertexAttribute {
+        offset: 0,
+        format: AttributeFormat::Unorm8x4,
+    }];
+    let cases: [(&[VertexAttribute], BlendMode, bool); 3] = [
+        (&POSITION, BlendMode::PremultipliedAlpha, false),
+        (&POSITION, BlendMode::Replace, true),
+        (&unorm, BlendMode::Replace, false),
+    ];
+    for (vertex_attributes, blend, scissor) in cases {
+        let result = backend.compile_pipeline(&PipelineDesc {
+            vertex_shader: &vert,
+            pixel_shader: &frag,
+            vertex_stride: 2 * ATTRIBUTE_BYTES,
+            vertex_attributes,
+            blend,
+            scissor,
+        });
+        assert_eq!(result.err(), Some(GfxError::UnsupportedState));
+    }
 }
 
 #[test]
@@ -639,6 +683,8 @@ fn each_draw_uses_the_pipeline_bound_at_draw_time() {
             pixel_shader: &frag,
             vertex_stride: 2 * ATTRIBUTE_BYTES,
             vertex_attributes: &POSITION,
+            blend: BlendMode::Replace,
+            scissor: false,
         })
         .unwrap();
     let mut top_buf = backend

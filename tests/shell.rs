@@ -1,13 +1,21 @@
-//! Runs the compositor with `--probe` and the shell on a virgl GPU with a
-//! virtio keyboard. The host types the commands through QMP when the shell
-//! is ready. The last command, `poweroff`, ends the run.
+//! This test runs the compositor with `--probe` and the shell on a virgl GPU with a
+//! virtio keyboard. When the shell is ready, the host types all the commands
+//! in one batch through QMP. As a result, the shell gets several command lines in one
+//! input batch. After the output of the last command, the host
+//! captures the screen through VNC, because QMP `screendump` has no surface
+//! with virgl. Then it types `poweroff`, which ends the run.
 //!
-//! The probe of the first blit shows that the CPU-drawn window reaches the
-//! scanout at its centred position.
+//! The probe of the first blit shows that the GPU-drawn window reaches the
+//! scanout at its centered position. The test writes the screen as
+//! `shell.png` into the undeclared test outputs.
 
-use test_support::{KernelTest, host_env, qmp};
+use std::{fs, thread};
 
-const COMMANDS: [&str; 8] = [
+use test_support::{KernelTest, host_env, qmp, vnc};
+
+const SCREEN_WIDTH: u32 = 800;
+const SCREEN_HEIGHT: u32 = 600;
+const COMMANDS: [&str; 7] = [
     "echo hello world",
     "cd /bin",
     "ls",
@@ -15,19 +23,9 @@ const COMMANDS: [&str; 8] = [
     "cd ..",
     "foo",
     "tree /bin",
-    "poweroff",
 ];
-
-/// Returns a press and a release of the key with the QEMU code `qcode` as
-/// one command.
-fn key_stroke(qcode: &str) -> String {
-    let event = |is_down: bool| {
-        format!(
-            "{{\"type\":\"key\",\"data\":{{\"down\":{is_down},\"key\":{{\"type\":\"qcode\",\"data\":\"{qcode}\"}}}}}}"
-        )
-    };
-    qmp::input_event(&format!("{},{}", event(true), event(false)))
-}
+/// This is the last output line of the last command in `COMMANDS`.
+const LAST_OUTPUT: &str = "shell: 1 directories, 4 files";
 
 fn qcode(c: char) -> String {
     match c {
@@ -39,34 +37,44 @@ fn qcode(c: char) -> String {
     }
 }
 
+/// `type_commands` types each command of `commands` and Enter after it.
+fn type_commands(qmp: &mut qmp::Qmp, commands: &[&str]) -> Result<(), String> {
+    let strokes = commands
+        .iter()
+        .flat_map(|command| command.chars().chain(['\n']))
+        .map(|c| qmp::key_stroke(&qcode(c)));
+    for stroke in strokes {
+        qmp.execute(&stroke)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn shell() {
-    let socket = qmp::socket_path("shell");
-    let mut qmp = None;
+    let qmp_socket = qmp::socket_path("shell");
+    let vnc_socket = vnc::socket_path("shell");
+    let mut image = None;
+    let mut connection = None;
     let transcript = KernelTest::new("shell", host_env!())
-        .virgl_gpu(800, 600)
+        .virgl_gpu(SCREEN_WIDTH, SCREEN_HEIGHT)
         .qemu_args(["-device".to_owned(), "virtio-keyboard-pci".to_owned()])
-        .qemu_args(qmp::qemu_args(&socket))
+        .qemu_args(qmp::qemu_args(&qmp_socket))
+        .qemu_args(vnc::qemu_args(&vnc_socket))
         .run_until_poweroff_observing(|line| {
-            if !line.contains("shell: ready") {
-                return Ok(());
-            }
-            let commands: Vec<String> = COMMANDS
-                .iter()
-                .flat_map(|command| command.chars().chain(['\n']))
-                .map(|c| key_stroke(&qcode(c)))
-                .collect();
-            let qmp = qmp.get_or_insert_with(|| qmp::Qmp::connect(&socket));
-            for command in &commands {
-                let reply = qmp
-                    .send(command)
-                    .ok_or_else(|| format!("qmp closed before {line:?}"))?;
-                if !reply.contains("\"return\"") {
-                    return Err(format!("qmp rejected {command}: {reply}"));
-                }
+            if line.contains("shell: ready") {
+                let connection = connection.insert(qmp::Qmp::connect(&qmp_socket));
+                type_commands(connection, &COMMANDS)?;
+            } else if line.contains(LAST_OUTPUT) {
+                thread::sleep(vnc::FRAME_SETTLE);
+                image = Some(vnc::capture(&vnc_socket)?);
+                let connection = connection
+                    .as_mut()
+                    .ok_or("the output came before the ready line")?;
+                type_commands(connection, &["poweroff"])?;
             }
             Ok(())
         });
+    let _ = fs::remove_file(&vnc_socket);
 
     assert!(
         !transcript.iter().any(|line| line.contains("FAIL")),
@@ -76,7 +84,8 @@ fn shell() {
     for marker in [
         "compositor: new window 480x360",
         "shell: window 480x360 at (160,120)",
-        "compositor: blit 480x360 first=0xff1e2430",
+        "compositor: blit 480x360 first=0xff1b1b1b",
+        "shell: ready",
         "shell: /> echo hello world",
         "shell: hello world",
         "shell: /> cd /bin",
@@ -96,7 +105,8 @@ fn shell() {
         "shell: |-- shell",
         "shell: `-- tests",
         "shell:     `-- shell-smoke",
-        "shell: 1 directories, 4 files",
+        LAST_OUTPUT,
+        "shell: /> poweroff",
         "shell: powering off",
     ] {
         assert!(
@@ -104,4 +114,15 @@ fn shell() {
             "marker {marker:?} not found after the previous marker"
         );
     }
+
+    let image = image.expect("the run captured the screen");
+    let path = image.save("shell.png").expect("write the screenshot");
+    eprintln!("shell: screenshot {}", path.display());
+    assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
+    assert_eq!(image.pixel(10, 10), Some([0, 0, 0]), "outside the window");
+    let colours = image.distinct_colours(160..640, 120..480);
+    assert!(
+        colours >= vnc::MIN_WINDOW_COLOURS,
+        "the window has only {colours} colours"
+    );
 }

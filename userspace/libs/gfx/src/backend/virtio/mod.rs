@@ -20,11 +20,11 @@ use alloc::string::String;
 #[cfg(target_os = "muffin")]
 pub use device::{
     VirtioBackend, VirtioBuffer, VirtioDevice, VirtioFence, VirtioQueue, VirtioRecorder,
-    VirtioTexture,
+    VirtioSampler, VirtioTexture, VirtioTextureView,
 };
-pub use encode::{ObjectType, ShaderKind, Stream};
+pub use encode::{IndexFormat, ObjectType, ShaderKind, Stream, TextureFilter, TextureWrap};
 
-use crate::api::{Rect, VertexAttribute};
+use crate::api::{PipelineDesc, Rect};
 use crate::error::{GfxError, Result};
 
 /// The sign of the y scale in the viewport. `-1.0` maps clip space `y = 1`
@@ -85,18 +85,17 @@ impl VirtioPipeline {
     pub fn encode(
         stream: &mut Stream,
         handles: [u32; 6],
-        vertex: &VirtioShader,
-        fragment: &VirtioShader,
-        stride: usize,
-        attributes: &[VertexAttribute],
+        desc: &PipelineDesc<'_, VirtioShader>,
     ) -> Result<Self> {
+        let (vertex, fragment) = (desc.vertex_shader, desc.pixel_shader);
+        let stride = desc.vertex_stride;
         if vertex.kind != ShaderKind::Vertex || fragment.kind != ShaderKind::Fragment {
             return Err(GfxError::WrongShaderKind);
         }
         if stride == 0 || !stride.is_multiple_of(size_of::<f32>()) {
             return Err(GfxError::InvalidVertexStride);
         }
-        for attribute in attributes {
+        for attribute in desc.vertex_attributes {
             let end = attribute.offset.checked_add(attribute.format.byte_len());
             if end.is_none_or(|end| end > stride) {
                 return Err(GfxError::InvalidVertexAttribute);
@@ -105,9 +104,9 @@ impl VirtioPipeline {
         let [vs, fs, vertex_elements, blend, rasterizer, dsa] = handles;
         stream.create_shader(vs, ShaderKind::Vertex, &vertex.text)?;
         stream.create_shader(fs, ShaderKind::Fragment, &fragment.text)?;
-        stream.create_vertex_elements(vertex_elements, attributes);
-        stream.create_blend(blend);
-        stream.create_rasterizer(rasterizer);
+        stream.create_vertex_elements(vertex_elements, desc.vertex_attributes);
+        stream.create_blend(blend, desc.blend);
+        stream.create_rasterizer(rasterizer, desc.scissor);
         stream.create_dsa(dsa);
         Ok(Self {
             vs,

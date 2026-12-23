@@ -1,8 +1,29 @@
-use crate::api::{AttributeFormat, Rect, VertexAttribute};
-use crate::backend::virtio::encode::{ObjectType, ShaderKind, Stream};
-use crate::backend::virtio::tgsi::{GOURAUD_ATTRIBUTES, GOURAUD_FRAGMENT, GOURAUD_VERTEX};
+use crate::api::{AttributeFormat, BlendMode, PipelineDesc, Rect, VertexAttribute};
+use crate::backend::virtio::encode::{
+    IndexFormat, ObjectType, ShaderKind, Stream, TextureFilter, TextureWrap,
+};
+use crate::backend::virtio::tgsi::{
+    EGUI_ATTRIBUTES, EGUI_FRAGMENT, EGUI_STRIDE, EGUI_VERTEX, GOURAUD_ATTRIBUTES, GOURAUD_FRAGMENT,
+    GOURAUD_VERTEX,
+};
 use crate::backend::virtio::{VirtioPipeline, VirtioShader, clip_blit};
 use crate::error::GfxError;
+
+fn desc<'a>(
+    vertex: &'a VirtioShader,
+    fragment: &'a VirtioShader,
+    stride: usize,
+    attributes: &'a [VertexAttribute],
+) -> PipelineDesc<'a, VirtioShader> {
+    PipelineDesc {
+        vertex_shader: vertex,
+        pixel_shader: fragment,
+        vertex_stride: stride,
+        vertex_attributes: attributes,
+        blend: BlendMode::Replace,
+        scissor: false,
+    }
+}
 
 /// `VIRGL_CMD0(cmd, obj, len)`.
 fn cmd0(cmd: u32, obj: u32, len: u32) -> u32 {
@@ -126,8 +147,8 @@ fn create_vertex_elements_uses_float_formats() {
 #[test]
 fn state_objects_have_protocol_sizes() {
     let mut stream = Stream::new();
-    stream.create_blend(1);
-    stream.create_rasterizer(2);
+    stream.create_blend(1, BlendMode::Replace);
+    stream.create_rasterizer(2, false);
     stream.create_dsa(3);
     stream.create_surface(4, 5);
     stream.bind_shader(6, ShaderKind::Fragment);
@@ -196,10 +217,7 @@ fn pipeline_encode_validates_and_emits_objects() {
     let pipeline = VirtioPipeline::encode(
         &mut stream,
         handles,
-        &vertex,
-        &fragment,
-        20,
-        &GOURAUD_ATTRIBUTES,
+        &desc(&vertex, &fragment, 20, &GOURAUD_ATTRIBUTES),
     )
     .unwrap();
     assert_eq!(pipeline.stride(), 20);
@@ -236,10 +254,7 @@ fn pipeline_encode_validates_and_emits_objects() {
         VirtioPipeline::encode(
             &mut stream,
             handles,
-            &fragment,
-            &vertex,
-            20,
-            &GOURAUD_ATTRIBUTES
+            &desc(&fragment, &vertex, 20, &GOURAUD_ATTRIBUTES)
         ),
         Err(GfxError::WrongShaderKind)
     );
@@ -247,10 +262,7 @@ fn pipeline_encode_validates_and_emits_objects() {
         VirtioPipeline::encode(
             &mut stream,
             handles,
-            &vertex,
-            &fragment,
-            18,
-            &GOURAUD_ATTRIBUTES
+            &desc(&vertex, &fragment, 18, &GOURAUD_ATTRIBUTES)
         ),
         Err(GfxError::InvalidVertexStride)
     );
@@ -259,10 +271,146 @@ fn pipeline_encode_validates_and_emits_objects() {
         format: AttributeFormat::F32x4,
     }];
     assert_eq!(
-        VirtioPipeline::encode(&mut stream, handles, &vertex, &fragment, 20, &too_wide),
+        VirtioPipeline::encode(
+            &mut stream,
+            handles,
+            &desc(&vertex, &fragment, 20, &too_wide)
+        ),
         Err(GfxError::InvalidVertexAttribute)
     );
     assert!(stream.is_empty());
+}
+
+#[test]
+fn egui_pipeline_has_blend_scissor_and_unorm_color() {
+    let vertex = VirtioShader::parse(EGUI_VERTEX).unwrap();
+    let fragment = VirtioShader::parse(EGUI_FRAGMENT).unwrap();
+    assert_eq!(vertex.kind(), ShaderKind::Vertex);
+    assert_eq!(fragment.kind(), ShaderKind::Fragment);
+    let mut egui = desc(&vertex, &fragment, EGUI_STRIDE, &EGUI_ATTRIBUTES);
+    egui.blend = BlendMode::PremultipliedAlpha;
+    egui.scissor = true;
+
+    let mut stream = Stream::new();
+    let pipeline = VirtioPipeline::encode(&mut stream, [1, 2, 3, 4, 5, 6], &egui).unwrap();
+    assert_eq!(pipeline.stride(), 20);
+    let words = stream.words();
+    // The vertex elements, the blend, the rasterizer and the DSA follow the two
+    // shaders. With their headers, they have 14 + 12 + 10 + 6 dwords.
+    let tail = &words[words.len() - 42..];
+    assert_eq!(tail[0], cmd0(1, 5, 13));
+    assert_eq!(&tail[1..14], &[3, 0, 0, 0, 29, 8, 0, 0, 29, 16, 0, 0, 67]);
+    assert_eq!(tail[14], cmd0(1, 1, 11));
+    assert_eq!(tail[18], premultiplied_rt0());
+    assert_eq!(tail[26], cmd0(1, 2, 9));
+    assert_eq!(tail[28] & (1 << 14), 1 << 14);
+}
+
+/// `premultiplied_rt0` returns `VIRGL_OBJ_BLEND_S2` for `ONE, INV_SRC_ALPHA` on color and
+/// `INV_DST_ALPHA, ONE` on alpha, with `PIPE_BLEND_ADD` and an RGBA mask.
+fn premultiplied_rt0() -> u32 {
+    let enable = 1;
+    let rgb_src = 0x01 << 4;
+    let rgb_dst = 0x13 << 9;
+    let alpha_src = 0x14 << 17;
+    let alpha_dst = 0x01 << 22;
+    let colormask = 0xF << 27;
+    enable | rgb_src | rgb_dst | alpha_src | alpha_dst | colormask
+}
+
+#[test]
+fn blend_and_rasterizer_encode_options() {
+    let mut stream = Stream::new();
+    stream.create_blend(1, BlendMode::PremultipliedAlpha);
+    stream.create_rasterizer(2, true);
+    stream.create_rasterizer(3, false);
+    let words = stream.words();
+    assert_eq!(words[0], cmd0(1, 1, 11));
+    assert_eq!(&words[1..4], &[1, 0, 0]);
+    assert_eq!(words[4], premultiplied_rt0());
+    assert_eq!(&words[5..12], &[0; 7]);
+    let base = (1 << 1) | (1 << 15) | (1 << 29) | (1 << 30);
+    assert_eq!(words[14], base | (1 << 14));
+    assert_eq!(words[24], base);
+}
+
+#[test]
+fn sampler_objects_match_protocol() {
+    let mut stream = Stream::new();
+    stream.create_sampler_view(7, 12);
+    stream.create_sampler_state(8, TextureFilter::Linear, TextureWrap::ClampToEdge);
+    stream.create_sampler_state(9, TextureFilter::Nearest, TextureWrap::Repeat);
+    stream.set_sampler_views(ShaderKind::Fragment, &[7]);
+    stream.bind_sampler_states(ShaderKind::Fragment, &[8]);
+    stream.destroy_object(ObjectType::SamplerView, 7);
+    let words = stream.words();
+    // `VIRGL_OBJ_SAMPLER_VIEW_SIZE` is 6: handle, resource, format with
+    // `PIPE_TEXTURE_2D` in bits 24-31, layer, level and the swizzle.
+    assert_eq!(words[0], cmd0(1, 6, 6));
+    assert_eq!(&words[1..7], &[7, 12, 1 | (2 << 24), 0, 0, 0x688]);
+    // `VIRGL_OBJ_SAMPLER_STATE_SIZE` is 9. The test writes the `S0` fields as
+    // literals, so that it checks the shift constants of the encoder.
+    assert_eq!(words[7], cmd0(1, 7, 9));
+    assert_eq!(words[8], 8);
+    assert_eq!(
+        words[9],
+        2 | (2 << 3) | (2 << 6) | (1 << 9) | (2 << 11) | (1 << 13)
+    );
+    assert_eq!(&words[10..17], &[0; 7]);
+    assert_eq!(words[18], 9);
+    assert_eq!(words[19], 2 << 11);
+    // `enum virgl_context_cmd` has `RESOURCE_INLINE_WRITE` at 9, so the sampler views are 10.
+    assert_eq!(words[27], cmd0(10, 0, 3));
+    assert_eq!(&words[28..31], &[1, 0, 7]);
+    // `RESOURCE_COPY_REGION` is 17, so the sampler states are 18.
+    assert_eq!(words[31], cmd0(18, 0, 3));
+    assert_eq!(&words[32..35], &[1, 0, 8]);
+    assert_eq!(words[35], cmd0(3, 6, 1));
+    assert_eq!(words[36], 7);
+    assert_eq!(words.len(), 37);
+}
+
+#[test]
+fn indexed_draw_uses_index_buffer_offset() {
+    let mut stream = Stream::new();
+    stream.set_index_buffer(5, IndexFormat::U32, 24);
+    stream.draw_indexed(6, -2);
+    let words = stream.words();
+    assert_eq!(words[0], cmd0(11, 0, 3));
+    assert_eq!(&words[1..4], &[5, 4, 24]);
+    assert_eq!(words[4], cmd0(8, 0, 12));
+    // The dwords are start, count, mode, indexed, instance count, index bias, start
+    // instance, primitive restart, restart index, min and max index, count from SO.
+    assert_eq!(
+        &words[5..17],
+        &[0, 6, 4, 1, 1, (-2i32) as u32, 0, 0, 0, 0, u32::MAX, 0]
+    );
+}
+
+#[test]
+fn constants_and_scissor_match_protocol() {
+    let mut stream = Stream::new();
+    stream.set_constant_buffer(ShaderKind::Vertex, &[800.0, 600.0, 0.0, 0.0]);
+    stream.set_scissor(Rect {
+        x: 10,
+        y: 20,
+        width: 30,
+        height: 40,
+    });
+    stream.set_scissor(Rect {
+        x: 70_000,
+        y: 0,
+        width: 5,
+        height: u32::MAX,
+    });
+    let words = stream.words();
+    assert_eq!(words[0], cmd0(12, 0, 6));
+    assert_eq!(&words[1..3], &[0, 0]);
+    assert_eq!(f32::from_bits(words[3]), 800.0);
+    assert_eq!(f32::from_bits(words[4]), 600.0);
+    assert_eq!(words[7], cmd0(15, 0, 3));
+    assert_eq!(&words[8..11], &[0, 10 | (20 << 16), 40 | (60 << 16)]);
+    assert_eq!(&words[12..15], &[0, 0xFFFF, 0xFFFF | (0xFFFF << 16)]);
 }
 
 #[test]
