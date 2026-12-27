@@ -6,8 +6,7 @@
 //! command, the host captures the screen through VNC, because QMP `screendump`
 //! has no surface with virgl. Then it types `poweroff`, which ends the run.
 //!
-//! The probe of the first blit shows that the GPU-drawn window reaches the
-//! scanout at the place that the shell prints. The test writes the screen as
+//! The test writes the screen as
 //! `shell.png` into the undeclared test outputs.
 
 use std::{fs, thread};
@@ -52,49 +51,6 @@ fn type_commands(qmp: &mut qmp::Qmp, commands: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// Returns the color of the background that the compositor prints with `--probe`, as
-/// `0xAARRGGBB`.
-fn background(transcript: &[String]) -> u32 {
-    let color = transcript
-        .iter()
-        .find_map(|line| line.split_once("compositor: background 0x"))
-        .map(|(_, color)| color.trim())
-        .expect("a line with the background");
-    u32::from_str_radix(color, 16).expect("a color")
-}
-
-/// This is the place of a window on the screen, in pixels.
-struct WindowPlace {
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-}
-
-/// Parses the text `<width>x<height> at (<x>,<y>)`.
-fn parse_place(text: &str) -> Option<WindowPlace> {
-    let (size, position) = text.trim().split_once(" at ")?;
-    let (width, height) = size.split_once('x')?;
-    let (x, y) = position
-        .strip_prefix('(')?
-        .strip_suffix(')')?
-        .split_once(',')?;
-    Some(WindowPlace {
-        x: x.parse().ok()?,
-        y: y.parse().ok()?,
-        width: width.parse().ok()?,
-        height: height.parse().ok()?,
-    })
-}
-
-/// Returns the place that the first line with `marker` gives after the marker.
-fn window_place(transcript: &[String], marker: &str) -> WindowPlace {
-    transcript
-        .iter()
-        .find_map(|line| parse_place(line.split_once(marker)?.1))
-        .expect("a line with the place of the window")
-}
-
 #[test]
 fn shell() {
     let qmp_socket = qmp::socket_path("shell");
@@ -129,15 +85,18 @@ fn shell() {
         !transcript.iter().any(|line| line.contains("FAIL")),
         "a line contains FAIL"
     );
-    let window = window_place(&transcript, "shell: window ");
-    let WindowPlace { width, height, .. } = window;
+    let window = first_window_place(&transcript, "shell").expect("the shell prints its place");
+    let (window_width, window_height) = window.size();
+    let window_size = format!("{window_width}x{window_height}");
+    let first_blit_marker = format!("compositor: blit {window_size} first=");
     let mut lines = transcript.iter();
     for marker in [
         format!("compositor: new window {window_size}").as_str(),
         "compositor: window \"shell\" app=shell icon=terminal",
         "shell: window ",
-        format!("compositor: blit {width}x{height} first=0xff1b1b1b").as_str(),
+        format!("{first_blit_marker}0xff").as_str(),
         "shell: ready",
+        "compositor: window \"/\" app=shell icon=terminal",
         "shell: /> echo hello world",
         "shell: hello world",
         "shell: /> cd /bin",
@@ -171,13 +130,19 @@ fn shell() {
     let path = image.save("shell.png").expect("write the screenshot");
     eprintln!("shell: screenshot {}", path.display());
     assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
-    let [_, red, green, blue] = background(&transcript).to_be_bytes();
-    // The desktop is visible in the gap between the window and the screen edge.
-    let gap = image.pixel(0, 0);
-    assert_eq!(gap, Some([red, green, blue]), "in the gap");
-    let columns = window.x..window.x + width;
-    let rows = window.y..window.y + height;
-    let colours = image.distinct_colours(columns, rows);
+    let probe = ScreenProbe::new(&image).tolerance(0);
+    let background = first_color_after(&transcript, BACKGROUND_MARKER)
+        .expect("the compositor prints its background");
+    probe
+        .pixel((0, 0), background)
+        .expect("the gap between the window and the edge of the screen shows the desktop");
+    // The first pixel of the window is in the menu row, so it has the same color in each frame.
+    let first_pixel = first_color_after(&transcript, &first_blit_marker)
+        .expect("the compositor prints the first pixel");
+    probe
+        .pixel(window.top_left(), first_pixel)
+        .expect("the window is at the place that the shell prints");
+    let colours = probe.distinct_color_count(window);
     assert!(
         colours >= vnc::MIN_WINDOW_COLOURS,
         "the window has only {colours} colours"

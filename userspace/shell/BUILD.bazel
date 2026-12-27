@@ -26,15 +26,39 @@ rust_library(
     edition = "2024",
 )
 
+# The window is a library apart from the binary, so that its tests run on the host.
+rust_library(
+    name = "app",
+    srcs = glob(["src/app/*.rs"]),
+    crate_name = "terminal_app",
+    crate_root = "src/app/lib.rs",
+    edition = "2024",
+    deps = [
+        ":core",
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+rust_test(
+    name = "app_test",
+    crate = ":app",
+    size = "small",
+    deps = [":test_directory"],
+)
+
 rust_binary(
     name = "shell",
     srcs = ["src/main.rs"],
     edition = "2024",
     platform = "//platforms:x86_64-unknown-muffin",
     deps = [
-        ":core",
-        "//userspace/libs/egui_muffin",
+        ":app",
+        "//userspace/libs/compositor-protocol",
         "//userspace/libs/sys",
+        "//userspace/libs/ui",
         "@user_crates//egui",
     ],
 )

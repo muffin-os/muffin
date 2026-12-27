@@ -31,11 +31,55 @@ pub struct Line {
 }
 
 impl Line {
-    fn output(text: impl Into<String>) -> Self {
+    #[must_use]
+    pub const fn command(prompt: Prompt, input: String) -> Self {
+        Self {
+            prompt: Some(prompt),
+            text: input,
+        }
+    }
+
+    #[must_use]
+    pub fn output(text: impl Into<String>) -> Self {
         Self {
             prompt: None,
             text: text.into(),
         }
+    }
+
+    fn prompt_parts(&self) -> impl Iterator<Item = &str> {
+        self.prompt.iter().flat_map(Prompt::directory_and_sign)
+    }
+
+    #[must_use]
+    pub fn prompt_char_count(&self) -> usize {
+        self.prompt_parts().flat_map(str::chars).count()
+    }
+
+    pub fn chars(&self) -> impl Iterator<Item = char> {
+        self.prompt_parts()
+            .flat_map(str::chars)
+            .chain(self.text.chars())
+    }
+
+    #[must_use]
+    pub fn char_count(&self) -> usize {
+        self.chars().count()
+    }
+
+    /// A column in the prompt gives 0, and a column after the end gives the number of
+    /// characters of `text`.
+    #[must_use]
+    pub fn text_char_index_at(&self, column: usize) -> usize {
+        let index = column.saturating_sub(self.prompt_char_count());
+        index.min(self.text.chars().count())
+    }
+}
+
+impl fmt::Display for Line {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.prompt_parts().try_for_each(|part| f.write_str(part))?;
+        f.write_str(&self.text)
     }
 }
 
