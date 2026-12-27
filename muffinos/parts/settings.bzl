@@ -1,3 +1,3 @@
-"""This part holds the settings application."""
-
-FILES = {}
+FILES = {
+    "bin/settings": "//userspace/settings",
+}

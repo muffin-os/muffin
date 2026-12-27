@@ -1,0 +1,4 @@
+name: Settings
+exec: /bin/settings
+icon: settings
+keywords: [preferences, options, theme, shortcuts]

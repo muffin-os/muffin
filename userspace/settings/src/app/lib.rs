@@ -1,5 +1,6 @@
 //! `docs/design/guidelines/customization.md` has the rules for the pages.
 
+mod arguments;
 mod menu_bar;
 mod page;
 mod row;
@@ -15,6 +16,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub use arguments::{ArgumentError, requested_setting};
 use egui::{Context, Id, Rect, Ui, Vec2};
 use menu_bar::{MoveCommand, MoveError, ZoneItem};
 use muffin_settings::{Action, SETTINGS_PATH, Setting, SettingKey, Settings, ShortcutError};
