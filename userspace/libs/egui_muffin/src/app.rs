@@ -89,7 +89,9 @@ impl App {
     /// that moves the focus to the menu bar.
     /// [`App::window_rect`] shows the change after a later frame.
     pub fn set_full_screen(&mut self, is_full_screen: bool) -> io::Result<()> {
-        self.window.set_full_screen(is_full_screen)
+        self.frames
+            .surface_owner_mut()
+            .set_full_screen(is_full_screen)
     }
 
     /// Returns `true` when the user asked to close the window during the wait of the last frame.
@@ -114,9 +116,8 @@ impl App {
         self.frames.take_config_changed()
     }
 
-    /// `App::activate_role` calls the layer surface with the role `role`, for example
-    /// the shortcut sheet. It has no effect when no program has such a surface, or when a
-    /// window in the full screen covers the surface.
+    /// The call has no effect when no program has a layer surface with the role `role`, or when
+    /// a window in the full screen covers that surface.
     pub fn activate_role(&mut self, role: LayerRole, activation: ActivateEvent) -> io::Result<()> {
         self.frames.surface_mut().activate_role(role, activation)
     }

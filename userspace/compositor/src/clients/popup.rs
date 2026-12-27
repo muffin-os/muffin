@@ -73,10 +73,10 @@ impl Clients {
         self.close_surface(id, screen)?;
 
         // The parent can close or hide before the request arrives.
-        let can_have_popup = match self.top_level(parent) {
-            Some(TopLevel::Window(window)) => !window.surface().is_hidden(),
-            Some(TopLevel::Layer(_)) => self.layers.is_visible(parent),
-            Some(TopLevel::Popup(_)) => self.popups.is_open(parent),
+        let is_parent_on_screen = match self.opened_surface(parent) {
+            Some(OpenedSurface::Window(window)) => !window.surface().is_hidden(),
+            Some(OpenedSurface::Layer(_)) => self.layers.is_on_screen(parent),
+            Some(OpenedSurface::Popup(_)) => self.popups.is_open(parent),
             None => false,
         };
         let parent_origin = self
@@ -96,7 +96,13 @@ impl Clients {
             WindowRect::from(place)
         );
         if is_parent_on_screen {
-            let replaced = self.popups.open(id, parent, kind, placement);
+            let popup = Popup {
+                id,
+                parent,
+                kind,
+                placement,
+            };
+            let replaced = self.popups.open(popup).map_err(io::Error::other)?;
             self.finish_popup_close(replaced, screen);
         } else {
             self.hide_popups_and_tell_clients(&[id], screen);

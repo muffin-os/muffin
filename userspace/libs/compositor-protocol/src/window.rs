@@ -55,9 +55,8 @@ pub struct OpenWindowRequest {
     pub cause: WindowCause,
 }
 
-/// Tells why a client opens a window. A window that the user opens gets the focus. A
-/// window that a program opens by itself does not take the focus from a different
-/// window. It appears with a fade, if the settings do not reduce the motion.
+/// A window that the user opens gets the focus. A window that a program opens by itself does not
+/// take the focus from a different window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowCause {
     /// The user started the program, and this is its first window. A later window of the same
@@ -96,9 +95,8 @@ pub struct SetCommandsResponse {}
 /// windows are hidden. A start has no effect when the window is not the focused window of
 /// its workspace.
 ///
-/// The compositor can also end the full screen itself, for example when a different window
-/// of the workspace gets the focus. No event names this end. The client gets only the
-/// [`ConfigureEvent`] with the new size.
+/// The compositor can end the full screen itself, for example when a different window gets the
+/// focus. The client then gets only the [`ConfigureEvent`] with the new size.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetFullScreenRequest {
     pub is_full_screen: bool,
@@ -237,6 +235,7 @@ pub enum WindowRequest {
     OpenWindow(OpenWindowRequest),
     SetTitle(SetTitleRequest),
     SetCommands(SetCommandsRequest),
+    SetFullScreen(SetFullScreenRequest),
     Pong(PongRequest),
     NewBuffer(NewBufferRequest),
     Damage(DamageRequest),
@@ -250,6 +249,7 @@ pub enum WindowResponse {
     OpenWindow(OpenWindowResponse),
     SetTitle(SetTitleResponse),
     SetCommands(SetCommandsResponse),
+    SetFullScreen(SetFullScreenResponse),
     Pong(PongResponse),
     NewBuffer(NewBufferResponse),
     Damage(DamageResponse),

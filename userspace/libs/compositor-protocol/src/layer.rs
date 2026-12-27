@@ -16,7 +16,8 @@
 //!
 //! The keyboard goes to the first of these that is present:
 //!
-//! 1. The last shown of the visible surfaces with [`KeyboardMode::Exclusive`].
+//! 1. The last shown of the visible surfaces with [`KeyboardMode::Exclusive`] that no
+//!    window in the full screen covers.
 //! 2. The activated surface, while it is visible. [`KeyboardMode::OnActivation`]
 //!    tells when the activation of a surface starts and ends.
 //! 3. The focused window.
@@ -73,15 +74,16 @@ pub enum KeyboardMode {
     /// An [`ActivateEvent`] activates the surface. The activation ends when the
     /// surface hides or closes, when the client sends [`ReleaseKeyboardRequest`],
     /// when a window gets a press, when the user opens a window, when the user does a
-    /// shortcut for the windows or the workspaces, and when a different surface with
-    /// this mode gets an [`ActivateEvent`]. The activated surface has the keyboard while
-    /// it is visible, no surface with [`KeyboardMode::Exclusive`] is visible, and no popup
-    /// takes the keyboard.
+    /// shortcut for the windows or the workspaces, when a window in the full screen covers
+    /// the surface, and when a different surface with this mode gets an [`ActivateEvent`].
+    /// The activated surface has the keyboard while it is visible, no surface with
+    /// [`KeyboardMode::Exclusive`] is visible, and no popup takes the keyboard.
     OnActivation,
     /// The surface has the keyboard for the full time that it is visible, with the
-    /// exception of the time in which a popup takes the keyboard. When more surfaces
-    /// with this mode are visible, only the last shown one has the keyboard. A shortcut
-    /// for the windows or the workspaces hides the surface.
+    /// exception of the time in which a popup takes the keyboard or a window in the full
+    /// screen covers the surface. When more surfaces with this mode are visible, only the
+    /// last shown one has the keyboard. A shortcut for the windows or the workspaces hides
+    /// each surface with this mode that no window covers.
     Exclusive,
 }
 
@@ -116,8 +118,7 @@ pub enum Bounds {
     Screen {
         exclusive_zone: Option<ExclusiveZone>,
     },
-    /// This is the screen without the exclusive zones of the visible surfaces. Each
-    /// window of `OpenWindow` has its place in the work area.
+    /// This is the screen without the exclusive zones of the visible surfaces.
     WorkArea,
 }
 
@@ -192,19 +193,10 @@ pub struct ReleaseKeyboardRequest {}
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseKeyboardResponse {}
 
-/// A rectangle on the screen, in pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScreenRect {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// Sends [`ActivateEvent`] to one layer surface with the role `role`: to the
-/// visible surface that its client showed last. When all of them are hidden, the
-/// surface that its client opened or showed last gets the event. The request has
-/// no effect when no surface has the role.
+/// Sends [`ActivateEvent`] to the surface with the role. When more surfaces have the role, the
+/// visible one that appeared last gets the event. When all of them are hidden, the one that its
+/// client opened or showed last gets it. The request has no effect when no surface has the role,
+/// or when a window in the full screen covers the surface.
 ///
 /// Each client can send this request, also a client without a surface.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

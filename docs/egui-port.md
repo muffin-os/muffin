@@ -204,7 +204,7 @@ The API is `App::open()`, `App::open_with(options)` and `App::next_frame(ui)`. `
 
 `App::open_for_input(options, serial)` opens a window as the answer to an input of the user, and `App::input_serial()` of the window that got the input gives the serial. Section 4.3 tells the difference from `App::open_with`.
 
-`App::set_title(title, has_unsaved_changes)` and `App::set_commands(commands)` give the window data to the compositor. They send only a change.
+`App::set_title(title, has_unsaved_changes)` and `App::set_commands(commands)` give the window data to the compositor. They send only a change. `App::set_full_screen(is_full_screen)` starts or ends the full screen of the window.
 
 The cursor gets the shape that agrees with the cursor icon of egui. `request_progress_cursor(ctx)` asks for the shape `progress` for one frame.
 
@@ -288,16 +288,16 @@ A layer surface is a part of the system that is not a window. The messages of th
 - `Placement` has an anchor for each axis. The anchors are relative to the full screen or to the work area. The compositor selects a place inside them and sends it with `Configure`.
 - The work area is the screen without the exclusive zones of the visible surfaces. When the work area changes, the compositor sends `Configure` to each surface that gets a new position or a new size.
 - A new surface is hidden. After `LayerApp::show()` for a hidden surface, the next `next_frame()` draws one frame and then sends `Show`. A hidden surface keeps its texture.
-- The launcher and the shortcut sheet are never visible together. When a client shows a hidden one of them, the compositor hides the one that is visible at that time and sends `Hidden` to its client. It does the same with the launcher after a press outside. A shortcut for the windows or the workspaces hides each visible surface with the keyboard mode `Exclusive` in the same way. A press is outside the launcher when neither the launcher nor a popup on it has the pointer. No surface gets that press or its release.
+- The launcher and the shortcut sheet are never visible together. When a client shows a hidden one of them, the compositor hides the one that is visible at that time and sends `Hidden` to its client. It does the same with the launcher after a press outside. A shortcut for the windows or the workspaces hides each visible surface with the keyboard mode `Exclusive` in the same way, if no window in the full screen covers it. A press is outside the launcher when neither the launcher nor a popup on it has the pointer. No surface gets that press or its release.
 - With a fade time, the opacity goes from 0 to the full value in that time. The compositor uses 100 ms for a longer time. The surface can get the pointer from the start of the fade.
 
 An open menu has the keyboard before all other surfaces, as section 3.9 tells. Without an open menu, the keyboard goes to the first of these that is present:
 
-1. The visible surface with the keyboard mode `Exclusive`. When there are more, the last shown one gets the keyboard.
-2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, when a window gets a press, when the user opens a window, and when the user does a shortcut for the windows or the workspaces.
+1. The visible surface with the keyboard mode `Exclusive`, if no window in the full screen covers it. When there are more, the last shown one gets the keyboard.
+2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, when a window gets a press, when the user opens a window, when the user does a shortcut for the windows or the workspaces, and when a window in the full screen covers the surface.
 3. The focused window.
 
-`ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that. A client with the mode `OnActivation` that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the surface can take the keyboard at a later `Show`.
+`ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role, or when a window in the full screen covers the surface. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that. A client with the mode `OnActivation` that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the surface can take the keyboard at a later `Show`.
 
 ### 3.9 Popups
 
@@ -361,7 +361,7 @@ A client tells in `OpenWindow` why it opens the window:
 
 - With `ProgramStart`, it is the first window of the program, so the user opens it. The window splits the focused window and gets the focus. `App::open_with` sends this for the first window of the program.
 - With `Input(serial)`, the window is the answer to an input of the user. The serial comes from a key event or from an event of a mouse button. The window splits the focused window and gets the focus.
-- With `Program`, the program opens the window by itself. The window splits a window of the same application, or the largest window. It does not take the focus from a different window. It appears with a fade of the time `time.fade`. With the setting `motion.reduce`, it has no fade. `App::open_with` sends this for each later window of the program.
+- With `Program`, the program opens the window by itself. The window splits a window of the same application, or the largest window. It does not take the focus from a different window. It appears with a fade of the time `time.fade`. With the setting `motion.reduce`, it has no fade. A window that opens while a different window covers the full screen also has no fade. `App::open_with` sends this for each later window of the program.
 
 A second `ProgramStart` on one connection and a serial that no input has are the same as `Program`.
 
@@ -370,6 +370,7 @@ The messages are in `userspace/libs/compositor-protocol/src/window.rs`:
 - A client sends `OpenWindow`. The compositor answers and then sends `Configure` with the size and the screen position. When a window opens or closes, the other windows can also get a `Configure`.
 - The client asks for a buffer of the new size with `NewBuffer`. It draws only into its last buffer. The old buffer stays on the screen until the first `Finish` with damage of the new one.
 - The compositor can send `Configure` at any time. `App` then draws its next frame in the new size. Until then, the compositor cuts off the part of the old buffer that is outside the new place.
+- With `SetFullScreen`, the focused window of a workspace covers the screen. The surfaces of the layer `Bar` are then not on the screen, their popups close, and they do not get the keyboard. The work area does not change. The full screen ends at a request with `false` and at `Super`+`F`. It also ends when a different window of the workspace gets the focus, and when the window closes or moves to a different workspace.
 - The compositor draws after each request of a client and after each group of input events. Thus all windows get their new places in the same frame.
 
 The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.

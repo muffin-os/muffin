@@ -38,6 +38,8 @@ pub struct ClientSurface {
     layer: Layer,
     rank: Rank,
     appearance: Appearance,
+    /// A window in the full screen covers this surface, so its buffers are hidden.
+    is_covered: bool,
     /// This is the last buffer that the client finished. It has the look of
     /// `appearance`.
     finished: Option<SurfaceId>,
@@ -122,8 +124,30 @@ impl ClientSurface {
             Some(_) => Appearance::FadesIn(Fade::new(Instant::now(), fade_time)),
             None => Appearance::WaitsForFade(fade_time),
         };
-        if let Some(buffer) = &self.finished {
-            show_buffer(buffer, &self.appearance, stack);
+        self.show_finished(stack);
+    }
+
+    pub fn set_covered<T>(&mut self, is_covered: bool, stack: &mut SurfaceStack<T>) {
+        if self.is_covered == is_covered {
+            return;
+        }
+        self.is_covered = is_covered;
+        match &self.finished {
+            Some(buffer) if is_covered => stack.hide(buffer),
+            _ => self.show_finished(stack),
+        }
+    }
+
+    /// This function shows the finished buffer with the opacity of the appearance. It has
+    /// no effect without a finished buffer, while the appearance shows nothing, or while a
+    /// window in the full screen covers the surface.
+    fn show_finished<T>(&self, stack: &mut SurfaceStack<T>) {
+        if let Some(buffer) = &self.finished
+            && let Some(opacity) = self.appearance.opacity()
+            && !self.is_covered
+        {
+            stack.set_opacity(buffer, opacity);
+            stack.show(buffer);
         }
     }
 

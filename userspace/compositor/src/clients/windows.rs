@@ -133,13 +133,18 @@ impl Clients {
                     self.close_popup_tree(menu, screen);
                 }
             }
+            Effect::FullScreen(window) => {
+                self.full_screen = window.map(client_of);
+                self.layers.set_full_screen_window(window.is_some());
+                let covered: Vec<_> = self.layers.covered().collect();
+                for &id in &covered {
+                    self.close_popup_tree(id, screen);
+                }
+            }
             // `WindowManager::cursor` gives the shape of the cursor. No part of the
-            // compositor asks the controller for the full screen or for the drag of a
-            // window, and no client reads the snapshot.
-            Effect::Cursor(_)
-            | Effect::FullScreen(_)
-            | Effect::DropOutline(_)
-            | Effect::Snapshot(_) => {}
+            // compositor asks the controller for the drag of a window, and no client reads
+            // the snapshot.
+            Effect::Cursor(_) | Effect::DropOutline(_) | Effect::Snapshot(_) => {}
         }
     }
 

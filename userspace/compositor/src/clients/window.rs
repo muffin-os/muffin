@@ -5,8 +5,9 @@ use compositor_heartbeat::{Beat, Heartbeat};
 use compositor_protocol::window::{
     DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest, DisplayInfoResponse,
     FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse, OpenWindowRequest,
-    PingEvent, PongRequest, PongResponse, SetCommandsRequest, SetCommandsResponse, SetTitleRequest,
-    SetTitleResponse, WindowCommand, WindowRequest, WindowResponse,
+    PingEvent, PongRequest, PongResponse, SetCommandsRequest, SetCommandsResponse,
+    SetFullScreenRequest, SetFullScreenResponse, SetTitleRequest, SetTitleResponse, WindowCommand,
+    WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
@@ -165,6 +166,15 @@ impl Clients {
             WindowRequest::SetCommands(SetCommandsRequest { commands }) => {
                 self.require_window(id)?.set_commands(commands);
                 self.respond_window(id, WindowResponse::SetCommands(SetCommandsResponse {}));
+            }
+            WindowRequest::SetFullScreen(SetFullScreenRequest { is_full_screen }) => {
+                self.require_window(id)?;
+                let response = SetFullScreenResponse {};
+                self.respond_window(id, WindowResponse::SetFullScreen(response));
+                self.windows
+                    .set_full_screen(id.into(), is_full_screen)
+                    .map_err(io::Error::other)?;
+                self.update_screen_and_seat(screen);
             }
             WindowRequest::Pong(PongRequest { serial }) => {
                 self.require_window(id)?.receive_pong(serial);

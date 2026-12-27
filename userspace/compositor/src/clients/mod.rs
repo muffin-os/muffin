@@ -183,7 +183,7 @@ impl Surfaces for ClientSurfaces<'_> {
     }
 
     fn is_visible_layer(&self, id: ClientId) -> bool {
-        self.layers.is_visible(id)
+        self.layers.is_on_screen(id)
     }
 
     fn visible_layer_with_exclusive_keyboard(&self) -> Option<ClientId> {
@@ -718,6 +718,7 @@ impl Clients {
         let stack = screen.scene_mut().surfaces_mut();
         for (&id, client) in &mut self.clients {
             if let Some(TopLevel::Layer(surface)) = &mut client.top_level {
+                surface.set_covered(self.layers.is_covered(id), stack);
                 let configure = surface.set_rect(self.layers.rect(id), stack);
                 client.push_configure(configure);
             }

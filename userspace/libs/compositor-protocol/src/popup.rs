@@ -23,14 +23,14 @@
 //!   [`PopupKind::Menu`], and no surface gets the press or its release. A press is
 //!   outside when no popup has the pointer. A child popup is a part of its parent
 //!   popup: a press in one of the two closes neither.
-//! - The parent closes or hides.
+//! - The parent closes or hides, or a window in the full screen covers it.
 //! - The focused window changes, also when no window has the focus after that. This closes
 //!   each popup with [`PopupKind::Menu`] that is not on the new focused window.
 //! - The user does a shortcut for the windows or the workspaces. This closes each popup
 //!   with [`PopupKind::Menu`].
 //! - A different popup takes its place, as [`PopupKind`] tells.
 //! - The parent cannot have the popup when `OpenPopup` arrives, because the parent
-//!   closed or is hidden.
+//!   closed, is hidden, or is below a window in the full screen.
 //!
 //! A closed popup is not on the screen, gets no input, and does not appear again. Its
 //! connection stays. The client can still send each request about the popup. Thus a

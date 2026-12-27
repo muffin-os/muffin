@@ -1,5 +1,5 @@
 use compositor_protocol::layer::{
-    Bounds, ExclusiveZone, KeyboardMode, LayerOptions, LayerRole, MAX_FADE_TIME, Placement,
+    KeyboardMode, Layer, LayerOptions, LayerRole, MAX_FADE_TIME, Placement,
 };
 use gfx::api::Rect;
 
@@ -28,6 +28,7 @@ pub struct Layers<Id> {
     // The surface that its client opened or showed last is at the end, because an activation and
     // the keyboard go to the newest surface.
     entries: Vec<Entry<Id>>,
+    has_full_screen_window: bool,
 }
 
 impl<Id: Copy + Eq> Layers<Id> {
@@ -41,6 +42,7 @@ impl<Id: Copy + Eq> Layers<Id> {
                 height: screen_height,
             },
             entries: Vec::new(),
+            has_full_screen_window: false,
         }
     }
 
@@ -93,13 +95,13 @@ impl<Id: Copy + Eq> Layers<Id> {
         self.entry(id).is_some_and(|entry| entry.is_visible)
     }
 
-    /// Tells whether a window covers the full screen. A surface of [`Layer::Bar`] stays
-    /// visible for its client, and it keeps its exclusive zone. The user does not see it.
-    pub fn set_full_screen(&mut self, has_full_screen: bool) {
-        self.has_full_screen = has_full_screen;
+    /// A window in the full screen covers each surface of [`Layer::Bar`]. Such a surface stays
+    /// visible for its client, and it keeps its exclusive zone.
+    pub fn set_full_screen_window(&mut self, has_full_screen_window: bool) {
+        self.has_full_screen_window = has_full_screen_window;
     }
 
-    /// Returns the surfaces that a window in the full screen covers, also the hidden ones.
+    /// Returns also the hidden surfaces.
     pub fn covered(&self) -> impl Iterator<Item = Id> {
         self.entries
             .iter()
@@ -107,13 +109,12 @@ impl<Id: Copy + Eq> Layers<Id> {
             .map(|entry| entry.id)
     }
 
-    /// Returns `false` also when `id` is not a layer surface.
     #[must_use]
     pub fn is_covered(&self, id: Id) -> bool {
-        self.covered().any(|covered| covered == id)
+        self.entry(id)
+            .is_some_and(|entry| self.is_entry_covered(entry))
     }
 
-    /// Returns `true` when the user sees the surface `id`.
     #[must_use]
     pub fn is_on_screen(&self, id: Id) -> bool {
         self.is_visible(id) && !self.is_covered(id)
@@ -145,7 +146,10 @@ impl<Id: Copy + Eq> Layers<Id> {
     #[must_use]
     pub fn surface_with_exclusive_keyboard(&self) -> Option<Id> {
         self.visible()
-            .rfind(|entry| entry.options.keyboard_mode == KeyboardMode::Exclusive)
+            .rfind(|entry| {
+                entry.options.keyboard_mode == KeyboardMode::Exclusive
+                    && !self.is_entry_covered(entry)
+            })
             .map(|entry| entry.id)
     }
 
@@ -188,6 +192,10 @@ impl<Id: Copy + Eq> Layers<Id> {
         placement::place(placement, self.screen, self.work_area())
     }
 
+    fn is_entry_covered(&self, entry: &Entry<Id>) -> bool {
+        self.has_full_screen_window && entry.options.layer == Layer::Bar
+    }
+
     fn visible(&self) -> impl DoubleEndedIterator<Item = &Entry<Id>> {
         self.entries.iter().filter(|entry| entry.is_visible)
     }
@@ -203,7 +211,9 @@ impl<Id: Copy + Eq> Layers<Id> {
 
 #[cfg(test)]
 mod tests {
-    use compositor_protocol::layer::{Anchor, Edge, Layer};
+    use std::time::Duration;
+
+    use compositor_protocol::layer::{Anchor, Bounds, Edge, ExclusiveZone};
 
     use super::*;
 
@@ -337,5 +347,53 @@ mod tests {
         );
         layers.remove("bar");
         assert_eq!(layers.work_area(), below(0));
+    }
+
+    #[test]
+    fn a_window_in_the_full_screen_covers_only_the_surfaces_of_the_bar_layer() {
+        let mut layers =
+            hidden_layers(&[("launcher", LayerRole::Launcher, KeyboardMode::Exclusive)]);
+        let bar = LayerOptions {
+            layer: Layer::Bar,
+            ..options(LayerRole::Bar, KeyboardMode::Exclusive)
+        };
+        layers.add("bar", bar);
+        layers.show("launcher");
+        layers.show("bar");
+        assert_eq!(layers.surface_with_exclusive_keyboard(), Some("bar"));
+
+        layers.set_full_screen_window(true);
+        assert_eq!(layers.covered().collect::<Vec<_>>(), ["bar"]);
+        assert!(layers.is_visible("bar") && !layers.is_on_screen("bar"));
+        assert!(layers.is_on_screen("launcher"));
+        assert_eq!(layers.surface_with_exclusive_keyboard(), Some("launcher"));
+
+        layers.set_full_screen_window(false);
+        assert!(layers.is_on_screen("bar"));
+    }
+
+    #[test]
+    fn an_unknown_surface_has_no_options_and_no_place() {
+        let mut layers = hidden_layers(&[("bar", LayerRole::Bar, KeyboardMode::Never)]);
+        layers.show("bar");
+        let options = *layers.options("bar").unwrap();
+        layers.set_placement("unknown", options.placement);
+        layers.hide("unknown");
+        assert_eq!(layers.show("unknown"), None);
+        assert_eq!(layers.options("unknown"), None);
+        assert_eq!(layers.rect("unknown"), None);
+        assert!(!layers.is_visible("unknown") && !layers.is_covered("unknown"));
+        assert!(layers.is_visible("bar"));
+    }
+
+    #[test]
+    fn a_new_surface_replaces_the_surface_with_the_same_id() {
+        let mut layers = hidden_layers(&[("bar", LayerRole::Bar, KeyboardMode::Never)]);
+        layers.show("bar");
+        layers.add("bar", options(LayerRole::Launcher, KeyboardMode::Never));
+        assert!(layers.has_role("bar", LayerRole::Launcher));
+        assert!(!layers.is_visible("bar"));
+        layers.remove("bar");
+        assert_eq!(layers.options("bar"), None);
     }
 }

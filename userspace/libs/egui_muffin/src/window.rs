@@ -5,8 +5,8 @@ use std::{env, io};
 use compositor_protocol::seat::InputSerial;
 use compositor_protocol::window::{
     DisplayInfoRequest, DisplayInfoResponse, OpenWindowRequest, OpenWindowResponse,
-    SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCause,
-    WindowCommand, WindowRequest, WindowResponse,
+    SetCommandsRequest, SetCommandsResponse, SetFullScreenRequest, SetFullScreenResponse,
+    SetTitleRequest, SetTitleResponse, WindowCause, WindowCommand, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, connect};
 
@@ -128,6 +128,16 @@ impl Window {
         }
         self.commands = commands;
         Ok(())
+    }
+
+    pub fn set_full_screen(&mut self, is_full_screen: bool) -> io::Result<()> {
+        // The compositor can end the full screen itself, and no event tells us. Thus we cannot
+        // know if the request is a change, and we always send it.
+        let request = WindowRequest::SetFullScreen(SetFullScreenRequest { is_full_screen });
+        match call(&mut self.surface.connection_mut(), request)? {
+            WindowResponse::SetFullScreen(SetFullScreenResponse {}) => Ok(()),
+            other => Err(unexpected(other)),
+        }
     }
 }
 

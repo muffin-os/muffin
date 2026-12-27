@@ -156,15 +156,28 @@ impl Clients {
         self.update_seat(screen, |seat, surfaces| seat.end_activation(id, surfaces));
     }
 
-    fn end_activation(&mut self, id: ClientId, screen: &Screen) {
+    pub(super) fn end_activation(&mut self, id: ClientId, screen: &Screen) {
         let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
         let events = self.seat.end_activation(id, &surfaces);
         self.send(events);
     }
 
-    /// This function calls the layer surface with the role `role`. It has no effect
-    /// when no client has such a surface.
-    fn activate_role(&mut self, role: LayerRole, activation: ActivateEvent, screen: &Screen) {
+    /// The user pressed the shortcut that calls the role `role`. A shortcut of the system
+    /// works in each application, so a window that covers the surface leaves the full screen.
+    pub(super) fn press_role_shortcut(&mut self, role: LayerRole, screen: &mut Screen) {
+        let target = self.layers.activation_target(role);
+        if target.is_some_and(|id| self.layers.is_covered(id)) {
+            self.windows.end_full_screen();
+            self.update_screen(screen);
+        }
+        let activation = ActivateEvent {
+            action: None,
+            anchor: None,
+        };
+        self.activate_role(role, activation, screen);
+    }
+
+    fn activate_role(&mut self, role: LayerRole, activation: ActivateEvent, screen: &mut Screen) {
         let Some(id) = self.layers.activation_target(role) else {
             println!("compositor: no layer surface has the role {}", role.name());
             return;

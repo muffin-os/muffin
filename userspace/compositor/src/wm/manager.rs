@@ -215,9 +215,21 @@ impl WindowManager {
         self.controller.snapshot()
     }
 
-    pub fn set_title(&mut self, window: WindowId, title: String) {
-        let effects = self.controller.set_title(window, title);
-        self.add(effects.expect("the window is open"));
+    pub fn set_title(&mut self, window: WindowId, title: String) -> Result<(), LayoutError> {
+        let effects = self.controller.set_title(window, title)?;
+        self.receive_effects(effects);
+        Ok(())
+    }
+
+    /// See [`Controller::set_full_screen`].
+    pub fn set_full_screen(
+        &mut self,
+        window: WindowId,
+        is_full_screen: bool,
+    ) -> Result<(), LayoutError> {
+        let effects = self.controller.set_full_screen(window, is_full_screen)?;
+        self.receive_effects(effects);
+        Ok(())
     }
 
     pub fn set_work_area(&mut self, work_area: Rect) {
