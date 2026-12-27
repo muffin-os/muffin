@@ -41,6 +41,7 @@ The window that shared the split takes the full space again and gets the focus.
 | Press `Super`+`R`. Then press the arrow keys. | An arrow key moves the right edge or the bottom edge of the focused window by 16 px. If the window is at the right or the bottom edge of the screen, the arrow key moves the opposite edge. `Enter` or `Esc` stops the change of the size. |
 
 The target for the drag is 8 px. It is the 4 px gap and the 2 px border on each side of the gap.
+This target is an exception to the rule for the [height of a target](../shapes-and-spacing.md). `Super`+`R` changes the size with the keyboard.
 The windows show their new size in each frame of the drag.
 
 ## Fill the workspace

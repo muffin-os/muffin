@@ -22,7 +22,9 @@ One setting makes all things larger: text, icons, controls, lines, and gaps.
 - The control with the focus always has a visible focus ring. The ring has a contrast of 3:1 or more.
 - Each command is in the menu row. Thus the command search finds each command.
 - The user can always move the focus out of an element. `Esc` always leaves a menu, a dialog, or the launcher.
-- A target for the mouse is 28 px high or more.
+- A target for the mouse is as high as a row or higher (`size.row`). A row is 28 px high in the two default themes.
+  A [custom theme](../theme/custom-themes.md) can make a row smaller, down to 24 px.
+- The gap between two windows is an exception. Its target is 8 px. `Super`+`R` changes the size with the keyboard. See [tiling](../behaviors/tiling.md).
 
 ## Never color only
 

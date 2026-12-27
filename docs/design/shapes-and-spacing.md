@@ -47,7 +47,10 @@ A normal row is 28 px high. The toolbar and a launcher result are 36 px high. Th
 | `row-large` | 36 px | This height is for a toolbar and a launcher result. It is also for the controls of the login screen and the lock screen. |
 | `row-input` | 44 px | This height is for the input of the launcher. |
 
-A target for the mouse is 28 px high or more. A small control, such as a 16 px checkbox, has a 28 px high target that includes its label.
+A target for the mouse is as high as a row or higher. The token `size.row` gives the height of a row.
+A row is 28 px high in the two default themes. A custom theme can make a row smaller, down to 24 px.
+A small control, such as a 16 px checkbox, has a target that is as high as a row and includes its label.
+The gap between two windows is an exception. Its target is 8 px. See [tiling](behaviors/tiling.md).
 
 ## Depth without shadows
 
