@@ -1,11 +1,3 @@
-//! This program is an application that sends notifications. The name of the program file is
-//! the name of its window and its application id.
-//!
-//! The keys of [`Window::press`] send notifications or store settings. The program prints a
-//! line for each change of the focus, for each notification that it sent with a [`Notifier`],
-//! for each action that the user activated, for the settings that it stored, and for the end
-//! of [`flood`]. It also prints a line with `FAIL` for each error.
-
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 use std::{io, thread};
@@ -19,10 +11,6 @@ use muffin_notify::{
 use test_guest::{
     FocusReport, change_settings, exit_on_error, pressed_keys, program_name, report_error,
 };
-use muffin_settings::SETTINGS_PATH;
-
-/// The user can open the list before a notification with this delay arrives.
-const DELAY: Duration = Duration::from_millis(2500);
 
 fn message() -> Notification {
     Notification {
@@ -166,67 +154,11 @@ fn run(program: &'static str) -> io::Result<()> {
                 // frames in this time.
                 thread::spawn(move || report_error(program, do_action(program, key)));
             }
-        }
-    }
-
-    fn press(&self, key: Key) {
-        match key {
-            Key::Num1 => self.start(critical(), Duration::ZERO, End::AfterAction),
-            Key::Num2 => self.start(success(), Duration::ZERO, End::AfterAction),
-            Key::Num3 => self.start(message(), Duration::ZERO, End::AfterAction),
-            Key::Num4 => self.start(info(), Duration::ZERO, End::AfterAction),
-            Key::Num5 => self.start(info(), DELAY, End::AfterAction),
-            Key::Num6 => self.start(success(), Duration::ZERO, End::Immediately),
-            Key::Num7 => self.start(critical_message(), Duration::ZERO, End::AfterAction),
-            Key::Num8 => self.spawn(flood),
-            Key::T => self.store("notification.time: 3\n"),
-            Key::Q => self.store("notification.time: 30\nnotification.quiet-mode: true\n"),
-            Key::L => self.store("notification.time: 30\nnotification.limit: 1\n"),
-            Key::S => self.store(
-                "theme: dark\nscale: 150\nmotion.reduce: true\nnotification.time: 30\n\
-                 notification.corner: top-right\n",
-            ),
-            _ => {}
-        }
-    }
-
-    fn start(&self, notification: Notification, delay: Duration, end: End) {
-        self.spawn(move |name| send(name, notification, delay, end));
-    }
-
-    /// Runs `work` on a new thread, so that the window continues to draw frames while the
-    /// thread waits for the client.
-    fn spawn(&self, work: impl FnOnce(&str) -> io::Result<()> + Send + 'static) {
-        let name = self.name.clone();
-        thread::spawn(move || {
-            if let Err(e) = work(&name) {
-                println!("{name}: FAIL {e}");
-            }
-        });
-    }
-
-    fn store(&self, settings: &str) {
-        if let Err(e) = store(&self.name, settings) {
-            println!("{}: FAIL {e}", self.name);
-        }
+        })?;
     }
 }
 
 fn main() {
-    let program = env::args().next().unwrap_or_default();
-    let file = Path::new(&program).file_name();
-    let name = file.and_then(|name| name.to_str()).unwrap_or_default();
-    let mut window = Window {
-        name: name.to_owned(),
-        has_focus: false,
-    };
-    let result: io::Result<()> = App::open().and_then(|mut app| {
-        loop {
-            app.next_frame(|ui| window.ui(ui))?;
-        }
-    });
-    if let Err(e) = result {
-        println!("{name}: FAIL {e}");
-        exit(1);
-    }
+    let program = program_name();
+    exit_on_error(program, run(program));
 }

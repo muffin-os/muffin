@@ -68,10 +68,14 @@ fn check_focus_ring(ui: &mut UiSession, focused: ShownNotification) -> Result<()
     screen.check_inner_focus_ring(ring, Role::AccentBorder)
 }
 
-/// A release on the text opens the source. The program `notify-mail` does not run yet.
+/// A release on the text opens the source. The program `notify-mail` does not run yet, and its
+/// window gets the key that the user presses before it opens.
 fn use_the_mouse(ui: &mut UiSession) -> Result<(), String> {
-    let opened = [focus_line(MAIL, true), HIDDEN.to_owned()];
-    click(ui, "text-1", &opened)?;
+    let line_count = click(ui, "text-1", &[HIDDEN.to_owned()])?;
+    ui.key("x")?;
+    let opened = [focus_line(MAIL, true), format!("{MAIL}: key X")];
+    wait_for_all(ui, line_count, &opened)?;
+    check_absent(ui, line_count, &format!("{NOTES}: key X"))?;
     // The window of the source of notification 5 exists.
     let opened = [
         focus_line(MAIL, false),

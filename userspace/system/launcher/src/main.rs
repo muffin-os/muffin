@@ -60,12 +60,6 @@ fn hide_and_perform(
     client: &mut ShellClient,
     programs: &mut Vec<Child>,
 ) -> io::Result<()> {
-    if let Action::FocusWindow(window) | Action::RunCommand { window, .. } = &action {
-        // If the window is still open, this also hides the launcher. If the launcher hid itself
-        // first, a menu bar that is activated would get the keyboard before the window.
-        client.focus_window(*window)?;
-    }
-    app.hide()?;
     match action {
         Action::Close => app.hide(),
         Action::StartProgram { program, arguments } => {

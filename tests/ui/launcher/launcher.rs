@@ -454,8 +454,9 @@ fn leave_with_a_workspace_shortcut(ui: &mut UiSession) -> Result<(), String> {
 
 fn start_an_application(ui: &mut UiSession) -> Result<(), String> {
     search(ui, "notes", "tune", "Application:Music")?;
-    // The window opens some time after the launcher hides. It gets the text of this time.
-    let line_count = key(ui, "ret", &["compositor: layer launcher hidden"])?;
+    let first_line_index =
+        ui.act_and_wait(|ui| ui.key("ret"), &["compositor: layer launcher hidden"])?;
+    // `songs` opens its window later. The window must get this text.
     ui.type_text("hi")?;
     let opened = ["songs: arguments=[]", "songs: focus=true", "songs: text=hi"];
     wait_for_all(ui, line_count, &opened)?;

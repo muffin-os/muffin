@@ -18,6 +18,7 @@ pub fn focus_or_start_application(app_id: &str) -> io::Result<()> {
         let program = program.display();
         return Err(io::Error::other(format!("{program} does not exist")));
     }
+    subscription.client().expect_window()?;
     let mut child = Command::new(program).args(arguments).spawn()?;
     // The kernel keeps a program that ended until its parent waits for it.
     thread::spawn(move || child.wait());
