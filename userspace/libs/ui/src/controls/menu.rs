@@ -1,21 +1,41 @@
-//! The commands and the menus of an application.
+//! The menus of `docs/design/components/menu.md`: the context menu
+//! of an element and the menu below a control.
 //!
 //! A [`Command`] is the smallest part of the model. An item of a [`Menu`] is a
-//! command, or it opens a [`Submenu`]. Each item of a submenu is a command.
+//! command, or it opens a [`Submenu`]. Each item of a submenu is a command. Each
+//! function that shows a menu gives the [`CommandId`] of the command that the
+//! user starts.
+//!
+//! # The keyboard
+//!
+//! In an open menu, `Up` and `Down` move the current item and stop at the two
+//! ends. `Right` goes into the submenu of the current item, and `Left` goes back.
+//! `Enter` and `Space` start the current command when the key goes up. A move of
+//! the current item while the key is down cancels the command.
 
+mod context;
+pub mod list;
+mod open_menu;
 #[cfg(test)]
 mod tests;
 
 use std::borrow::Cow;
 
+pub use context::{MenuOutput, context_menu, menu_below};
+use egui::{Color32, Context, Painter, Pos2, Rect, Vec2};
+use list::{Item, ItemKind, Line};
 use muffin_settings::Shortcut;
 
-use crate::audit::{MenuEntry, MenuOutline};
+use crate::audit::{
+    self, Availability, ControlName, ControlRecord, MenuEntry, MenuOutline, Record,
+};
 use crate::writing::TextKind;
+use crate::{format, style};
 
-/// The id of a command. Two different commands of a window have different ids. A
-/// context menu can show a command of the menu row, and the command then has the
-/// same id. An id contains no white space.
+/// Two different commands of a window have different ids. A context menu can show
+/// a command of the menu row, which then has the same id in the two places. An id
+/// contains no white space, because it is also the name of the item in its probe
+/// line.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CommandId(Cow<'static, str>);
 
@@ -118,12 +138,37 @@ impl Command {
         }
     }
 
+    pub(crate) fn item(&self) -> Item<'_> {
+        Item {
+            probe_name: Some(self.id.as_str()),
+            label: &self.label,
+            disabled_reason: self.disabled_reason.as_deref(),
+            kind: ItemKind::Selectable {
+                is_on: self.kind.is_on(),
+                shortcut: self.shortcut,
+            },
+        }
+    }
+
     fn outline(&self) -> MenuEntry {
         MenuEntry::Item {
             command_id: self.id.as_str().to_owned(),
             kind: self.text_kind(parent),
             label: self.label.clone(),
         }
+    }
+
+    fn record(&self, ctx: &Context) {
+        audit::record(ctx, || Record::Label {
+            kind: self.text_kind(),
+            text: self.label.clone(),
+        });
+        audit::record(ctx, || {
+            Record::Control(ControlRecord {
+                shortcut: self.shortcut.map(format::shortcut),
+                ..labeled_control(&self.label, self.disabled_reason.as_deref())
+            })
+        });
     }
 }
 
@@ -203,6 +248,10 @@ impl Submenu {
     pub fn disabled(mut self, reason_sentence: impl Into<String>) -> Self {
         self.disabled_reason = Some(reason_sentence.into());
         self
+    }
+
+    fn commands(&self) -> impl Iterator<Item = &Command> {
+        self.entries.iter().filter_map(SubmenuEntry::command)
     }
 
     fn outline(&self) -> MenuOutline {
@@ -305,29 +354,26 @@ impl Menu {
         }
     }
 
-fn lines(entries: &[Entry]) -> Vec<Line<'_>> {
-    entries
-        .iter()
-        .map(|entry| match entry {
-            Entry::Command(command) => Line::Item(command.item()),
-            Entry::Submenu(submenu) => Line::Item(Item {
-                name: None,
-                label: &submenu.label,
+    fn line_of_hidden_title(&self) -> Line<'_> {
+        Line::Item(Item {
+            probe_name: None,
+            label: &self.title,
+            disabled_reason: self.disabled_reason.as_deref(),
+            kind: ItemKind::Selectable {
                 is_on: None,
-                disabled_reason: submenu.disabled_reason.as_deref(),
-                end: ItemEnd::Submenu,
-            }),
-            Entry::Separator => Line::Separator,
+                shortcut: None,
+            },
         })
-        .collect()
-}
+    }
 
-/// The lines of the submenu that opens from the entry with this index. There are
-/// none if that entry is not a submenu.
-fn submenu_lines(entries: &[Entry], index: usize) -> Vec<Line<'_>> {
-    match entries.get(index) {
-        Some(Entry::Submenu(submenu)) => submenu.lines(),
-        _ => Vec::new(),
+    fn record_title(&self, ctx: &Context) {
+        record_labeled_control(
+            ctx,
+            TextKind::MenuTitle,
+            &self.title,
+            self.disabled_reason.as_deref(),
+            None,
+        );
     }
 }
 
@@ -366,53 +412,48 @@ fn record_entries(ctx: &Context, entries: &[Entry]) {
                     }
                 }
             }
-            Entry::Separator => {}
-        }
-    }
+        } else {
+            Availability::Enabled
+        };
+        Record::Control(ControlRecord {
+            name: ControlName::VisibleLabel(label.to_owned()),
+            availability,
+            shortcut: shortcut.map(format::shortcut),
+            tooltip: reason,
+        })
+    });
 }
 
-/// The distance from the corner of the screen to the corner of the surface that
-/// `ctx` draws. A menu can have its own surface, and its positions then start at
-/// a different corner than the positions of the window. The distance is zero if
-/// egui does not know the place of the surface.
-fn surface_origin(ctx: &Context) -> Vec2 {
+fn surface_origin_on_screen(ctx: &Context) -> Vec2 {
     ctx.input(|input| {
-        let place_px = input.viewport().inner_rect;
-        place_px.map_or(Vec2::ZERO, |place| {
-            place.min.to_vec2() / input.pixels_per_point()
+        // egui does not know this rectangle in a build for the host. All menus are
+        // then in the window, so all positions start at the same corner.
+        let surface_px = input.viewport().inner_rect;
+        surface_px.map_or(Vec2::ZERO, |surface| {
+            surface.min.to_vec2() / input.pixels_per_point()
         })
     })
 }
 
-/// The place of the cursor on the screen. This is `None` while the cursor is not
-/// on the surface that `ctx` draws, and no mouse button went down on that surface.
-fn cursor_on_screen(ctx: &Context) -> Option<Pos2> {
-    let position = ctx.input(|input| input.pointer.latest_pos());
-    position.map(|position| position + surface_origin(ctx))
+// A menu can have its own surface, and its positions then start at a different
+// corner than the positions of the window. We compare positions of two surfaces
+// only on the screen.
+fn position_on_screen(ctx: &Context, position: Pos2) -> Pos2 {
+    position + surface_origin_on_screen(ctx)
 }
 
-/// Paints the part `edge` of an element, for example the bar at the left of the
-/// current item. The part has the round corners of the element.
-fn paint_edge(painter: &Painter, element: Rect, edge: Rect, color: Color32) {
+fn rect_on_screen(ctx: &Context, rect: Rect) -> Rect {
+    rect.translate(surface_origin_on_screen(ctx))
+}
+
+fn cursor_on_screen(ctx: &Context) -> Option<Pos2> {
+    let position = ctx.input(|input| input.pointer.latest_pos())?;
+    Some(position_on_screen(ctx, position))
+}
+
+fn paint_part_of_round_element(painter: &Painter, element: Rect, part: Rect, color: Color32) {
     let corner_radius = style::appearance(painter.ctx()).corner_radius();
     painter
-        .with_clip_rect(edge)
+        .with_clip_rect(part)
         .rect_filled(element, corner_radius, color);
-}
-
-/// The record of a title or an item without a shortcut. The tooltip of a
-/// disabled one shows the reason.
-fn labeled_control(label: &str, disabled_reason: Option<&str>) -> ControlRecord {
-    let reason = disabled_reason.map(ToOwned::to_owned);
-    ControlRecord {
-        name: ControlName::VisibleLabel(label.to_owned()),
-        availability: match &reason {
-            Some(_) => Availability::Disabled {
-                reason: reason.clone(),
-            },
-            None => Availability::Enabled,
-        },
-        shortcut: None,
-        tooltip: reason,
-    }
 }
