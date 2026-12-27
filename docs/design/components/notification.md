@@ -63,5 +63,5 @@ Notifications appear at the bottom left of the screen, above the windows.
 
 ## Related pages
 
-- [Dialog](dialog.md): Use this component for a question that the user must answer.
+- [Dialog](dialog.md): Use this component for a question that the user must answer or cancel.
 - [Overlays](../behaviors/overlays.md): This page gives the order of notifications and other elements.

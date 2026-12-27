@@ -2,7 +2,7 @@
 
 # Dialog
 
-A dialog asks a question or shows a short form. The user must complete the dialog before the work in the window continues.
+A dialog asks a question or shows a short form. The user must answer or cancel the dialog before the work in the window continues.
 A dialog is inside the window that owns it. A dialog is not a window, and it does not float.
 
 ![This mock shows a dialog with a form in the light theme. It also shows a dialog for a permanent deletion in the dark theme.](../mocks/dialog.svg)
