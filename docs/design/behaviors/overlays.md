@@ -57,6 +57,7 @@ The table starts with the element that is above all others.
 | Select list | The list is directly below the select. If there is no space below the select, the list is above it. |
 | Tooltip | The tooltip is 4 px below its control. If there is no space below the control, the tooltip is above it. |
 | Launcher | The launcher is in the horizontal center of the screen. Its top edge is at 20 % of the screen height. |
+| Shortcut sheet | The shortcut sheet covers the area below the menu bar. |
 | Notification | The notification is at the bottom left. It is 12 px from the edges. |
 | Dialog | The dialog is below the menu row of its window. It is in the horizontal center. |
 
