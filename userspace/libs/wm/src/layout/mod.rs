@@ -9,8 +9,9 @@
 //!
 //! let mut layout = Layout::new(Geometry {
 //!     work_area: Rect { x: 0, y: 28, width: 1280, height: 772 },
-//!     gap: 4,
-//! });
+//!     spacing: Spacing { gap: 4, border: 2 },
+//! };
+//! let mut layout = Layout::new(LayoutKind::Dwindle, geometry);
 //! layout.insert(WindowId(1), None)?;
 //! layout.insert(WindowId(2), Some(WindowId(1)))?;
 //!
@@ -30,7 +31,7 @@ use std::cmp::Reverse;
 use std::error::Error;
 use std::fmt;
 
-pub use geometry::{Axis, Direction, Rect};
+pub use geometry::{Axis, Direction, Point, Rect};
 use tree::{Node, PlacedSplit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,6 +44,22 @@ pub struct Tile {
     pub bounds: Rect,
 }
 
+/// Identifies a split by the two windows that are next to it in the order of
+/// [`Layout::windows`]. The id is valid while no other window is between these
+/// two and the split moves along the same axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitId {
+    movement_axis: Axis,
+    window_before: WindowId,
+    window_after: WindowId,
+}
+
+impl SplitId {
+    pub fn movement_axis(self) -> Axis {
+        self.movement_axis
+    }
+}
+
 /// The sizes from which a [`Layout`] calculates the tiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Geometry {
@@ -51,6 +68,9 @@ pub struct Geometry {
     /// The pixels between two windows, and between a window and the edge of
     /// the work area.
     pub gap: u32,
+    /// The width of the border inside each window. A press on it takes the gap
+    /// next to it.
+    pub border: u32,
 }
 
 /// The reason why a [`Layout`] did not change.

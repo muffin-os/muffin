@@ -1,9 +1,8 @@
-/// One pixel of the screen.
+use muffin_settings::Direction;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Point {
-    /// The screen column.
     pub x: u32,
-    /// The screen row.
     pub y: u32,
 }
 
@@ -32,8 +31,28 @@ pub struct Rect {
 
 impl Rect {
     pub fn contains(self, point: Point) -> bool {
-        (self.x..self.x + self.width).contains(&point.x)
-            && (self.y..self.y + self.height).contains(&point.y)
+        let is_inside_along = |axis| {
+            point
+                .coordinate(axis)
+                .checked_sub(self.start(axis))
+                .is_some_and(|offset| offset < self.extent(axis))
+        };
+        is_inside_along(Axis::Horizontal) && is_inside_along(Axis::Vertical)
+    }
+
+    pub(super) fn signed_offset_to(self, point: Point, axis: Axis) -> i32 {
+        point
+            .coordinate(axis)
+            .wrapping_sub(self.start(axis))
+            .cast_signed()
+    }
+
+    pub(super) fn half_at(self, point: Point, axis: Axis) -> Direction {
+        if point.coordinate(axis) < self.middle(axis) {
+            axis.backward()
+        } else {
+            axis.forward()
+        }
     }
 
     pub(super) fn longer_axis(self) -> Axis {
@@ -78,23 +97,6 @@ impl Rect {
             Axis::Vertical => Rect {
                 y: self.y.saturating_add(offset),
                 height: length,
-                ..self
-            },
-        }
-    }
-
-    /// The area with `before` more pixels at the start of the side along
-    /// `axis` and `after` more pixels at its end.
-    pub(super) fn extended(self, axis: Axis, before: u32, after: u32) -> Rect {
-        match axis {
-            Axis::Horizontal => Rect {
-                x: self.x - before,
-                width: before + self.width + after,
-                ..self
-            },
-            Axis::Vertical => Rect {
-                y: self.y - before,
-                height: before + self.height + after,
                 ..self
             },
         }

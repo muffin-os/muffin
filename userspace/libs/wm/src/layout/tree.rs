@@ -1,14 +1,16 @@
 use std::mem;
 use std::num::NonZeroU32;
 
-use super::geometry::{Axis, Direction, Rect};
-use super::{Tile, WindowId};
+use muffin_settings::Direction;
+
+use super::geometry::{Axis, DirectionExt, Rect};
+use super::share::FirstShare;
+use super::{SplitId, Tile, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Share {
-    /// The first part is one of `count` equal parts that are side by side with
-    /// a gap between each two. The second part has the other parts.
-    EqualPart { count: NonZeroU32 },
+enum FirstShare {
+    EqualParts { count_in_second: NonZeroU32 },
+    Ratio { first: u32, second: u32 },
 }
 
 impl FirstShare {
@@ -28,6 +30,11 @@ impl FirstShare {
                 let gaps = gap.saturating_mul(count_in_second.get());
                 extent.saturating_sub(gaps) / count_in_second.saturating_add(1)
             }
+            FirstShare::Ratio { first, second } => {
+                let space = u64::from(extent.saturating_sub(gap));
+                let total = u64::from(first) + u64::from(second);
+                (space * u64::from(first)).checked_div(total).unwrap_or(0) as u32
+            }
         }
     }
 }
@@ -46,9 +53,9 @@ pub(super) struct SplitNode {
     second: Node,
 }
 
-/// The two parts of a split. The gap is between them.
 struct Parts {
     first: Rect,
+    gap: Rect,
     second: Rect,
 }
 
@@ -130,6 +137,20 @@ impl Node {
             split
                 .second
                 .collect_splits_outermost_first(second, gap, splits);
+        }
+    }
+
+    pub(super) fn first_window(&self) -> WindowId {
+        match self {
+            Node::Window(window) => *window,
+            Node::Split(split) => split.first.first_window(),
+        }
+    }
+
+    fn last_window(&self) -> WindowId {
+        match self {
+            Node::Window(window) => *window,
+            Node::Split(split) => split.second.last_window(),
         }
     }
 
@@ -225,23 +246,21 @@ impl Node {
         *self = mem::replace(survivor, placeholder);
     }
 
-    /// Moves the gap of `target` by `delta` pixels along the axis of the split
-    /// and stops at the edges of the split. Returns the pixels that the gap
-    /// moved, or `None` if `target` is not in the tree.
     pub(super) fn move_split(
         &mut self,
         bounds: Rect,
         gap: u32,
-        target: Split,
+        target: SplitId,
         delta: i32,
     ) -> Option<i32> {
         let Node::Split(split) = self else {
             return None;
         };
-        let parts = split.divide(bounds, gap);
         if split.id() == target {
-            return Some(split.move_gap(&parts, delta));
+            let extent = bounds.extent(split.movement_axis);
+            return Some(split.share.move_end(extent, gap, delta));
         }
+        let parts = split.divide(bounds, gap);
         split
             .first
             .move_split(parts.first, gap, target, delta)
@@ -262,17 +281,22 @@ impl Node {
 }
 
 impl PlacedSplit<'_> {
-    pub(super) fn id(&self) -> Split {
+    pub(super) fn id(&self) -> SplitId {
         self.split.id()
     }
 
-    /// The area in which a press takes the gap: the gap and `border` pixels
-    /// on each side of it. The area stays inside the split.
+    pub(super) fn gap(&self) -> Rect {
+        self.parts.gap
+    }
+
     pub(super) fn drag_target(&self, border: u32) -> Rect {
-        let axis = self.split.axis;
-        let before = border.min(self.parts.first.extent(axis));
+        let axis = self.split.movement_axis;
+        let first = self.parts.first;
+        let first_length = first.extent(axis);
+        let before = border.min(first_length);
         let after = border.min(self.parts.second.extent(axis));
-        self.parts.gap.extended(axis, before, after)
+        let length = before + self.parts.gap.extent(axis) + after;
+        first.slice(axis, first_length - before, length)
     }
 
     pub(super) fn is_beside(&self, window: WindowId, direction: Direction) -> bool {
@@ -305,36 +329,12 @@ impl PlacedSplit<'_> {
 }
 
 impl SplitNode {
-    fn id(&self) -> Split {
-        Split {
-            axis: self.axis,
-            before: self.first.last_window(),
-            after: self.second.first_window(),
+    fn id(&self) -> SplitId {
+        SplitId {
+            movement_axis: self.movement_axis,
+            window_before: self.first.last_window(),
+            window_after: self.second.first_window(),
         }
-    }
-
-    /// Moves the gap by `delta` pixels, but not out of the split. `parts` is
-    /// the current division. Returns the pixels that the gap moved.
-    ///
-    /// If the gap does not move, the share does not change.
-    fn move_gap(&mut self, parts: &Parts, delta: i32) -> i32 {
-        let first = parts.first.extent(self.axis);
-        let second = parts.second.extent(self.axis);
-        let saturating_i32 = |length| i32::try_from(length).unwrap_or(i32::MAX);
-        let moved = delta.clamp(-saturating_i32(first), saturating_i32(second));
-        // The lengths in `parts` are rounded. For example, a 50/50 share of one
-        // pixel gives the lengths 0 and 1. If we make a share from these lengths
-        // when the gap does not move, the first part stays empty in each larger
-        // work area. Thus we change the share only when the gap moves.
-        if let Some(of) = NonZeroU32::new(first + second)
-            && moved != 0
-        {
-            self.share = Share::Proportion {
-                first: first.saturating_add_signed(moved),
-                of,
-            };
-        }
-        moved
     }
 
     fn divide(&self, bounds: Rect, gap: u32) -> Parts {
@@ -344,8 +344,9 @@ impl SplitNode {
         let first_length = self.share.length(extent, gap);
         let second_start = first_length + gap_length;
         Parts {
-            first: bounds.slice(self.axis, 0, first_length),
-            second: bounds.slice(self.axis, second_start, extent - second_start),
+            first: bounds.slice(axis, 0, first_length),
+            gap: bounds.slice(axis, first_length, gap_length),
+            second: bounds.slice(axis, second_start, extent - second_start),
         }
     }
 }
