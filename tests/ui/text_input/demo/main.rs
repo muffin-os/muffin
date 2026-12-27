@@ -1,28 +1,18 @@
-//! This program shows a form with text inputs of each kind and each size.
-//!
-//! The program prints the position of each part and a line for each change. F5
-//! selects the dark theme in the settings file. F6 opens a dialog with an input.
-//! F7 prints the records that the audit gets from the inputs.
-
-use std::process::exit;
-use std::{fs, io};
-
-use egui::{Align2, Id, Key, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
-use muffin_settings::SETTINGS_PATH;
-use muffin_theme::{Base, Length, Role, TextStyle};
-use muffin_ui::audit::{self, Availability, Record};
+use egui::{Align2, Id, Key, Rect, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use muffin_theme::{Length, Role, TextStyle};
 use muffin_ui::controls::text_input::{LabelPlace, Size, TextInput, TextInputOutput};
 use muffin_ui::icons::Icon;
 use muffin_ui::overlay::{Overlay, OverlayHost, OverlayKind, OverlayPlace};
 use muffin_ui::states::{Control, Element};
-use muffin_ui::{focus_ring, probe, runtime, style, text};
+use muffin_ui::{audit, focus_ring, probe, runtime, style};
+use test_guest::{WindowReport, exit_on_error, handle_test_keys, paint_text};
 
 const NAME: &str = "text-input";
-const COLUMN: Vec2 = vec2(240.0, 320.0);
+const COLUMN_SIZE: Vec2 = vec2(240.0, 320.0);
 const FOLDERS: [&str; 3] = ["Documents", "Music", "Pictures"];
 
-#[derive(Default)]
 struct Demo {
+    report: WindowReport,
     name: String,
     password: String,
     server: String,
@@ -30,21 +20,19 @@ struct Demo {
     host: String,
     login: String,
     command: String,
-    /// The text in the dialog, while the dialog is open.
-    new_name: Option<String>,
-    is_dark: bool,
-    /// The input that got the focus last.
-    focus: Option<&'static str>,
+    new_name_in_open_dialog: Option<String>,
+    last_focused_input: Option<&'static str>,
 }
 
 impl Demo {
     fn show(&mut self, ui: &mut Ui) {
-        let is_dark = style::appearance(ui.ctx()).theme.base() == Base::Dark;
-        if self.is_dark != is_dark {
-            self.is_dark = is_dark;
-            println!("{NAME}: theme dark={is_dark}");
+        self.report.update(ui);
+        // The message of the search input has the names of these folders. Without
+        // this call, the audit refuses their capital letters, because they are not at
+        // the start of a sentence.
+        for folder in FOLDERS {
+            audit::add_name(ui.ctx(), folder);
         }
-
         let mut left = column(ui, 16.0);
         self.show_left_column(&mut left);
         let mut right = column(ui, 288.0);
@@ -52,16 +40,9 @@ impl Demo {
         self.show_save_button(ui);
         self.show_dialog(ui);
 
-        if ui.input(|input| input.key_pressed(Key::F5))
-            && let Err(error) = select_dark_theme()
-        {
-            println!("{NAME}: FAIL {error}");
-        }
-        if ui.input(|input| input.key_pressed(Key::F6)) {
-            self.new_name = Some("Muffin".to_owned());
-        }
-        if ui.input(|input| input.key_pressed(Key::F7)) {
-            print_records(audit::take_records(ui.ctx()));
+        handle_test_keys(NAME, ui);
+        if ui.input(|input| input.key_pressed(Key::F8)) {
+            self.new_name_in_open_dialog = Some("Muffin".to_owned());
         }
     }
 
@@ -71,52 +52,62 @@ impl Demo {
             .placeholder("muffin")
             .error(error)
             .show(ui);
-        report("name", &self.name, &input, &mut self.focus);
+        report("name", &self.name, &input, &mut self.last_focused_input);
 
         let input = TextInput::new("Password", &mut self.password)
             .password()
             .message("The password has 6 characters or more.")
             .show(ui);
-        report("password", &self.password, &input, &mut self.focus);
+        report(
+            "password",
+            &self.password,
+            &input,
+            &mut self.last_focused_input,
+        );
 
         let input = TextInput::new("Server", &mut self.server)
             .disabled_reason(Some("Close the connection first."))
             .show(ui);
-        report("server", &self.server, &input, &mut self.focus);
+        report("server", &self.server, &input, &mut self.last_focused_input);
     }
 
     fn show_right_column(&mut self, ui: &mut Ui) {
         let search = self.search.to_lowercase();
-        let results: Vec<_> = FOLDERS
+        let matches: Vec<_> = FOLDERS
             .into_iter()
             .filter(|folder| folder.to_lowercase().contains(&search))
             .collect();
-        let message = format!("These folders match: {}.", results.join(", "));
+        let message = format!("These folders match: {}.", matches.join(", "));
         let input = TextInput::new("Folder", &mut self.search)
             .search()
             .placeholder("Search the folders")
             .message(&message)
             .show(ui);
-        report("search", &self.search, &input, &mut self.focus);
+        report("search", &self.search, &input, &mut self.last_focused_input);
 
         let input = TextInput::new("Host", &mut self.host)
             .label_place(LabelPlace::Left { column_width: 48.0 })
             .show(ui);
-        report("host", &self.host, &input, &mut self.focus);
+        report("host", &self.host, &input, &mut self.last_focused_input);
 
         let input = TextInput::new("Login password", &mut self.login)
             .size(Size::RowLarge)
             .icon(Icon::Lock)
             .password()
             .show(ui);
-        report("login", &self.login, &input, &mut self.focus);
+        report("login", &self.login, &input, &mut self.last_focused_input);
 
         let input = TextInput::new("Command", &mut self.command)
             .size(Size::Launcher)
             .placeholder("Type a command")
             .search()
             .show(ui);
-        report("command", &self.command, &input, &mut self.focus);
+        report(
+            "command",
+            &self.command,
+            &input,
+            &mut self.last_focused_input,
+        );
     }
 
     fn show_save_button(&self, ui: &Ui) {
@@ -130,7 +121,15 @@ impl Demo {
         if let Some(fill) = Element::Accent.fill(ctx, save.state) {
             ui.painter().rect_filled(rect, 0.0, fill);
         }
-        paint_text(ui, rect, "Save", Element::Accent.text_role(save.state));
+        let role = Element::Accent.text_role(save.state);
+        paint_text(
+            ui,
+            rect,
+            Align2::CENTER_CENTER,
+            "Save",
+            TextStyle::Body,
+            role,
+        );
         if save.has_focus {
             focus_ring::outside(ui.painter(), rect);
         }
@@ -141,7 +140,7 @@ impl Demo {
     }
 
     fn show_dialog(&mut self, ui: &Ui) {
-        let Some(new_name) = &mut self.new_name else {
+        let Some(new_name) = &mut self.new_name_in_open_dialog else {
             return;
         };
         let overlay = Overlay {
@@ -158,43 +157,33 @@ impl Demo {
             let stroke = (border, style::color(ctx, Role::AccentBorder));
             let fill = style::color(ctx, Role::SurfaceRaised);
             ui.painter()
-                .rect(rect, 0.0, fill, stroke, egui::StrokeKind::Inside);
+                .rect(rect, 0.0, fill, stroke, StrokeKind::Inside);
             let mut ui = ui.new_child(UiBuilder::new().max_rect(rect.shrink(16.0)));
             let input = TextInput::new("New name", new_name).show(&mut ui);
-            if self.focus != Some("new-name") {
+            if self.last_focused_input != Some("new-name") {
                 input.response.request_focus();
             }
-            report("new-name", new_name, &input, &mut self.focus);
+            report("new-name", new_name, &input, &mut self.last_focused_input);
         });
         if shown.is_none() {
             println!("{NAME}: dialog closed with {new_name:?}");
-            self.new_name = None;
+            self.new_name_in_open_dialog = None;
         }
     }
 }
 
 fn column(ui: &mut Ui, left: f32) -> Ui {
     let min = ui.max_rect().min + vec2(left, 16.0);
-    let mut column = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(min, COLUMN)));
+    let mut column = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(min, COLUMN_SIZE)));
     column.spacing_mut().item_spacing.y = 16.0;
     column
 }
 
-fn paint_text(ui: &Ui, area: Rect, content: &str, role: Role) {
-    let ctx = ui.ctx();
-    let job = text::job(ctx, content, TextStyle::Body, role);
-    let galley = ui.painter().layout_job(job);
-    let place = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), area);
-    let min = pos2(place.min.x.round(), place.min.y.round());
-    ui.painter().galley(min, galley, style::color(ctx, role));
-}
-
-/// Prints the parts and the changes of an input.
 fn report(
     name: &'static str,
     text: &str,
     input: &TextInputOutput,
-    focus: &mut Option<&'static str>,
+    last_focused_input: &mut Option<&'static str>,
 ) {
     let ctx = &input.response.ctx;
     probe::widget(ctx, name, input.rect);
@@ -219,44 +208,18 @@ fn report(
     }
 }
 
-fn print_records(records: Vec<Record>) {
-    for record in records {
-        match record {
-            Record::Control(control) => {
-                let state = match control.availability {
-                    Availability::Enabled => "enabled".to_owned(),
-                    Availability::Disabled { reason } => format!("disabled {reason:?}"),
-                };
-                println!("{NAME}: control {:?} {state}", control.name);
-            }
-            Record::Label { kind, text } => println!("{NAME}: text {kind:?} {text:?}"),
-            Record::IconWithoutLabel { icon, tooltip } => {
-                println!("{NAME}: icon {} {tooltip:?}", icon.name());
-            }
-            _ => {}
-        }
-    }
-    println!("{NAME}: end of the records");
-}
-
-/// Changes the settings file and tells the compositor. The runtime of the
-/// program then loads the settings again.
-fn select_dark_theme() -> io::Result<()> {
-    use compositor_protocol::seat::{NotifyConfigChangedRequest, SeatRequest, call};
-
-    fs::write(SETTINGS_PATH, "theme: dark\n")?;
-    let request = SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {});
-    call(&compositor_protocol::connect()?, request)?;
-    Ok(())
-}
-
 fn main() {
     let mut demo = Demo {
+        report: WindowReport::new(NAME),
+        name: String::new(),
+        password: String::new(),
         server: "muffin.local".to_owned(),
-        ..Demo::default()
+        search: String::new(),
+        host: String::new(),
+        login: String::new(),
+        command: String::new(),
+        new_name_in_open_dialog: None,
+        last_focused_input: None,
     };
-    if let Err(error) = runtime::run(NAME, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }
