@@ -231,7 +231,7 @@ fn the_shortcut_of_the_bar_ends_the_full_screen(ui: &mut UiSession) -> Result<()
         &[shortcut::FOCUS_MENU_BAR],
         &[
             surface_line(ONE, only_window_content()),
-            activated_line(BAR),
+            activated_line(BAR, None),
             lost,
             got,
         ],
@@ -341,6 +341,31 @@ fn a_surface_that_appears_gets_the_text_instead_of_a_new_window(
     move_focus_back_with_esc(ui, layer_client, ONE)
 }
 
+fn the_new_window_gets_the_text_when_a_notification_appears_by_itself(
+    ui: &mut UiSession,
+) -> Result<(), String> {
+    let line_index =
+        open_launcher_and_press(ui, ONE, overlay_key::SHOW_NOTIFICATION_BEFORE_NEW_WINDOW)?;
+    ui.type_text("z")?;
+    ui.wait_for_lines(
+        line_index,
+        &[
+            NOTIFICATION_SHOWN,
+            &focus_line(TWO, true),
+            &text_line(TWO, "z"),
+        ],
+    )?;
+    check_no_lines(
+        ui,
+        line_index,
+        &[
+            NO_WINDOW_IN_TIME,
+            &any_text_line(ONE),
+            &focus_line(NOTIFICATION, true),
+        ],
+    )
+}
+
 #[test]
 fn the_typed_text_goes_to_the_surface_or_the_window_that_the_user_calls() {
     UiRun::new("activation", host_env!())
@@ -364,15 +389,18 @@ fn the_typed_text_goes_to_the_surface_or_the_window_that_the_user_calls() {
             a_shortcut_ends_the_wait_for_a_window(ui)?;
             a_request_of_a_client_ends_the_wait_for_a_window(ui)?;
             a_press_of_the_mouse_ends_the_wait_for_a_window(ui)?;
-            for (launch_key, text, surface) in [
-                (launch_key::SHOW_AGAIN, "y", LAUNCHER),
-                (launch_key::CALL_LAUNCHER, "y", LAUNCHER),
-                (launch_key::SHOW_NOTIFICATION_LATE, "o", NOTIFICATION),
+            for (qcode, text, layer_client) in [
+                (overlay_key::SHOW_AGAIN, "y", LAUNCHER),
+                (overlay_key::CALL_LAUNCHER, "y", LAUNCHER),
+                (overlay_key::SHOW_NOTIFICATION_LATE, "o", NOTIFICATION),
             ] {
                 a_surface_that_appears_gets_the_text_instead_of_a_new_window(
-                    ui, launch_key, text, surface,
+                    ui,
+                    qcode,
+                    text,
+                    layer_client,
                 )
-                .map_err(|e| format!("{launch_key}: {e}"))?;
+                .map_err(|e| format!("{qcode}: {e}"))?;
             }
             the_new_window_gets_the_text_when_a_notification_appears_by_itself(ui)?;
             ui.check_no_failure()
