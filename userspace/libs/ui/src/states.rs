@@ -72,8 +72,7 @@ impl Element {
     }
 }
 
-/// A control that the user activates with the mouse, with `Space`, or, for the
-/// primary button, with `Enter`.
+/// A control that the user activates with the mouse or with `Space`.
 ///
 /// A control that takes text or a value, for example a text input, uses
 /// [`keys::add_stop`].
@@ -105,6 +104,13 @@ impl Control {
     /// activates.
     pub const fn primary(mut self) -> Self {
         self.keys.enter_activation = EnterActivation::AsPrimaryButton;
+        self
+    }
+
+    /// While the control has the focus, `Enter` activates it, and `Enter` does
+    /// not activate the primary button. This is for a link.
+    pub const fn activated_by_enter(mut self) -> Self {
+        self.keys.enter_activation = EnterActivation::WithFocus;
         self
     }
 

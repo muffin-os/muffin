@@ -6,7 +6,8 @@
 //!   right. A disabled control is not a stop.
 //! - An arrow key moves the focus inside a group. A group is one stop.
 //! - `Space` activates the control with the focus.
-//! - `Enter` activates the primary button of the view.
+//! - `Enter` activates the primary button of the view, or the link with the
+//!   focus.
 //!
 //! When a rule uses a key, no control gets the press of that key.
 //!
@@ -128,7 +129,7 @@ pub(crate) struct ControlKeys {
 
 impl ControlKeys {
     pub const DEFAULT: Self = Self {
-        membership: None,
+        group: None,
         enter_activation: EnterActivation::Never,
         has_rows: false,
     };
@@ -180,8 +181,9 @@ impl Stop {
         }
     }
 
-    fn is_primary(&self) -> bool {
-        self.control_keys().is_some_and(|keys| keys.is_primary)
+    fn has_enter_activation(&self, activation: EnterActivation) -> bool {
+        self.control_keys()
+            .is_some_and(|keys| keys.enter_activation == activation)
     }
 
     fn own_keys(&self) -> OwnKeys {
@@ -404,44 +406,7 @@ impl ViewportKeys {
                 self.held = None;
                 Delivery::ToControls
             }
-            Key::Tab if modifiers.shift_only() => {
-                let stop = self.after_tab(ctx, *focus, overlay, Step::Previous);
-                !self.move_focus(focus, stop, Arrival::Tab)
-            }
-            Key::ArrowDown | Key::ArrowRight if modifiers == Modifiers::NONE => {
-                let member = self.after_arrow(ctx, *focus, Step::Next);
-                self.move_focus(focus, member, Arrival::Arrow);
-                !is_in_group
-            }
-            Key::ArrowUp | Key::ArrowLeft if modifiers == Modifiers::NONE => {
-                let member = self.after_arrow(ctx, *focus, Step::Previous);
-                self.move_focus(focus, member, Arrival::Arrow);
-                !is_in_group
-            }
-            Key::Space if modifiers == Modifiers::NONE && is_on_control => {
-                if !repeat {
-                    self.press(key, *focus, *focus);
-                }
-                false
-            }
-            Key::Enter if modifiers == Modifiers::NONE && !own_keys.enter => {
-                let primary = self
-                    .reachable(overlay)
-                    .find(|stop| stop.is_primary())
-                    .map(|stop| stop.id);
-                if !repeat {
-                    self.press(key, primary, *focus);
-                }
-                // For egui, `Enter` is a click on the control with the focus.
-                focus.is_none() && primary.is_none()
-            }
-            _ => true,
-        }
-    }
-
-    fn press(&mut self, key: Key, control: Option<Id>, focus: Option<Id>) {
-        if let Some(control) = control {
-            self.held = Some(HeldKey {
+            Event::Key {
                 key,
                 pressed: true,
                 repeat: is_repeat,

@@ -4,13 +4,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egui::emath::GUI_ROUNDING;
+use egui::response::Flags;
 use egui::text::{LayoutJob, LayoutSection, TextFormat, TextWrapping};
 use egui::{
-    Context, CursorIcon, FontId, Galley, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2,
+    Color32, Context, CursorIcon, FontId, Galley, Painter, PointerButton, Pos2, Rect, Response,
+    Sense, Ui, WidgetInfo, pos2, vec2,
 };
 use muffin_theme::{Length, Role, TextStyle, Theme, Typeface};
 
-use crate::{fonts, style};
+use crate::states::Control;
+use crate::style::Appearance;
+use crate::{focus_ring, fonts, style};
 
 const ELLIPSIS: char = '…';
 
@@ -167,31 +171,65 @@ pub fn cut_middle(
     }
 }
 
-/// A link: one line of text with an underline, which the user can press. If the
-/// text is too long for its place, the function cuts it at the end.
+#[derive(Clone, Copy)]
+struct Cut {
+    byte_index: usize,
+    x: f32,
+}
+
+fn possible_cuts(line: &Galley) -> Vec<Cut> {
+    // egui makes one glyph for each character. A character that is a part of
+    // the character before it has no width, so a cut before it is not possible.
+    line.rows
+        .iter()
+        .flat_map(|row| &row.glyphs)
+        .zip(line.job.text.char_indices())
+        .filter(|(glyph, _)| glyph.advance_width > 0.0)
+        .map(|(glyph, (byte_index, _))| Cut {
+            byte_index,
+            x: glyph.pos.x,
+        })
+        .collect()
+}
+
+/// A link that is one line. A text that is too long for its place ends with `…`.
+///
+/// The user activates the link with the mouse, or with `Space` or `Enter` while
+/// the link has the focus. `Response::clicked` is true in the frame in which the
+/// button or the key goes up.
 pub fn link(ui: &mut Ui, text: &str, style: TextStyle) -> Response {
     let ctx = ui.ctx().clone();
     let galley = cut_end(&ctx, text, style, Role::Link, ui.available_width());
-    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), text));
+    let size = galley.size();
+    // egui takes the focus from a place whose `Sense` is not focusable.
+    let (rect, place) = ui.allocate_exact_size(size, Sense::click());
+    let link = Control::new(place.id, place.rect)
+        .activated_by_enter()
+        .act_on_release(ui);
     if ui.is_rect_visible(rect) {
-        let appearance = style::appearance(&ctx);
         let color = style::color(&ctx, Role::Link);
-        let baseline = galley
-            .rows
-            .first()
-            .and_then(|row| row.glyphs.first())
-            .map_or(rect.height(), |glyph| glyph.pos.y);
-        let underline = Rect::from_min_size(
-            pos2(
-                rect.left(),
-                rect.top() + baseline + appearance.length(Length::Space2),
-            ),
-            vec2(rect.width(), appearance.length(Length::LineWidth)),
-        );
+        let underline = underline(&style::appearance(&ctx), &galley, rect);
         ui.painter().galley(rect.min, galley, color);
         ui.painter().rect_filled(underline, 0.0, color);
+        if link.has_focus {
+            focus_ring::outside(ui.painter(), rect);
+        }
     }
+
+    let mut response = link.response;
+    response.set_intrinsic_size(size);
+    // Only the rules of `Control` decide if `clicked` is true. egui sets
+    // `CLICKED` also for a release immediately outside the link, and
+    // `FAKE_PRIMARY_CLICKED` also for `Space` or `Enter` with a modifier key. For
+    // a mouse press that is longer than `max_click_duration`, egui does not set
+    // `CLICKED`.
+    if response.clicked_by(PointerButton::Primary) {
+        response.flags.remove(Flags::CLICKED);
+    }
+    response
+        .flags
+        .set(Flags::FAKE_PRIMARY_CLICKED, link.is_activated);
+    response.widget_info(|| WidgetInfo::labeled(egui::Role::Link, ui.is_enabled(), text));
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -236,6 +274,7 @@ const fn typeface_of(style: TextStyle) -> Typeface {
 mod tests {
     use egui::text::{CCursor, CCursorRange};
     use egui::text_selection::visuals::paint_text_selection;
+    use egui::{Event, Id, Key, Modifiers, RawInput};
     use muffin_settings::{Choice, Scale};
     use muffin_theme::{Focus, Typeface};
 
@@ -429,5 +468,122 @@ mod tests {
         assert_eq!(underline.height(), 1.0);
         assert!(underline.top() > rect.center().y + 5.0, "{underline}");
         assert!(underline.bottom() <= rect.bottom(), "{underline}");
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct LinkFrame {
+        has_ring: bool,
+        is_clicked: bool,
+        is_button_activated: bool,
+    }
+
+    const NO_ACTION: LinkFrame = LinkFrame {
+        has_ring: false,
+        is_clicked: false,
+        is_button_activated: false,
+    };
+
+    fn show_link(ctx: &Context, time_seconds: f64, events: Vec<Event>) -> (Rect, LinkFrame) {
+        let input = RawInput {
+            time: Some(time_seconds),
+            ..window_input_with(events)
+        };
+        frame(ctx, input, |ui| {
+            let link = link(ui, "Read the guide", TextStyle::Body);
+            let button = Rect::from_min_size(pos2(200.0, 200.0), vec2(80.0, 28.0));
+            let button = Control::new(Id::unique("button"), button)
+                .primary()
+                .act_on_release(ui);
+            let ring_width = style::appearance(ui.ctx()).length(Length::LineFocus);
+            let has_ring = ui.ctx().graphics(|graphics| {
+                let shapes = graphics.get(ui.layer_id()).unwrap();
+                shapes.all_entries().any(|shape| match &shape.shape {
+                    egui::Shape::Rect(shape) => {
+                        shape.stroke.width == ring_width && shape.rect.contains_rect(link.rect)
+                    }
+                    _ => false,
+                })
+            });
+            let result = LinkFrame {
+                has_ring,
+                is_clicked: link.clicked(),
+                is_button_activated: button.is_activated,
+            };
+            (link.rect, result)
+        })
+    }
+
+    #[test]
+    fn given_link_when_reached_by_tab_then_ring_and_click_when_the_key_goes_up() {
+        for key in [Key::Space, Key::Enter] {
+            let event = |key, pressed| key_event(key, pressed, Modifiers::NONE);
+            let ctx = context(appearance_with(""));
+            let tab_to_button = vec![event(Key::Tab, true)];
+            let frames = [
+                vec![],
+                vec![event(Key::Tab, true)],
+                vec![event(key, true)],
+                vec![event(key, false)],
+                vec![],
+                tab_to_button,
+            ]
+            .map(|events| show_link(&ctx, 0.0, events).1);
+
+            let with_ring = |is_clicked| LinkFrame {
+                has_ring: true,
+                is_clicked,
+                is_button_activated: false,
+            };
+            assert_eq!(
+                frames,
+                [
+                    NO_ACTION,
+                    with_ring(false),
+                    with_ring(false),
+                    with_ring(true),
+                    with_ring(false),
+                    NO_ACTION,
+                ],
+                "{key:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn given_link_when_mouse_button_held_then_click_only_after_a_release_on_the_link() {
+        let ctx = context(appearance_with(""));
+        let mut time_seconds = 0.0;
+        let (rect, _) = show_link(&ctx, time_seconds, vec![]);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let edge = rect.right_center();
+        // egui counts a press as a click if it is shorter than 0.8 seconds and
+        // moves less than 6 points. The link does not use these limits.
+        for (press, release, held_seconds, is_clicked) in [
+            (rect.center(), rect.center(), 0.2, true),
+            (rect.center(), rect.center(), 2.0, true),
+            (rect.center(), rect.max + vec2(100.0, 100.0), 2.0, false),
+            (edge - vec2(2.0, 0.0), edge + vec2(2.0, 0.0), 0.2, false),
+        ] {
+            let events = vec![Event::PointerMoved(press), button(press, true)];
+            time_seconds += 10.0;
+            let (_, pressed) = show_link(&ctx, time_seconds, events);
+            let events = vec![Event::PointerMoved(release), button(release, false)];
+            let (_, released) = show_link(&ctx, time_seconds + held_seconds, events);
+
+            assert_eq!(pressed, NO_ACTION);
+            assert_eq!(
+                released,
+                LinkFrame {
+                    is_clicked,
+                    ..NO_ACTION
+                },
+                "from {press} to {release} in {held_seconds} s"
+            );
+        }
     }
 }
