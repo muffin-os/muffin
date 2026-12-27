@@ -1,7 +1,7 @@
 use shell_common::{BAR, LAUNCHER, NOTIFICATION, ONE, SHEET, TWO, launcher_action};
 use shell_steps::{
-    BAR, NOTIFICATION, ONE, SCREEN, TWO, after, check_absent, focus_line, key, only_window,
-    place_line, shortcut, wait_for_all, wait_for_clients,
+    WorkspaceCell, focus_the_bar, move_focus_with_esc, only_window_content, overlay_key,
+    wait_for_first_window_and_layers, wait_for_focus_state, window_key,
 };
 use test_support::host_env;
 use test_support::ui::{DEFAULT_SCREEN, MouseButton, UiRun, UiSession};
@@ -27,62 +27,7 @@ fn call_and_type_immediately(
             press_shortcut(ui, &[shortcut_key])?;
             ui.type_text(text)
         },
-        &[
-            activated_line(LAUNCHER),
-            focus_line(LAUNCHER, true),
-            text_line(LAUNCHER, "abc"),
-        ],
-    )?;
-    check_absent(ui, line_count, &text_line(ONE, ""))?;
-    check_absent(ui, line_count, TOO_LATE)?;
-    press_esc(ui, LAUNCHER)
-}
-
-/// The notification has nothing to show and gives the keyboard back, and the launcher refuses
-/// an activation. The window gets the text before the longest wait ends. When the bar had the
-/// keyboard, the bar gets the text.
-fn type_after_a_client_shows_nothing(ui: &mut UiSession) -> Result<(), String> {
-    let line_count = after(
-        ui,
-        |ui| {
-            ui.chord(&["meta_l", "n"])?;
-            ui.type_text("d")
-        },
-        &[activated_line(NOTIFICATION), text_line(ONE, "d")],
-    )?;
-    let refused = format!("{LAUNCHER}: activated action=Some(\"refuse\")");
-    after(
-        ui,
-        |ui| {
-            ui.key("f11")?;
-            ui.type_text("e")
-        },
-        &[refused, text_line(ONE, "de")],
-    )?;
-
-    shortcut(ui, &["b"], &[focus_line(BAR, true)])?;
-    let bar_line_count = after(
-        ui,
-        |ui| {
-            ui.chord(&["meta_l", "n"])?;
-            ui.type_text("x")
-        },
-        &[activated_line(NOTIFICATION), text_line(BAR, "x")],
-    )?;
-    check_absent(ui, bar_line_count, &focus_line(BAR, false))?;
-    check_absent(ui, line_count, TOO_LATE)?;
-    press_esc(ui, BAR)
-}
-
-/// The launcher does not answer the activation, so the window gets the text after some time.
-fn type_after_a_client_gives_no_answer(ui: &mut UiSession) -> Result<(), String> {
-    let ignored = format!("{LAUNCHER}: activated action=Some(\"ignore\")");
-    let line_count = key(ui, "f10", &[ignored])?;
-    ui.type_text("f")?;
-    wait_for_all(
-        ui,
-        line_count,
-        &[TOO_LATE.to_owned(), text_line(ONE, "def")],
+        markers,
     )
 }
 
@@ -121,7 +66,54 @@ fn the_window_gets_the_text_when_no_surface_appears(ui: &mut UiSession) -> Resul
             ui.key(window_key::CALL_LAUNCHER_THAT_REFUSES)?;
             ui.type_text("e")
         },
-        &[closed.clone(), text_line(LAUNCHER, "abcf")],
+        &[
+            activated_line(LAUNCHER, Some(launcher_action::REFUSE)),
+            text_line(ONE, "de"),
+        ],
+    )?;
+    ui.check_no_line(line_index, NO_SURFACE_IN_TIME)
+}
+
+fn the_bar_gets_the_text_when_it_had_the_keyboard(ui: &mut UiSession) -> Result<(), String> {
+    focus_the_bar(ui, ONE)?;
+    let line_index = call_and_type_immediately(
+        ui,
+        shortcut::FOCUS_NOTIFICATION,
+        "x",
+        &[activated_line(NOTIFICATION, None), text_line(BAR, "x")],
+    )?;
+    check_no_lines(
+        ui,
+        line_index,
+        &[&focus_line(BAR, false), NO_SURFACE_IN_TIME],
+    )?;
+    move_focus_with_esc(ui, BAR, ONE)
+}
+
+fn the_window_gets_the_text_when_the_launcher_does_not_answer(
+    ui: &mut UiSession,
+) -> Result<(), String> {
+    let ignored = activated_line(LAUNCHER, Some(launcher_action::IGNORE));
+    let line_index = key_and_wait(ui, window_key::CALL_LAUNCHER_THAT_IGNORES, &[ignored])?;
+    ui.type_text("f")?;
+    ui.wait_for_lines(line_index, &[NO_SURFACE_IN_TIME, &text_line(ONE, "def")])
+}
+
+fn open_menu(ui: &mut UiSession) -> Result<(), String> {
+    key_and_wait(ui, window_key::OPEN_MENU, &menu_open_lines(ONE)).map(drop)
+}
+
+fn the_menu_closes_for_the_launcher(ui: &mut UiSession) -> Result<(), String> {
+    open_menu(ui)?;
+    let line_index = call_and_type_immediately(
+        ui,
+        shortcut::OPEN_LAUNCHER,
+        "f",
+        &[
+            menu_closed_line(ONE),
+            focus_line(ONE, false),
+            text_line(LAUNCHER, "abcf"),
+        ],
     )?;
     ui.check_no_line(line_index, &any_text_line(ONE))?;
     move_focus_with_esc(ui, LAUNCHER, ONE)
@@ -132,48 +124,49 @@ fn the_menu_closes_for_the_bar(ui: &mut UiSession) -> Result<(), String> {
     let [lost, got] = focus_moves(ONE, BAR);
     shortcut_and_wait(
         ui,
-        &["b"],
-        &[activated_line(BAR), closed, focus_line(BAR, true)],
+        &[shortcut::FOCUS_MENU_BAR],
+        &[activated_line(BAR, None), menu_closed_line(ONE), lost, got],
     )?;
     move_focus_with_esc(ui, BAR, ONE)
 }
 
-/// The keyboard goes from one overlay to the next one, and no window gets it in between.
-fn go_through_the_overlays(ui: &mut UiSession) -> Result<(), String> {
-    let line_count = shortcut(
+fn no_window_gets_the_keyboard_between_two_overlays(ui: &mut UiSession) -> Result<(), String> {
+    let [lost, got] = focus_moves(ONE, SHEET);
+    let line_index = shortcut_and_wait(
         ui,
-        &["slash"],
-        &[
-            activated_line(SHEET),
-            focus_line(ONE, false),
-            focus_line(SHEET, true),
-        ],
+        &[shortcut::SHOW_SHORTCUT_SHEET],
+        &[activated_line(SHEET, None), lost, got],
     )?;
-    shortcut(ui, &["b"], &[hidden_line(SHEET), focus_line(BAR, true)])?;
-    shortcut(
+    shortcut_and_wait(
         ui,
-        &["spc"],
-        &[focus_line(BAR, false), focus_line(LAUNCHER, true)],
+        &[shortcut::FOCUS_MENU_BAR],
+        &[hidden_line(SHEET), focus_line(BAR, true)],
     )?;
-    check_absent(ui, line_count, &focus_line(ONE, true))?;
-    // The bar had the keyboard before the launcher.
-    let back = [focus_line(LAUNCHER, false), focus_line(BAR, true)];
-    key(ui, "esc", &back)?;
-
-    // The command `FocusWindow` gives the keyboard to the window, although the bar had it
-    // before the launcher.
-    shortcut(ui, &["spc"], &[focus_line(LAUNCHER, true)])?;
-    let line_count = key(ui, "ret", &[hidden_line(LAUNCHER), focus_line(ONE, true)])?;
-    check_absent(ui, line_count, &focus_line(BAR, true))
+    shortcut_and_wait(ui, &[shortcut::OPEN_LAUNCHER], &focus_moves(BAR, LAUNCHER))?;
+    ui.check_no_line(line_index, &focus_line(ONE, true))?;
+    move_focus_with_esc(ui, LAUNCHER, BAR)
 }
 
-/// A press on a workspace cell shows the workspace, so the sheet above it hides.
-fn press_a_cell_while_the_sheet_is_open(ui: &mut UiSession) -> Result<(), String> {
-    shortcut(ui, &["slash"], &[focus_line(SHEET, true)])?;
-    let cell = ui.widget("cell-1")?;
-    ui.move_to(cell.center())?;
-    let shown = [hidden_line(SHEET), focus_line(ONE, true)];
-    after(ui, |ui| ui.click(MouseButton::Left), &shown)?;
+fn focus_window_gives_the_keyboard_to_the_window_and_not_to_the_bar(
+    ui: &mut UiSession,
+) -> Result<(), String> {
+    shortcut_and_wait(ui, &[shortcut::OPEN_LAUNCHER], &focus_moves(BAR, LAUNCHER))?;
+    let line_index = key_and_wait(ui, "ret", &[hidden_line(LAUNCHER), focus_line(ONE, true)])?;
+    ui.check_no_line(line_index, &focus_line(BAR, true))
+}
+
+fn the_sheet_hides_when_a_press_on_a_cell_shows_a_workspace(
+    ui: &mut UiSession,
+) -> Result<(), String> {
+    shortcut_and_wait(
+        ui,
+        &[shortcut::SHOW_SHORTCUT_SHEET],
+        &focus_moves(ONE, SHEET),
+    )?;
+    ui.act_and_wait(
+        |ui| ui.click_widget(WorkspaceCell::First.name()),
+        &[hidden_line(SHEET), focus_line(ONE, true)],
+    )?;
     Ok(())
 }
 
@@ -198,35 +191,7 @@ fn a_notification_gets_the_keyboard_only_with_its_shortcut(
         |ui| ui.click_widget(WorkspaceCell::First.name()),
         &focus_moves(NOTIFICATION, ONE),
     )?;
-    // The focused window has the focus again when its workspace appears.
-    let cell = ui.widget("cell-1")?;
-    ui.move_to(cell.center())?;
-    let back = [focus_line(NOTIFICATION, false), focus_line(ONE, true)];
-    after(ui, |ui| ui.click(MouseButton::Left), &back)?;
-
-    // The bar had the keyboard before the notification.
-    shortcut(ui, &["b"], &[focus_line(BAR, true)])?;
-    let line_count = shortcut(
-        ui,
-        &["n"],
-        &[focus_line(BAR, false), focus_line(NOTIFICATION, true)],
-    )?;
-    let back = [focus_line(NOTIFICATION, false), focus_line(BAR, true)];
-    key(ui, "esc", &back)?;
-    check_absent(ui, line_count, &focus_line(ONE, true))?;
-    press_esc(ui, BAR)?;
-
-    // The notification is hidden now. It takes the keyboard from a menu when it appears.
-    open_menu(ui)?;
-    shortcut(
-        ui,
-        &["n"],
-        &[
-            format!("{ONE}: menu closed by the compositor"),
-            focus_line(NOTIFICATION, true),
-        ],
-    )?;
-    press_esc(ui, NOTIFICATION)
+    Ok(())
 }
 
 fn the_bar_gets_the_keyboard_back_from_a_notification(ui: &mut UiSession) -> Result<(), String> {
@@ -266,7 +231,7 @@ fn the_shortcut_of_the_bar_ends_the_full_screen(ui: &mut UiSession) -> Result<()
         &[shortcut::FOCUS_MENU_BAR],
         &[
             surface_line(ONE, only_window_content()),
-            activated_line(BAR, None),
+            activated_line(BAR),
             lost,
             got,
         ],
@@ -274,17 +239,31 @@ fn the_shortcut_of_the_bar_ends_the_full_screen(ui: &mut UiSession) -> Result<()
     move_focus_with_esc(ui, BAR, ONE)
 }
 
-/// Opens the launcher and presses `qcode` there. The launcher then expects a new window and
-/// hides.
-fn expect_a_window(ui: &mut UiSession, qcode: &str) -> Result<usize, String> {
-    shortcut(ui, &["spc"], &[focus_line(LAUNCHER, true)])?;
-    key(ui, qcode, &["compositor: layer launcher hidden".to_owned()])
+fn open_launcher_and_press(
+    ui: &mut UiSession,
+    focused_window: &str,
+    qcode: &str,
+) -> Result<usize, String> {
+    shortcut_and_wait(
+        ui,
+        &[shortcut::OPEN_LAUNCHER],
+        &focus_moves(focused_window, LAUNCHER),
+    )?;
+    key_and_wait(ui, qcode, &[LAUNCHER_HIDDEN.to_owned()])
 }
 
-/// The launcher starts a program. The new window gets the text that the user types before it
-/// opens. `ONE` had the focus before the launcher, and it gets no text.
-fn type_before_a_new_window_opens(ui: &mut UiSession) -> Result<(), String> {
-    let line_count = expect_a_window(ui, "f5")?;
+fn move_focus_back_with_esc(
+    ui: &mut UiSession,
+    layer_client: &str,
+    window: &str,
+) -> Result<(), String> {
+    // The window gets the keyboard for a short time between the launcher and the surface.
+    wait_for_focus_state(ui, window, false)?;
+    move_focus_with_esc(ui, layer_client, window)
+}
+
+fn the_new_window_gets_the_text_from_before_it_opens(ui: &mut UiSession) -> Result<(), String> {
+    let line_index = open_launcher_and_press(ui, ONE, overlay_key::START_PROGRAM_LATE)?;
     ui.type_text("gh")?;
     ui.wait_for_lines(
         line_index,
@@ -297,21 +276,23 @@ fn type_before_a_new_window_opens(ui: &mut UiSession) -> Result<(), String> {
     check_no_lines(ui, line_index, &[&any_text_line(ONE), NO_WINDOW_IN_TIME])
 }
 
-/// The launcher expects a window, but it starts no program, so no window opens. The window with
-/// the focus gets the text after some time. A shortcut and a press of the mouse do not wait,
-/// and the window gets the text before them. A command of a client also ends the wait.
-fn type_when_no_window_opens(ui: &mut UiSession) -> Result<(), String> {
-    let line_count = expect_a_window(ui, "f6")?;
+fn the_focused_window_gets_the_text_when_no_window_opens(ui: &mut UiSession) -> Result<(), String> {
+    let line_index = open_launcher_and_press(ui, TWO, overlay_key::START_NOTHING)?;
     ui.type_text("i")?;
     ui.wait_for_lines(line_index, &[NO_WINDOW_IN_TIME, &text_line(TWO, "ghi")])
 }
 
-    let line_count = expect_a_window(ui, "f6")?;
+fn a_shortcut_ends_the_wait_for_a_window(ui: &mut UiSession) -> Result<(), String> {
+    let line_index = open_launcher_and_press(ui, TWO, overlay_key::START_NOTHING)?;
     ui.type_text("j")?;
-    let launcher = [text_line(TWO, "ghij"), focus_line(LAUNCHER, true)];
-    shortcut(ui, &["spc"], &launcher)?;
-    key(ui, "esc", &[focus_line(TWO, true)])?;
-    check_absent(ui, line_count, NO_WINDOW)?;
+    shortcut_and_wait(
+        ui,
+        &[shortcut::OPEN_LAUNCHER],
+        &[text_line(TWO, "ghij"), focus_line(LAUNCHER, true)],
+    )?;
+    move_focus_back_with_esc(ui, LAUNCHER, TWO)?;
+    ui.check_no_line(line_index, NO_WINDOW_IN_TIME)
+}
 
 fn a_request_of_a_client_ends_the_wait_for_a_window(ui: &mut UiSession) -> Result<(), String> {
     for (qcode, text, receiver_line) in [
@@ -323,17 +304,18 @@ fn a_request_of_a_client_ends_the_wait_for_a_window(ui: &mut UiSession) -> Resul
         ),
         (overlay_key::CALL_BAR, "m", any_text_line(BAR)),
     ] {
-        let line_count = expect_a_window(ui, qcode)?;
+        let line_index = open_launcher_and_press(ui, TWO, qcode)?;
         ui.type_text(text)?;
         ui.wait_for_lines(line_index, &[receiver_line])
             .and_then(|()| ui.check_no_line(line_index, NO_WINDOW_IN_TIME))
             .map_err(|e| format!("{qcode}: {e}"))?;
     }
-    key(ui, "esc", &[focus_line(BAR, false), focus_line(TWO, true)])?;
+    move_focus_back_with_esc(ui, BAR, TWO)
+}
 
-    let first = ui.widget(ONE)?;
-    ui.move_to(first.center())?;
-    let line_count = expect_a_window(ui, "f6")?;
+fn a_press_of_the_mouse_ends_the_wait_for_a_window(ui: &mut UiSession) -> Result<(), String> {
+    move_above(ui, ONE)?;
+    let line_index = open_launcher_and_press(ui, TWO, overlay_key::START_NOTHING)?;
     ui.type_text("n")?;
     ui.act_and_wait(
         |ui| ui.click(MouseButton::Left),
@@ -342,19 +324,21 @@ fn a_request_of_a_client_ends_the_wait_for_a_window(ui: &mut UiSession) -> Resul
     ui.check_no_line(line_index, NO_WINDOW_IN_TIME)
 }
 
-/// The launcher appears again while the keys wait for a new window. It gets the text and does
-/// not wait. With `F11`, the keys waited for the launcher before.
-fn type_when_the_launcher_appears_again(ui: &mut UiSession) -> Result<(), String> {
-    for qcode in ["f10", "f11"] {
-        let line_count = expect_a_window(ui, qcode)?;
-        ui.type_text("y")?;
-        wait_for_all(ui, line_count, &[text_line(LAUNCHER, "")])?;
-        for line in [NO_WINDOW, &text_line(ONE, ""), &text_line(TWO, "")] {
-            check_absent(ui, line_count, line).map_err(|e| format!("{qcode}: {e}"))?;
-        }
-        key(ui, "esc", &[focus_line(LAUNCHER, false)])?;
-    }
-    Ok(())
+fn a_surface_that_appears_gets_the_text_instead_of_a_new_window(
+    ui: &mut UiSession,
+    qcode: &str,
+    text: &str,
+    layer_client: &str,
+) -> Result<(), String> {
+    let line_index = open_launcher_and_press(ui, ONE, qcode)?;
+    ui.type_text(text)?;
+    ui.wait_for_lines(line_index, &[any_text_line(layer_client)])?;
+    check_no_lines(
+        ui,
+        line_index,
+        &[NO_WINDOW_IN_TIME, &any_text_line(ONE), &any_text_line(TWO)],
+    )?;
+    move_focus_back_with_esc(ui, layer_client, ONE)
 }
 
 #[test]

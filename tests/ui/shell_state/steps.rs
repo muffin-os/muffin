@@ -94,56 +94,18 @@ pub fn wait_for_first_window_and_layers(
     ui.wait_for_lines(0, &markers)
 }
 
-/// Does `action` and waits for a new line with each marker. The programs print their lines
-/// in any sequence. Returns the number of lines before the action.
-pub fn after(
+pub fn open_the_second_window(ui: &mut UiSession) -> Result<(), String> {
+    let [lost, got] = focus_moves(ONE, TWO);
+    let markers = [lost, got, any_surface_line(ONE), any_surface_line(TWO)];
+    key_and_wait(ui, window_key::START_SECOND_PROGRAM, &markers).map(drop)
+}
+
+/// Waits for the last focus line of the client, which can be older than the last step. A program
+/// prints no line when it loses the focus and gets it back in one frame.
+pub fn wait_for_focus_state(
     ui: &mut UiSession,
-    action: impl FnOnce(&mut UiSession) -> Result<(), String>,
-    markers: &[String],
-) -> Result<usize, String> {
-    let line_count = ui.transcript().len();
-    action(ui)?;
-    wait_for_all(ui, line_count, markers)?;
-    Ok(line_count)
-}
-
-/// Presses the key together with `Super` and waits as [`after`].
-pub fn shortcut(ui: &mut UiSession, keys: &[&str], markers: &[String]) -> Result<usize, String> {
-    let chord: Vec<_> = ["meta_l"].iter().chain(keys).copied().collect();
-    after(ui, |ui| ui.chord(&chord), markers).map_err(|e| format!("Super+{keys:?}: {e}"))
-}
-
-/// Presses the key and waits as [`after`].
-pub fn key(ui: &mut UiSession, qcode: &str, markers: &[String]) -> Result<usize, String> {
-    after(ui, |ui| ui.key(qcode), markers).map_err(|e| format!("{qcode}: {e}"))
-}
-
-/// Waits until the lines after the first `line_count` lines contain each marker.
-pub fn wait_for_all(
-    ui: &mut UiSession,
-    line_count: usize,
-    markers: &[String],
+    client: &str,
+    has_focus: bool,
 ) -> Result<(), String> {
-    loop {
-        let lines = &ui.transcript()[line_count..];
-        let missing = markers
-            .iter()
-            .find(|&marker| !lines.iter().any(|line| line.contains(marker)));
-        let Some(missing) = missing else {
-            return Ok(());
-        };
-        ui.sleep(LINE_POLL_INTERVAL)
-            .map_err(|e| format!("no line with {missing:?}: {e}"))?;
-    }
-}
-
-/// Returns an error when a line after the first `line_count` lines contains `marker`.
-pub fn check_absent(ui: &mut UiSession, line_count: usize, marker: &str) -> Result<(), String> {
-    match ui.transcript()[line_count..]
-        .iter()
-        .find(|line| line.contains(marker))
-    {
-        Some(line) => Err(format!("unexpected line {line:?}")),
-        None => Ok(()),
-    }
+    ui.wait_for_last_value(&any_focus_line(client), &has_focus.to_string())
 }
