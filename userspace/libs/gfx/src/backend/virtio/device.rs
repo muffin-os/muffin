@@ -552,6 +552,15 @@ impl VirtioQueue {
     }
 }
 
+impl Drop for VirtioQueue {
+    fn drop(&mut self) {
+        // The host keeps the texture while a surface refers to it.
+        let mut stream = Stream::new();
+        stream.destroy_object(ObjectType::Surface, self.surface);
+        let _ = self.device.submit(&stream);
+    }
+}
+
 impl GfxQueue<VirtioBackend> for VirtioQueue {
     type Recorder = VirtioRecorder;
     type Fence = VirtioFence;
