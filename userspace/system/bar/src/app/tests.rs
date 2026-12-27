@@ -766,6 +766,54 @@ fn given_launcher_and_notifications_when_pressed_then_role_with_place() {
 }
 
 #[test]
+fn given_cell_that_calls_a_surface_when_pressed_then_tooltip_only_after_cursor_leaves() {
+    for (item, tooltip) in [
+        (MenuBarItem::Launcher, "Launcher  Super+Space"),
+        (MenuBarItem::Notifications, "Notifications  Super+N"),
+    ] {
+        let mut screen = Screen::new(Settings::default(), state());
+        let cell = screen.item(item);
+        for is_tooltip_visible_at_press in [false, true] {
+            screen.move_to(cell.center());
+            if is_tooltip_visible_at_press {
+                screen.wait_for_tooltip();
+            }
+            assert_eq!(screen.has_text(tooltip), is_tooltip_visible_at_press);
+            screen.press(cell.center());
+            assert!(!screen.has_text(tooltip), "{tooltip}");
+            screen.release(cell.center());
+            screen.wait_for_tooltip();
+            assert!(!screen.has_text(tooltip), "{tooltip}");
+            let other_position_in_cell = cell.center() + vec2(2.0, 0.0);
+            screen.move_to(other_position_in_cell);
+            screen.wait_for_tooltip();
+            assert!(!screen.has_text(tooltip), "{tooltip}");
+            screen.move_to(BELOW_THE_BAR);
+        }
+        screen.move_to(cell.center());
+        screen.wait_for_tooltip();
+        assert!(screen.has_text(tooltip), "{tooltip}");
+    }
+}
+
+#[test]
+fn given_cursor_on_the_pressed_bell_when_key_gives_it_the_focus_then_tooltip() {
+    let tooltip = "Notifications  Super+N";
+    let mut screen = Screen::new(Settings::default(), state());
+    screen.click(screen.item(MenuBarItem::Notifications).center());
+    screen.call_bar();
+    screen.move_focus_to(screen.item(MenuBarItem::Battery));
+    assert!(!screen.has_text(tooltip));
+
+    screen.key(Key::ArrowRight);
+    assert!(screen.has_text(tooltip));
+
+    screen.key(Key::Space);
+    screen.wait_for_tooltip();
+    assert!(!screen.has_text(tooltip));
+}
+
+#[test]
 fn given_called_bar_when_keys_pressed_then_focus_moves_and_cell_acts() {
     let mut screen = Screen::new(Settings::default(), state());
     let launcher = screen.item(MenuBarItem::Launcher);

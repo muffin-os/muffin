@@ -2,7 +2,8 @@ use std::mem;
 use std::time::SystemTime;
 
 use egui::{
-    Context, Event, Frame, Id, Key, Modifiers, Rangef, RawInput, Rect, Ui, UiBuilder, ViewportId,
+    Context, Event, Frame, Id, Key, Modifiers, Rangef, RawInput, Rect, Response, Ui, UiBuilder,
+    ViewportId,
 };
 use egui_muffin::{LayerRole, NOTIFICATION_LIST_ACTION, ShellState};
 use muffin_settings::{Action, KeyboardLayout, MenuBarItem, MenuBarItems, WorkspaceNumber};
@@ -36,35 +37,33 @@ pub enum Request {
 }
 
 pub struct Bar {
-    applications: Applications,
-    /// The bar had the keyboard in the last frame. This is also `true` while a menu has the
-    /// keyboard that the bar opened when it had the keyboard itself.
-    has_keyboard: bool,
-    /// The value of `has_keyboard` in the frame before the last one.
-    had_keyboard: bool,
-    /// The user called the bar, and no cell got the focus yet.
-    is_entering: bool,
-    /// The position of the cell with the focus among all cells. If the cell goes away, the
-    /// cell at this position gets the focus, or the last cell if no cell is there.
-    focused_cell_index: usize,
-    /// A menu of the bar is open.
-    has_menu: bool,
-    /// The sound item with an open menu.
-    open_sound_item: Option<Id>,
-    /// The program did not take these requests.
+    application_names: ApplicationNames,
+    keyboard: Keyboard,
+    should_focus_first_cell: bool,
+    last_focused_cell_index: usize,
+    cell_with_open_menu: Option<Id>,
+    cell_with_hidden_tooltip: Option<Id>,
     requests: Vec<Request>,
 }
 
-/// One frame of the bar.
-struct Pass<'a> {
-    appearance: &'a Appearance,
-    go_to_workspace: &'a mut dyn FnMut(WorkspaceNumber),
-    requests: Vec<Request>,
-    /// The elements that the arrow keys can reach, in the order of the bar.
-    cells: Vec<Id>,
-    /// The cell with the focus shows its ring.
-    shows_focus: bool,
-    has_menu: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keyboard {
+    Absent,
+    JustArrived,
+    Held,
+    JustLost,
+}
+
+impl Keyboard {
+    const fn after_frame(self, has_keyboard: bool) -> Self {
+        let had_keyboard = matches!(self, Self::JustArrived | Self::Held);
+        match (had_keyboard, has_keyboard) {
+            (false, false) => Self::Absent,
+            (false, true) => Self::JustArrived,
+            (true, true) => Self::Held,
+            (true, false) => Self::JustLost,
+        }
+    }
 }
 
 enum Part {
@@ -86,13 +85,12 @@ impl Bar {
     pub fn new(ctx: &Context, application_names: ApplicationNames) -> Self {
         ctx.add_plugin(FirstCellFocus::default());
         Self {
-            applications,
-            has_keyboard: false,
-            had_keyboard: false,
-            is_entering: false,
-            focused_cell_index: 0,
-            has_menu: false,
-            open_sound_item: None,
+            application_names,
+            keyboard: Keyboard::Absent,
+            should_focus_first_cell: false,
+            last_focused_cell_index: 0,
+            cell_with_open_menu: None,
+            cell_with_hidden_tooltip: None,
             requests: Vec::new(),
         }
     }
@@ -141,23 +139,17 @@ impl Bar {
             bar: self,
             go_to_workspace,
             cells: Vec::new(),
-            shows_focus: self.has_keyboard && self.had_keyboard,
-            has_menu: false,
         };
         for (zone, (parts, place)) in parts.zip(places).into_entries() {
             let columns = Rangef::new(bar.left() + place.min, bar.left() + place.max);
             let place = Rect::from_x_y_ranges(columns, bar.y_range());
             pass.show_zone(ui, zone, parts, max_title_width, place);
         }
-        let Pass {
-            cells,
-            has_menu,
-            requests,
-            ..
-        } = pass;
-        self.has_menu = has_menu;
-        self.requests = requests;
-        self.open_sound_item.take_if(|item| !cells.contains(item));
+        let cells = pass.cells;
+        self.cell_with_open_menu
+            .take_if(|cell| !cells.contains(cell));
+        self.cell_with_hidden_tooltip
+            .take_if(|cell| !cells.contains(cell));
         self.keep_focus(&ctx, &cells);
         if self.should_focus_first_cell && self.cell_with_open_menu.is_none() {
             // The menu closed in this frame, and only the next frame can move the focus.
@@ -362,140 +354,6 @@ impl Pass<'_> {
         }
     }
 
-    fn show_status(&mut self, ui: &Ui, pass: &mut Pass, id: Id, rect: Rect, item: &StatusItem) {
-        let ctx = ui.ctx();
-        let control = pass.add_cell(ui, id, rect);
-        let is_menu_open = match item.kind {
-            StatusKind::KeyboardLayout => {
-                let entries = || status_item::layout_entries(ctx);
-                let menu = menu_below(ui, &control, "keyboard-layout-menu", entries);
-                let layout = menu
-                    .command
-                    .and_then(|command| KeyboardLayout::from_id(command.as_str()));
-                if let Some(layout) = layout {
-                    pass.requests.push(Request::SetKeyboardLayout(layout));
-                }
-                menu.is_open
-            }
-            StatusKind::Sound => {
-                if control.is_activated {
-                    self.open_sound_item = Some(id);
-                }
-                let is_open = self.open_sound_item == Some(id);
-                let is_open = is_open && status_item::show_sound_menu(ui, id.with("menu"), rect);
-                if !is_open {
-                    self.open_sound_item.take_if(|item| *item == id);
-                }
-                is_open
-            }
-            StatusKind::Notifications => {
-                if control.is_activated {
-                    pass.requests.push(Request::ActivateRole {
-                        role: LayerRole::Notification,
-                        action: Some("list"),
-                        item_rect: rect,
-                    });
-                }
-                false
-            }
-            // These items have nothing to open.
-            StatusKind::Network | StatusKind::Battery => false,
-        };
-        pass.has_menu |= is_menu_open;
-
-        let state = if item.kind.disabled_reason().is_some() {
-            State::Disabled
-        } else if is_menu_open {
-            State::Pressed
-        } else {
-            control.state
-        };
-        item.paint(ui.painter(), rect, state);
-        pass.paint_focus(ui, &control, rect, Element::NoFill);
-        if let Some(tooltip) = item.tooltip(ctx) {
-            Tooltip::new(&tooltip).show(ui, &control.response);
-        }
-        item.record(ctx);
-    }
-
-    /// Gives the focus to a different cell when the cell with the focus is gone.
-    fn keep_focus(&mut self, ctx: &Context, cells: &[Id]) {
-        let focus = ctx.memory(|memory| memory.focused());
-        let focus_index = cells.iter().position(|cell| Some(*cell) == focus);
-        if let Some(index) = focus_index {
-            self.focused_cell_index = index;
-        }
-        let is_settled = self.has_keyboard && self.had_keyboard && !self.is_entering;
-        if self.has_menu || !is_settled || focus_index.is_some() || Entry::is_pending(ctx) {
-            return;
-        }
-        let Some(last) = cells.len().checked_sub(1) else {
-            // The user removed all items with a cell, so nothing can have the focus.
-            self.requests.push(Request::ReleaseKeyboard);
-            return;
-        };
-        self.focused_cell_index = self.focused_cell_index.min(last);
-        ctx.memory_mut(|memory| memory.request_focus(cells[self.focused_cell_index]));
-        ctx.request_repaint();
-    }
-
-    /// Returns the requests of the user since the last call.
-    pub fn take_requests(&mut self) -> Vec<Request> {
-        mem::take(&mut self.requests)
-    }
-
-    /// Records that the user called the bar, for example with its shortcut. If the bar had
-    /// the keyboard before that, the cell with the focus keeps it. Otherwise the first cell
-    /// gets the focus. Call this function after the frame of the activation.
-    pub const fn activate(&mut self) {
-        self.is_entering = !self.had_keyboard;
-    }
-
-    /// Call this function after each frame, and after [`Self::activate`].
-    pub fn frame_shown(&mut self, ctx: &Context) {
-        // An open menu takes the keys. The compositor closes it at the activation of the
-        // bar, and the bar then draws a frame.
-        if self.is_entering && !self.has_menu {
-            self.is_entering = false;
-            Entry::start(ctx);
-        }
-    }
-}
-
-impl Part {
-    /// The width of the part. It is zero for the title, which gets the free space.
-    fn fixed_width(&self, ctx: &Context, appearance: &Appearance) -> f32 {
-        match self {
-            Self::Launcher => appearance.length(Length::SizeRow),
-            Self::Workspace(cell) => cell.width(ctx),
-            Self::Title(_) => 0.0,
-            Self::Status(item) => item.width(ctx),
-            Self::Clock(clock) => clock.width(ctx),
-        }
-    }
-}
-
-fn width_of(zones: &[Vec<(Part, f32)>; 3]) -> f32 {
-    zones.iter().flatten().map(|(_, width)| width).sum()
-}
-
-// The user can put an item in more than one zone, so the id of a cell contains its zone.
-pub(crate) fn launcher_id(zone: Zone) -> Id {
-    Id::unique((zone, LAUNCHER))
-}
-
-pub(crate) fn workspace_id(zone: Zone, number: WorkspaceNumber) -> Id {
-    Id::unique((zone, "workspace", number))
-}
-
-pub(crate) fn status_id(zone: Zone, kind: StatusKind) -> Id {
-    Id::unique((zone, kind))
-}
-
-impl Pass<'_> {
-    /// Adds an element that the user can press. All of these elements are one group for the
-    /// arrow keys. A disabled status item is also a member, so that the keyboard can show
-    /// its reason.
     fn add_cell(&mut self, ui: &Ui, id: Id, rect: Rect) -> Interaction {
         // `FirstCellFocus` presses `Tab`, which moves the focus to the current member of a group.
         let is_first = self.cells.is_empty();
@@ -511,15 +369,36 @@ impl Pass<'_> {
         }
     }
 
+    fn call_role(&mut self, cell: &Response, role: LayerRole, action: Option<&'static str>) {
+        self.bar.cell_with_hidden_tooltip = Some(cell.id);
+        self.bar.requests.push(Request::ActivateRole {
+            role,
+            action,
+            pressed_item: cell.rect,
+        });
+    }
+
+    fn show_tooltip(&mut self, ui: &Ui, cell: &Interaction, tooltip: &str) {
+        // A tooltip is above each layer surface. After a press on the bell, the cursor usually
+        // stays there, and the tooltip would cover the header of the notification list. Thus the
+        // tooltip comes back only after the cursor leaves the cell, or when a key moves the focus
+        // to the cell.
+        let Response { id, rect, .. } = cell.response;
+        let cursor = ui.input(|input| input.pointer.hover_pos());
+        let has_cursor = cursor.is_some_and(|cursor| rect.contains(cursor));
+        self.bar
+            .cell_with_hidden_tooltip
+            .take_if(|cell_id| *cell_id == id && (cell.arrival.is_some() || !has_cursor));
+        if self.bar.cell_with_hidden_tooltip != Some(id) {
+            Tooltip::new(tooltip).show(ui, &cell.response);
+        }
+    }
+
     fn show_launcher(&mut self, ui: &Ui, id: Id, rect: Rect) {
         let ctx = ui.ctx();
         let button = self.add_cell(ui, id, rect);
         if button.is_activated {
-            self.requests.push(Request::ActivateRole {
-                role: LayerRole::Launcher,
-                action: None,
-                item_rect: rect,
-            });
+            self.call_role(&button.response, LayerRole::Launcher, None);
         }
 
         let appearance = style::appearance(ctx);
