@@ -70,26 +70,20 @@ pub enum Layer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyboardMode {
     Never,
-    /// An [`ActivateEvent`] activates the surface. The surface takes the keyboard at that
-    /// time, or at its `Show` when it was hidden and no visible surface was activated after
-    /// it. Then the open menus close, and the visible surfaces with
-    /// [`KeyboardMode::Exclusive`] hide if no window covers them.
+    /// The surface takes the keyboard at an [`ActivateEvent`]. A surface that is hidden at that
+    /// time takes it at its next `Show`, if no visible surface was activated later.
     ///
-    /// Three types of surfaces can take the keyboard from this surface later: a menu, a
-    /// surface with [`KeyboardMode::Exclusive`], and a surface with this mode that gets an
-    /// [`ActivateEvent`]. When that surface hides or closes, the keyboard goes back to this
-    /// surface.
+    /// The activation ends in these cases:
     ///
-    /// The activation of the surface ends in these cases:
-    ///
-    /// - The surface hides or closes, or a window in the full screen covers it.
-    /// - A window gets a press, or the user opens a window.
-    /// - The user does a shortcut for the windows or the workspaces.
-    /// - A client sends [`FocusWindowRequest`](crate::shell::FocusWindowRequest). With the
-    ///   exception of [`LayerRole::Bar`], this is also true for
-    ///   [`GoToWorkspaceRequest`](crate::shell::GoToWorkspaceRequest).
-    /// - A client sends [`ReleaseKeyboardRequest`], which can also end the activation of
-    ///   different surfaces.
+    /// - The surface hides, or a window in the full screen covers it.
+    /// - The user presses in a window or on its frame. A press that closes a menu, hides the
+    ///   launcher, or moves the gap between two windows does not end the activation.
+    /// - The user opens a window, or uses a shortcut for the windows or the workspaces.
+    /// - A client sends [`FocusWindowRequest`](crate::shell::FocusWindowRequest) or
+    ///   [`GoToWorkspaceRequest`](crate::shell::GoToWorkspaceRequest). The second request has an
+    ///   exception for the bar.
+    /// - The client sends [`ReleaseKeyboardRequest`]. This request from the bar can also end the
+    ///   activation of a different surface.
     OnActivation,
     /// The surface takes the keyboard when it appears.
     Exclusive,
@@ -189,17 +183,9 @@ pub struct HideRequest {}
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HideResponse {}
 
-/// Ends the activation of the surface, as [`KeyboardMode::OnActivation`] tells. When the
-/// activated surface is visible and no visible surface was activated after it, this ends each
-/// activation. The keyboard then goes to the focused window. In all other cases, the
-/// activations of the other surfaces stay.
-///
-/// The request also ends the wait of the keys for the surface, as [`ActivateEvent`] tells.
-///
-/// A client that got an [`ActivateEvent`] also sends this request when it does not show its
-/// hidden surface. Otherwise the keys of the user wait for the surface, as [`ActivateEvent`]
-/// tells, and a surface with the mode [`KeyboardMode::OnActivation`] can take the keyboard at
-/// a later `Show`.
+/// Ends the activation of the surface. The request of a visible [`LayerRole::Bar`] ends all
+/// activations, if no visible surface was activated after the bar. Thus the user goes from the
+/// bar directly to the focused window.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseKeyboardRequest {}
 

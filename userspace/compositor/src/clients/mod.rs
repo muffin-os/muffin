@@ -19,7 +19,7 @@ use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
 use compositor_layers::Layers;
 use compositor_popups::Popups;
-use compositor_protocol::layer::{HiddenEvent, KeyboardMode, Layer, LayerEvent};
+use compositor_protocol::layer::{HiddenEvent, KeyboardMode, Layer, LayerEvent, LayerRole};
 use compositor_protocol::seat::{
     ConfigChangedEvent, CursorShape, GetClipboardRequest, GetClipboardResponse,
     MAX_CLIPBOARD_BYTES, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
@@ -194,8 +194,8 @@ impl Surfaces for ClientSurfaces<'_> {
         self.layers.is_on_screen(id)
     }
 
-    fn visible_layer_with_exclusive_keyboard(&self) -> Option<ClientId> {
-        self.layers.surface_with_exclusive_keyboard()
+    fn is_menu_bar(&self, id: ClientId) -> bool {
+        self.layers.has_role(id, LayerRole::Bar)
     }
 
     fn popup_with_keyboard(&self) -> Option<ClientId> {

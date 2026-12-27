@@ -42,7 +42,7 @@ pub trait Surfaces {
 
     fn is_visible_layer(&self, surface: Self::Id) -> bool;
 
-    fn popup_with_keyboard(&self) -> Option<Self::Id>;
+    fn is_menu_bar(&self, surface: Self::Id) -> bool;
 
     /// Returns the window or the layer surface that the chain of popups with `surface` starts
     /// at. The result is `None` for a surface that is not an open popup.
@@ -326,15 +326,17 @@ impl<Id: Copy + Eq> Seat<Id> {
         events
     }
 
-    /// The client of `layer` gives the keyboard back. When an activation gave it to the
-    /// visible `layer`, the user goes back to the focused window, so each activation ends. In
-    /// all other cases, this is the same as [`Seat::end_activation`].
+    /// Ends the activation of `layer` at the request of its client. When the menu bar gives the
+    /// keyboard back, all activations end, because the user goes from the menu bar back to the
+    /// focused window.
     pub fn release_keyboard(
         &mut self,
         layer: Id,
         surfaces: &impl Surfaces<Id = Id>,
     ) -> Vec<(Id, SeatEvent)> {
-        if surfaces.is_visible_layer(layer) && self.is_last_activated_when_visible(layer, surfaces)
+        if surfaces.is_menu_bar(layer)
+            && surfaces.is_visible_layer(layer)
+            && self.is_last_activated_when_visible(layer, surfaces)
         {
             self.end_all_activations();
         }
@@ -657,7 +659,6 @@ mod tests {
     enum Kind {
         Window,
         Bar,
-        /// This layer surface also gets the keyboard only after an activation.
         Notification,
         Launcher,
         /// This popup takes the keyboard. A press outside closes it.
@@ -770,7 +771,7 @@ mod tests {
     };
     const NOTIFICATION: Surface = Surface {
         name: "notification",
-        kind: Kind::Bar,
+        kind: Kind::Notification,
         left: 0,
         top: 500,
         size: 50,
@@ -1687,7 +1688,7 @@ mod tests {
     }
 
     #[test]
-    fn a_visible_surface_that_releases_the_keyboard_gives_it_to_the_window() {
+    fn the_visible_bar_that_releases_the_keyboard_gives_it_to_the_window() {
         let mut desk = Desk::with_two_windows();
         desk.open(BAR);
         desk.open(NOTIFICATION);
@@ -1710,6 +1711,54 @@ mod tests {
             [],
             "the bar has the keyboard"
         );
+    }
+
+    #[test]
+    fn the_role_and_the_end_of_a_surface_select_the_next_keyboard() {
+        type End = fn(&mut Desk, &'static str);
+        let release: End = |desk, name| {
+            desk.seat.release_keyboard(name, &desk.surfaces);
+        };
+        let hide: End = |desk, name| {
+            desk.remove_from_screen(name);
+            desk.seat.end_activation(name, &desk.surfaces);
+        };
+        let close: End = |desk, name| {
+            desk.close(name);
+        };
+        let older = Surface {
+            name: "older",
+            ..NOTIFICATION
+        };
+        for (before, surface, [after_release, after_hide, after_close]) in [
+            (older, BAR, ["lower", "older", "older"]),
+            (BAR, NOTIFICATION, ["bar"; 3]),
+            (older, NOTIFICATION, ["older"; 3]),
+            (BAR, LAUNCHER, ["launcher", "bar", "bar"]),
+        ] {
+            for (end, after) in [
+                (release, after_release),
+                (hide, after_hide),
+                (close, after_close),
+            ] {
+                let mut desk = Desk::with_two_windows();
+                desk.open(before);
+                desk.seat.activate(before.name, &desk.surfaces);
+                desk.open(surface);
+                if surface.kind != Kind::Launcher {
+                    desk.seat.activate(surface.name, &desk.surfaces);
+                }
+                assert_eq!(desk.seat.keyboard_surface(), Some(surface.name));
+                end(&mut desk, surface.name);
+                assert_eq!(
+                    desk.seat.keyboard_surface(),
+                    Some(after),
+                    "{} above {}",
+                    surface.name,
+                    before.name
+                );
+            }
+        }
     }
 
     #[test]

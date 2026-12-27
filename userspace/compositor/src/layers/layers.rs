@@ -70,16 +70,8 @@ impl<Id: Copy + Eq> Layers<Id> {
     }
 
     #[must_use]
-    pub fn options(&self, id: Id) -> &LayerOptions {
-        &self.entries[self.index(id)].options
-    }
-
-    /// Returns the time of the fade that starts when the surface becomes visible.
-    /// This time is the `fade_time` of the options, but not longer than
-    /// [`MAX_FADE_TIME`].
-    #[must_use]
-    pub fn fade_time(&self, id: Id) -> Duration {
-        self.options(id).fade_time.min(MAX_FADE_TIME)
+    pub fn has_role(&self, id: Id, role: LayerRole) -> bool {
+        self.options(id).is_some_and(|options| options.role == role)
     }
 
     pub fn set_placement(&mut self, id: Id, placement: Placement) {

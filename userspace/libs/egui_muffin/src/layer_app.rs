@@ -144,10 +144,10 @@ impl LayerApp {
         self.state.activation.take()
     }
 
-    /// `LayerApp::release_keyboard` gives the keyboard back after an activation. A visible
-    /// surface gives it to the focused window. [`LayerApp::hide`] gives it to the surface that
-    /// was activated before, if there is one. Without this call, the keys of the user wait for
-    /// a surface that the app does not show.
+    /// Gives the keyboard back after an activation. Without this call, the keys of the user wait
+    /// for a surface that the app does not show. A visible surface with
+    /// [`KeyboardMode::Exclusive`](crate::KeyboardMode::Exclusive) keeps the keyboard until it
+    /// hides.
     pub fn release_keyboard(&mut self) -> io::Result<()> {
         self.frames.surface_owner_mut().release_keyboard()
     }
@@ -247,77 +247,6 @@ impl LayerApp {
             if self.surface_rect() != old_rect {
                 self.frames
                     .run_again_without_events(&mut frame, |root| wanted_placement = ui(root));
-            }
-            Event::Shell(event) => {
-                if let Some(shell) = &self.shell {
-                    shell.apply(event);
-                }
-            }
-            _ => {}
-        };
-        let times = self
-            .frames
-            .next_frame(self.surface.surface_mut(), on_event, ui)?;
-        self.finish_show()?;
-        Ok(times)
-    }
-
-    /// `LayerApp::next_frame_if_ready` runs one frame as [`LayerApp::next_frame`] does, but
-    /// only when that function does not wait. Otherwise it returns `None`. A program with
-    /// more than one layer surface calls it for each of them, and then [`wait_for_layers`].
-    pub fn next_frame_if_ready(
-        &mut self,
-        mut ui: impl FnMut(&mut Ui),
-    ) -> io::Result<Option<FrameTimes>> {
-        self.next_frame_with_placement_if_ready(|root| {
-            ui(root);
-            None
-        })
-    }
-
-    /// `LayerApp::next_frame_with_placement_if_ready` runs one frame as
-    /// [`LayerApp::next_frame_with_placement`] does, but only when that function does not wait
-    /// for the start of the frame. Otherwise it returns `None`.
-    pub fn next_frame_with_placement_if_ready(
-        &mut self,
-        ui: impl FnMut(&mut Ui) -> Option<Placement>,
-    ) -> io::Result<Option<FrameTimes>> {
-        let on_event = layer_event_handler(
-            &mut self.activation,
-            &mut self.visibility,
-            self.shell.as_ref(),
-        );
-        if self
-            .frames
-            .poll_for_input(self.surface.surface_mut(), on_event)?
-        {
-            self.run_frame(ui).map(Some)
-        } else {
-            Ok(None)
-        }
-    }
-
-    /// This function runs one frame with the input that arrived, and shows it in the place
-    /// that `ui` returns.
-    fn run_frame(
-        &mut self,
-        mut ui: impl FnMut(&mut Ui) -> Option<Placement>,
-    ) -> io::Result<FrameTimes> {
-        let mut wanted = None;
-        let mut frame = self
-            .frames
-            .run(self.surface.surface_mut(), |root| wanted = ui(root))?;
-        let mut has_new_state = false;
-        if let Some(placement) = wanted.filter(|wanted| *wanted != self.placement) {
-            let started = Instant::now();
-            let old_place = self.surface_rect();
-            self.set_placement(placement)?;
-            has_new_state = self.receive_events_between_passes()?;
-            frame.times.present += started.elapsed();
-            if self.surface_rect() != old_place {
-                let surface = self.surface.surface();
-                self.frames
-                    .run_again(&mut frame, surface, |root| wanted = ui(root));
             }
         }
         let times = self.frames.show(frame)?;

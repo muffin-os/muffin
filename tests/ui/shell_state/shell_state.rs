@@ -308,11 +308,15 @@ fn change_a_status_value(ui: &mut UiSession) -> Result<(), String> {
     check_absent(ui, line_count, &focus_line(BAR, false))?;
     key(ui, "esc", &[focus_line(BAR, false)])?;
 
-    // The notification is visible now. It takes the keyboard and gives it to the window.
+    // The notification is visible now. It takes the keyboard and gives it back to the bar.
     focus_bar(ui)?;
     let line_count = key(ui, "f6", &changed("Some(\"2\")"))?;
-    wait_for_all(ui, line_count, &[focus_line(TWO_NEW, true)])?;
-    focus_bar(ui)?;
+    wait_for_all(
+        ui,
+        line_count,
+        &[focus_line(BAR, false), focus_line(BAR, true)],
+    )?;
+    check_absent(ui, line_count, &focus_line(TWO_NEW, true))?;
     key(ui, "f7", &changed("None"))?;
     Ok(())
 }
