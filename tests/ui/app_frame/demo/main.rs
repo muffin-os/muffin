@@ -1,24 +1,5 @@
-//! This program is a notes application with all areas of an application window.
-//!
-//! The frame of the toolkit gives the probe the position of each area. The program
-//! prints a line for each of these events:
-//!
-//! - The size of the window changes.
-//! - The theme changes between light and dark.
-//! - The user starts a command of the application.
-//! - The application ends without an error.
-//! - An error occurs.
-//!
-//! F5 selects the dark theme in the settings file. F6 starts `app-frame-strip`, which
-//! makes the window smaller. Each use of F6 selects the next size of [`SIZES`], and
-//! after the last one, the window is large again. The first use changes the size only
-//! one time, because no earlier strip ends. F7 prints the names of the toolbar
-//! controls and of the primary buttons, the messages, and the titles of the menus that
-//! the audit gets. F8 adds a menu with a title that the design does not permit, and the
-//! frame then prints an error.
-
-use std::process::{Child, Command as Process, exit};
-use std::{fs, io, mem};
+use std::process::{Child, Command as Process};
+use std::{io, mem};
 
 use egui::{Align, Id, Key, Layout, Rect, Ui, UiBuilder, Vec2};
 use muffin_settings::{Key as ShortcutKey, KeyCharacter, Modifier, Modifiers, Shortcut};
@@ -29,6 +10,7 @@ use muffin_ui::app::{
 };
 use muffin_ui::audit::{self, Record};
 use muffin_ui::controls::button::Button;
+use muffin_ui::controls::dialog::{self, Answer, Dialog};
 use muffin_ui::controls::list::{List, ListState, Row};
 use muffin_ui::controls::menu::{Command, Entry, Menu, Submenu};
 use muffin_ui::controls::toggle::Toggle;
@@ -135,8 +117,8 @@ struct Demo {
     query: String,
     shows_dates: bool,
     is_all_selected: bool,
-    has_delete_dialog: bool,
-    /// The text at the start of the status line.
+    is_delete_dialog_open: bool,
+    has_forbidden_menu: bool,
     status: String,
     window: WindowReport,
     measured_sizes: Option<MeasuredSizes>,
@@ -153,7 +135,8 @@ impl Demo {
             query: String::new(),
             shows_dates: true,
             is_all_selected: false,
-            has_delete_dialog: false,
+            is_delete_dialog_open: false,
+            has_forbidden_menu: false,
             status: String::new(),
             window: WindowReport::new(NAME),
             measured_sizes: None,
@@ -185,6 +168,7 @@ impl Demo {
                     command("restore", "Restore a version…")
                         .disabled("This note has no older version.")
                         .into(),
+                    command("delete", "Delete").into(),
                 ],
             ))
             .selection([command("select-all", "Select all").into()])
@@ -203,6 +187,15 @@ impl Demo {
         }
     }
 
+    fn current_status(&self) -> String {
+        let selected = if self.is_all_selected {
+            " selected"
+        } else {
+            ""
+        };
+        format!("{} notes{selected}", NOTES.len())
+    }
+
     fn show(&mut self, ui: &mut Ui) {
         self.window.update(ui);
         self.update_status();
@@ -217,17 +210,22 @@ impl Demo {
             .toolbar(Self::show_toolbar)
             .tab_strip(Self::show_tab_strip)
             .sidebar(Self::show_sidebar)
-            .status_line(format!("{} notes", NOTES.len()), "Saved")
+            .status_line(self.status.as_str(), "Saved")
             .settings(Self::show_settings)
             .show(ui, self);
         if let Some(command) = &output.command {
             println!("{NAME}: command {}", command.as_str());
+            match command.as_str() {
+                "select-all" => self.is_all_selected = true,
+                "delete" => self.is_delete_dialog_open = true,
+                _ => {}
+            }
         }
         if take_shortcut(ui, NEW) {
             println!("{NAME}: command new");
         }
-        if self.has_delete_dialog {
-            self.show_delete_dialog(ui, output.content_area);
+        if self.is_delete_dialog_open {
+            self.show_delete_dialog(ui, output.area_below_menu_row);
         }
         self.use_function_keys(ui, full_size_px);
     }
@@ -236,12 +234,12 @@ impl Demo {
         let answer = Dialog::danger("Delete the note permanently?", "Delete the note")
             .text("You cannot undo this action.")
             .show(ui, content_area, |_| {})
-            .answer;
+            .answer();
         if answer == Some(Answer::Confirm) {
             dialog::close(ui.ctx());
         }
         if answer.is_some() {
-            self.has_delete_dialog = false;
+            self.is_delete_dialog_open = false;
             println!("{NAME}: dialog closed");
         }
     }

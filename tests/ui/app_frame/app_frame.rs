@@ -348,6 +348,79 @@ fn request_shortcut_sheet(ui: &mut UiSession) -> Result<(), String> {
     ui.wait_for_closed_popups()
 }
 
+fn open_launcher(ui: &mut UiSession) -> Result<(), String> {
+    ui.chord(&["meta_l", "spc"])?;
+    ui.wait_for("compositor: layer launcher shown")
+}
+
+fn request_in_launcher(ui: &mut UiSession, command_ids: &str) -> Result<(), String> {
+    ui.type_text(command_ids)?;
+    ui.key("ret")
+}
+
+fn close_launcher(ui: &mut UiSession) -> Result<(), String> {
+    ui.key("esc")?;
+    ui.wait_for("compositor: layer launcher hidden")
+}
+
+fn change_status_from_launcher(ui: &mut UiSession) -> Result<(), String> {
+    request_in_launcher(ui, "rename select-all")?;
+    ui.wait_for("app-frame: command rename")?;
+    ui.wait_for("app-frame: command select-all")?;
+    // The program changes its status after `AppFrame::show` in the frame that runs the command.
+    // The window gets no input event while the launcher has the keyboard, so the toolkit must ask
+    // for the frame that shows the new status.
+    ui.wait_for("app-frame: status 5 notes selected")
+}
+
+fn open_settings_from_launcher(ui: &mut UiSession) -> Result<(), String> {
+    // The settings replace the sidebar, so the command `sidebar` is then disabled.
+    request_in_launcher(ui, "settings sidebar keyboard-shortcuts")?;
+    ui.wait_for("app-frame: widget page-header ")?;
+    ui.wait_for("compositor: no layer surface has the role shortcut-sheet")?;
+    close_launcher(ui)?;
+    leave_settings_with_focused_button(ui)?;
+    ui.wait_for("app-frame: widget sidebar ")
+}
+
+fn request_commands_during_dialog(ui: &mut UiSession) -> Result<(), String> {
+    open_launcher(ui)?;
+    request_in_launcher(ui, "delete new settings quit")?;
+    ui.wait_for("app-frame: widget dialog ")?;
+    close_launcher(ui)?;
+    ui.key("esc")?;
+    ui.wait_for("app-frame: dialog closed")
+}
+
+fn request_disabled_restore_and_zoom_out(ui: &mut UiSession) -> Result<(), String> {
+    request_in_launcher(ui, "restore zoom-out")?;
+    ui.wait_for("app-frame: command zoom-out")
+}
+
+fn run_commands_from_launcher(ui: &mut UiSession) -> Result<(), String> {
+    let first_line_index = ui.transcript().len();
+    open_launcher(ui)?;
+    change_status_from_launcher(ui)?;
+    request_disabled_restore_and_zoom_out(ui)?;
+    open_settings_from_launcher(ui)?;
+    request_commands_during_dialog(ui)?;
+    open_launcher(ui)?;
+    request_in_launcher(ui, "zoom-in")?;
+    ui.wait_for("app-frame: command zoom-in")?;
+    close_launcher(ui)?;
+
+    for refused in ["command restore", "command new", "quit"] {
+        ui.check_no_line(first_line_index, &format!("app-frame: {refused}"))?;
+    }
+    let settings = ui.values_after(first_line_index, "app-frame: widget page-header ");
+    check_eq("count of the opened settings", settings.len(), 1)
+}
+
+fn print_error_of_forbidden_menu(ui: &mut UiSession) -> Result<(), String> {
+    ui.key("f8")?;
+    ui.wait_for("Notes: menu error: the menu title `Tools` names no object")
+}
+
 #[test]
 fn an_application_window_has_the_design_at_each_size_and_runs_its_commands() {
     UiRun::new("app_frame", host_env!())
@@ -381,9 +454,10 @@ fn an_application_window_has_the_design_at_each_size_and_runs_its_commands() {
             check_window(ui, "app-frame-dark", &dark, Sidebar::BesideContent)?;
             search_command_and_check_panel(ui, "app-frame-dark-command-search", &dark)?;
             ui.key("esc")?;
-            wait_for_closed_menus(ui)?;
-            start_shortcut_sheet(ui)?;
-            check_empty_view(ui, &dark)?;
+            ui.wait_for_closed_popups()?;
+            request_shortcut_sheet(ui)?;
+            open_empty_note(ui, &dark)?;
+            run_commands_from_launcher(ui)?;
 
             ui.check_no_failure()?;
             ui.check_no_line(0, "menu error")?;

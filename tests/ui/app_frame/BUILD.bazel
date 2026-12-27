@@ -29,12 +29,27 @@ rust_binary(
     ],
 )
 
-# `app-frame` starts `app-frame-strip`, so only `app-frame` is a service.
+rust_binary(
+    name = "launcher",
+    srcs = ["demo/launcher.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+# `app-frame` starts `app-frame-strip`, so `app-frame-strip` is not a service.
 ui_test(
     name = "app_frame",
     contents = {"etc/muffin/settings.yaml": "theme: light\n"},
     files = {
         "bin/app-frame": ":demo",
+        "bin/app-frame-launcher": ":launcher",
         "bin/app-frame-strip": ":strip",
     },
     services = [
