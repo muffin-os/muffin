@@ -20,9 +20,9 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::Hash;
-use std::iter;
 use std::ops::Range;
 use std::sync::Arc;
+use std::{iter, mem};
 
 use egui::text::TextWrapping;
 use egui::{
@@ -284,9 +284,8 @@ pub struct ListState<K> {
     sort_column: Option<SortColumn>,
     last_press: Option<RowPress<K>>,
     visible_rows: Vec<(K, Rect)>,
-    /// The next frame asks the scroll area around the list to show the current
-    /// row.
-    must_show_current: bool,
+    last_window: Option<WindowSize>,
+    scroll_request: ScrollRequest,
 }
 
 #[derive(Debug, Clone)]
@@ -412,7 +411,8 @@ impl<K> Default for ListState<K> {
             sort_column: None,
             last_press: None,
             visible_rows: Vec::new(),
-            must_show_current: false,
+            last_window: None,
+            scroll_request: ScrollRequest::None,
         }
     }
 }
@@ -460,6 +460,46 @@ impl<K: RowKey> ListState<K> {
     #[must_use]
     pub fn visible_rows(&self) -> &[(K, Rect)] {
         &self.visible_rows
+    }
+
+    /// The row that the last frame shows at `position`, with its visible part. `position` is
+    /// the position of a pointer event.
+    #[must_use]
+    pub fn visible_row_at(&self, ctx: &Context, position: Pos2) -> Option<&(K, Rect)> {
+        let pixel_center = style::appearance(ctx).scale().pixel_center(position);
+        let mut rows = self.visible_rows.iter();
+        rows.find(|(_, visible_part)| visible_part.contains(pixel_center))
+    }
+
+    /// Asks the next frame to scroll to the current row, as after a new size of the
+    /// window. Call this for a different change that can move the row out of the view,
+    /// for example a new status line or a new row above it. The list does not scroll if
+    /// it does not have the focus, or if the last frame did not show the current row.
+    /// If the list has no current row, the list with the focus scrolls to its focus ring,
+    /// which is around all rows or around the message of an empty list.
+    pub const fn keep_current_visible(&mut self) {
+        if matches!(self.scroll_request, ScrollRequest::None) {
+            self.scroll_request = ScrollRequest::KeepCurrentVisible;
+        }
+    }
+
+    /// Asks the next frame to scroll to the current row, also if the last frame did not
+    /// show it. Without a row that the user can select, the frame scrolls to the full
+    /// list. Call this after the program gives the focus to the list, because the user
+    /// must see the focus. As with [`Self::select`], do not call this in each frame.
+    pub const fn show_current(&mut self) {
+        self.scroll_request = ScrollRequest::ShowCurrent;
+    }
+
+    fn was_visible(&self, key: &K) -> bool {
+        self.visible_rows.iter().any(|(visible, _)| visible == key)
+    }
+
+    fn position_at(&self, rows: &SortedRows<K>, ctx: &Context, place: Pos2) -> Option<usize> {
+        // The user presses on a row of the last frame. In this frame, the rows can have
+        // different places.
+        let (key, _) = self.visible_row_at(ctx, place)?;
+        rows.position_of(key)
     }
 
     fn forget_missing_rows(&mut self, rows: &[Row<K>]) {
@@ -864,14 +904,10 @@ impl<'a, K: RowKey> List<'a, K> {
         {
             state.set_current(&rows, position);
         }
-        state.must_show_current |= body.arrival.is_some();
-        if state.must_show_current
-            && let Some(position) = current
-        {
-            // The header row covers the top of the view.
-            let mut target = area.row(position);
-            target.min.y -= area.header_height;
-            scrollbar::scroll_to(ui, target);
+        state.keep_current_visible_after_resize(WindowSize::of(&ctx));
+        let request = mem::take(&mut state.scroll_request);
+        if state.must_scroll_to_current(request, shows_focus, current_position) {
+            scrollbar::scroll_to(ui, area.place_to_show(current_position));
         }
 
         let row_with_ring = current_position.filter(|_| shows_focus);
@@ -1517,10 +1553,10 @@ fn audit_control(ctx: &Context, name: &str, state: State, disabled_reason: Optio
 
 #[cfg(test)]
 mod tests {
-    use std::mem;
+    use std::time::Duration;
 
     use egui::epaint::ClippedShape;
-    use egui::{Color32, MouseWheelUnit, RawInput, ScrollArea, Shape, UiBuilder};
+    use egui::{Color32, MouseWheelUnit, RawInput, ScrollArea, Shape, UiBuilder, ViewportId};
     use muffin_settings::{Choice, Scale};
 
     use super::*;
@@ -2911,6 +2947,221 @@ mod tests {
                 show_and_measure_selected_row(vec![key_event(arrow, Modifiers::NONE, true)]);
             assert_eq!(shown, (row, Some(28.0)), "{arrow:?}");
         }
+    }
+
+    #[test]
+    fn given_list_with_the_focus_when_window_gets_smaller_then_current_row_visible() {
+        let resize = |window: &mut Window, height| {
+            window.size.y = height;
+            window.scroll_area = Some(ListScrollArea::with_height(height));
+            window.settle();
+        };
+        for has_focus in [true, false] {
+            let mut window = Window::new();
+            window.rows = notes(10);
+            window.list.select(5);
+            resize(&mut window, 200.0);
+            if has_focus {
+                window.key(Key::Tab);
+            }
+            resize(&mut window, 60.0);
+            if has_focus {
+                assert_eq!(window.place(5).height(), 28.0);
+                window.turn_wheel_up(30.0);
+                resize(&mut window, 90.0);
+            }
+            assert_eq!(window.visible_keys()[0], 0);
+            assert!(!window.visible_keys().contains(&5));
+        }
+    }
+
+    #[test]
+    fn given_list_in_a_lower_view_when_asked_to_keep_the_current_row_then_visible_with_the_focus() {
+        for (has_focus, has_request) in [(true, true), (true, false), (false, true)] {
+            let mut window = Window::new();
+            window.rows = notes(10);
+            window.scroll_area = Some(ListScrollArea::with_height(200.0));
+            window.list.select(5);
+            window.settle();
+            if has_focus {
+                window.key(Key::Tab);
+            }
+            if has_request {
+                window.list.keep_current_visible();
+            }
+            window.scroll_area = Some(ListScrollArea::with_height(60.0));
+            window.settle();
+            let is_visible = window.visible_keys().contains(&5);
+            assert_eq!(is_visible, has_focus && has_request);
+            if is_visible {
+                assert_eq!(window.place(5).height(), 28.0);
+                window.turn_wheel_up(30.0);
+                window.list.keep_current_visible();
+                window.settle();
+                assert_eq!(window.visible_keys()[0], 0);
+            }
+        }
+    }
+
+    #[test]
+    fn given_hidden_current_row_when_program_gives_the_focus_then_visible_after_the_request() {
+        let mut window = Window::new();
+        window.rows = notes(10);
+        window.scroll_area = Some(ListScrollArea::with_height(60.0));
+        window.list.select(5);
+        window.settle();
+        window.turn_wheel_up(300.0);
+        window
+            .ctx
+            .memory_mut(|memory| memory.request_focus(Id::unique("list")));
+        window.settle();
+        assert!(!window.visible_keys().contains(&5));
+        window.list.show_current();
+        window.settle();
+        assert_eq!(window.place(5).height(), 28.0);
+        window.turn_wheel_up(300.0);
+        assert!(!window.visible_keys().contains(&5));
+    }
+
+    #[test]
+    fn given_hidden_empty_list_when_asked_to_show_the_current_row_then_message_visible() {
+        let mut window = Window::new();
+        window.rows.clear();
+        window.scroll_area = Some(ListScrollArea {
+            height: 60.0,
+            space_below_list: 1000.0,
+        });
+        window.turn_wheel_down(300.0);
+        assert!(window.settle().painted.text(EMPTY).0.bottom() < 0.0);
+        window.list.show_current();
+        assert!(window.settle().painted.text(EMPTY).0.top() >= 0.0);
+    }
+
+    #[test]
+    fn given_empty_list_with_the_focus_when_window_gets_a_new_size_then_message_visible() {
+        for has_focus in [true, false] {
+            let mut window = Window::new();
+            window.rows.clear();
+            window.scroll_area = Some(ListScrollArea {
+                height: 60.0,
+                space_below_list: 1000.0,
+            });
+            window.settle();
+            if has_focus {
+                window.key(Key::Tab);
+            }
+            window.turn_wheel_down(300.0);
+            assert!(window.settle().painted.text(EMPTY).0.bottom() < 0.0);
+            window.size.y -= 10.0;
+            assert_eq!(
+                window.settle().painted.text(EMPTY).0.top() >= 0.0,
+                has_focus
+            );
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct PageSize {
+        window_height: f32,
+        space_below_list: f32,
+    }
+
+    struct PageFrame {
+        list_bottom: f32,
+        repaint_delay: Duration,
+    }
+
+    fn show_in_page(
+        ctx: &Context,
+        list: &mut ListState<usize>,
+        size: PageSize,
+        events: Vec<Event>,
+    ) -> PageFrame {
+        let id = Id::unique("list");
+        let rows = notes(6);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(WINDOW.x, size.window_height),
+            )),
+            events,
+            ..window_input()
+        };
+        let mut list_bottom = 0.0;
+        let output = ctx.run_ui(input, |ui| {
+            ScrollView::vertical("page").show(ui, |ui| {
+                let view = ScrollView::vertical("rows").max_height(180.0).part_of(id);
+                let output = view.show(ui, |ui| List::new(id, &rows, EMPTY).show(ui, list));
+                list_bottom = output.inner.response.rect.bottom();
+                ui.allocate_space(vec2(50.0, size.space_below_list));
+            });
+        });
+        let repaint_delay = output.viewport_output[&ViewportId::ROOT].repaint_delay;
+        output.drop_without_applying_deltas();
+        PageFrame {
+            list_bottom,
+            repaint_delay,
+        }
+    }
+
+    fn focus_list_in_page(ctx: &Context, list: &mut ListState<usize>, size: PageSize) {
+        for _ in 0..3 {
+            let is_focused = keys::has_focus(ctx, Id::unique("list"));
+            if !is_focused {
+                let tab = key_event(Key::Tab, Modifiers::NONE, true);
+                show_in_page(ctx, list, size, vec![tab]);
+            }
+        }
+        assert!(keys::has_focus(ctx, Id::unique("list")));
+    }
+
+    #[test]
+    fn given_list_with_the_focus_when_wheel_moves_the_page_then_page_not_moved_back() {
+        let ctx = context(appearance_with(""));
+        let mut list = ListState::new();
+        list.select(0);
+        let size = PageSize {
+            window_height: 200.0,
+            space_below_list: 300.0,
+        };
+        focus_list_in_page(&ctx, &mut list, size);
+        let moved = vec![Event::PointerMoved(PAGE_SCROLLBAR)];
+        let start = show_in_page(&ctx, &mut list, size, moved).list_bottom;
+        let mut events = vec![wheel_event(-2.0)];
+        let mut last = start;
+        for _ in 0..60 {
+            let events = mem::take(&mut events);
+            let bottom = show_in_page(&ctx, &mut list, size, events).list_bottom;
+            assert!(
+                bottom <= last,
+                "the page moves back from {last} to {bottom}"
+            );
+            last = bottom;
+        }
+        assert!(last < start - 28.0, "{start} {last}");
+    }
+
+    #[test]
+    fn given_list_with_the_focus_when_scrollbar_appears_then_one_scroll_and_no_more_frames() {
+        let ctx = context(appearance_with(""));
+        let mut list = ListState::new();
+        list.select(5);
+        let page_of_height = |window_height| PageSize {
+            window_height,
+            space_below_list: 0.0,
+        };
+        focus_list_in_page(&ctx, &mut list, page_of_height(200.0));
+        let frames: Vec<_> = (0..60)
+            .map(|_| show_in_page(&ctx, &mut list, page_of_height(100.0), vec![]))
+            .collect();
+        let last = &frames[59];
+        assert_eq!(last.repaint_delay, Duration::MAX);
+        let mut pairs = frames.windows(2);
+        assert!(pairs.all(|pair| pair[1].list_bottom <= pair[0].list_bottom));
+        let mut settled = frames[30..].iter();
+        assert!(settled.all(|frame| frame.list_bottom == last.list_bottom));
+        let visible = list.visible_rows().iter().find(|(key, _)| *key == 5);
+        assert_eq!(visible.map(|(_, place)| place.height()), Some(28.0));
     }
 
     #[test]
