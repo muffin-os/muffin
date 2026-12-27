@@ -97,6 +97,7 @@ pub struct MenuOutline {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
     Item {
+        command_id: String,
         kind: TextKind,
         label: String,
     },
