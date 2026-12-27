@@ -30,7 +30,8 @@ The table starts with the element that is above all others.
 - An overlay is flat. It has a border or an outline, and it has no shadow.
 - An overlay is opaque. No overlay is transparent, and the system does not blur the elements behind an overlay.
 - The screen behind an overlay does not become darker. The border or the outline is sufficient.
-- An overlay that takes all key presses has the 2 px border in `accent-border`. The focused [window](../components/window.md) has the same sign.
+- The launcher, the shortcut sheet, and a dialog have a 2 px border in `accent-border`. The focused [window](../components/window.md) has the same sign.
+- A menu and a select list have a 1 px outline in `border-strong`. Their current item has the `accent` fill.
 
 ## How an overlay opens and closes
 

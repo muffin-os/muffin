@@ -19,7 +19,7 @@ A custom theme can make corners round with the token `radius`. This does not cha
 |---|---|---|---|
 | Soft line | 1 px | `border` | This line is a separator between two areas. The border of a window without the focus is 2 px in this color. |
 | Control outline | 1 px | `border-strong` | This line is the edge of a control, a menu, a tooltip, or a notification. |
-| Window border | 2 px | `accent-border` | This line is for the focused window and for an overlay that takes the keyboard. |
+| Window border | 2 px | `accent-border` | This line is for the focused window, the launcher, the shortcut sheet, and a dialog. |
 | Focus ring | The width is 2 px. The gap is 2 px. | The focus ring uses `accent-border`. On an accent fill, it uses `on-accent`. | This line is for the control that has the keyboard focus. See [focus](behaviors/focus.md). |
 | Dashed outline | The width is 1 px. Each dash is 2 px, and each space is 2 px. | `border-strong` | This line is the outline of a disabled control. If the control has no outline, the line is below its label or icon. See [states](behaviors/states.md). |
 
@@ -60,7 +60,7 @@ If an element is above a different element, only its edge shows this.
 | Element | Border |
 |---|---|
 | Menu, select list, tooltip, notification | 1 px `border-strong` |
-| Launcher, dialog, shortcut sheet | The border is 2 px `accent-border`, because the element takes the keyboard. |
+| Launcher, dialog, shortcut sheet | 2 px `accent-border` |
 
 For the order of these elements, see [overlays](behaviors/overlays.md).
 

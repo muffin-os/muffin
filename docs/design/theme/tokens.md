@@ -63,7 +63,7 @@ See [shapes and spacing](../shapes-and-spacing.md).
 | Token | Default | Used for |
 |---|---|---|
 | `line.width` | 1 px | This value is the width of an outline and of a separator. |
-| `line.window` | 2 px | This value is the width of the border of a window. It is also the width of the border of an overlay that takes the keyboard. |
+| `line.window` | 2 px | This value is the width of the border of a window. It is also the width of the border of the launcher, the shortcut sheet, and a dialog. |
 | `line.focus` | 2 px | This value is the width of the focus ring. |
 | `line.focus-gap` | 2 px | This value is the gap between a control and its focus ring. |
 | `line.dash` | Each dash is 2 px, and each space is 2 px. | This value is for the dashed outline or the dashed line of a disabled control. |
