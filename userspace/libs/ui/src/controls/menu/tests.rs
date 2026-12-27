@@ -3065,6 +3065,40 @@ fn given_command_of_context_menu_when_next_key_comes_in_the_next_frame_then_not_
 }
 
 #[test]
+fn given_open_menu_when_recorded_then_kind_tells_if_the_command_is_in_a_submenu() {
+    let ctx = Context::default();
+    audit::tests::install_on_test_disk(&ctx);
+    let sort_by = Submenu::new(
+        "Sort by",
+        [
+            Command::new("name", "Name").into(),
+            Command::new("groups", "Groups").switch(true).into(),
+        ],
+    );
+
+    let entries: [Entry; 2] = [Command::new("rename", "Rename").into(), sort_by.into()];
+    for entry in &entries {
+        entry.record(&ctx);
+    }
+
+    let labels: Vec<_> = audit::take_records(&ctx)
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Label { kind, text } => Some((text, kind)),
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        ("Rename", TextKind::MenuCommand),
+        ("Sort by", TextKind::MenuCommand),
+        ("Name", TextKind::SubmenuCommand),
+        ("Groups", TextKind::MenuSwitch),
+    ]
+    .map(|(text, kind)| (text.to_owned(), kind));
+    assert_eq!(labels, expected);
+}
+
+#[test]
 fn given_menus_when_outline_made_then_structure_rules_apply_to_it() {
     let menus = [
         note_menu(),
@@ -3084,6 +3118,16 @@ fn given_menus_when_outline_made_then_structure_rules_apply_to_it() {
         label: label.to_owned(),
     };
     assert_eq!(outline[0].entries[0], item("New", TextKind::MenuCommand));
+    assert_eq!(
+        outline[0].entries[3],
+        MenuEntry::Submenu(MenuOutline {
+            title: "Move to".to_owned(),
+            entries: vec![
+                item("Garden", TextKind::SubmenuCommand),
+                item("Kitchen", TextKind::SubmenuCommand),
+            ],
+        })
+    );
     assert_eq!(outline[0].entries[4], item("Pin", TextKind::MenuSwitch));
     assert_eq!(outline[1].entries[1], item("Settings", TextKind::MenuView));
     let repeated = menu_structure::Violation::RepeatedCommand {

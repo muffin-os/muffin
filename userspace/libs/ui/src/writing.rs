@@ -20,6 +20,9 @@ pub enum TextKind {
     /// A menu item that starts a command or opens a submenu, for example
     /// `Rename` or `Sort by`.
     MenuCommand,
+    /// An item of a submenu that starts a command. It completes the label of the
+    /// submenu, so it needs no verb, for example `Date` in `Sort by`.
+    SubmenuCommand,
     /// A menu item that opens a view, for example `Settings`.
     MenuView,
     /// A menu item that is on or off, for example `Sidebar`.
@@ -621,7 +624,10 @@ impl<'a> Text<'a> {
                     violations.push(Violation::NotificationTitleTooLong { character_count });
                 }
             }
-            TextKind::MenuView | TextKind::MenuSwitch | TextKind::RadioButton => {}
+            TextKind::SubmenuCommand
+            | TextKind::MenuView
+            | TextKind::MenuSwitch
+            | TextKind::RadioButton => {}
         }
     }
 
@@ -1843,6 +1849,7 @@ mod tests {
         for kind in [
             MenuTitle,
             MenuCommand,
+            SubmenuCommand,
             MenuView,
             MenuSwitch,
             Button,
@@ -1955,6 +1962,33 @@ mod tests {
                 assert_refused(kind, word, &[Violation::NoVerbAtStart { word }]);
             }
             assert_refused(kind, "", &[Violation::CommandWithoutWord]);
+        }
+    }
+
+    #[test]
+    fn given_item_of_submenu_when_examined_then_only_the_submenu_needs_a_verb() {
+        assert_accepted(MenuCommand, &["Sort by", "Move to"]);
+        for noun in ["Date", "Garden"] {
+            assert_accepted(SubmenuCommand, &[noun]);
+            let no_verb = Violation::NoVerbAtStart { word: noun };
+            assert_refused(MenuCommand, noun, &[no_verb]);
+        }
+    }
+
+    #[test]
+    fn given_item_of_submenu_when_examined_then_all_other_rules_of_a_command() {
+        assert_accepted(SubmenuCommand, &["Copy the link", "New folder…"]);
+        for kind in [MenuCommand, SubmenuCommand] {
+            assert_refused(
+                kind,
+                "sort by Date!",
+                &[
+                    Violation::NoCapitalAtStart { word: "sort" },
+                    Violation::UnexpectedCapital { word: "Date" },
+                    Violation::ExclamationMark,
+                ],
+            );
+            assert_refused(kind, "Copy… the link", &[Violation::MisplacedEllipsis]);
         }
     }
 

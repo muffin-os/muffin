@@ -152,10 +152,14 @@ impl egui::Plugin for Audit {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use egui::RawInput;
 
     use super::*;
+
+    pub(crate) fn install_on_test_disk(ctx: &Context) {
+        ctx.add_plugin(Audit::default());
+    }
 
     fn label(text: &str) -> Record {
         Record::Label {
@@ -176,7 +180,7 @@ mod tests {
     #[test]
     fn given_two_frames_when_records_taken_then_only_the_last_frame() {
         let ctx = Context::default();
-        ctx.add_plugin(Audit::new(true));
+        install_on_test_disk(&ctx);
 
         frame(&ctx, &["Export"]);
         frame(&ctx, &["Rename", "Delete"]);

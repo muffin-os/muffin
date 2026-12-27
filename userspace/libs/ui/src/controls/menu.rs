@@ -119,11 +119,12 @@ impl Command {
         self
     }
 
-    const fn text_kind(&self) -> TextKind {
-        match self.kind {
-            CommandKind::Action => TextKind::MenuCommand,
-            CommandKind::View => TextKind::MenuView,
-            CommandKind::Switch { .. } => TextKind::MenuSwitch,
+    const fn text_kind(&self, parent: Parent) -> TextKind {
+        match (self.kind, parent) {
+            (CommandKind::Action, Parent::Menu) => TextKind::MenuCommand,
+            (CommandKind::Action, Parent::Submenu) => TextKind::SubmenuCommand,
+            (CommandKind::View, _) => TextKind::MenuView,
+            (CommandKind::Switch { .. }, _) => TextKind::MenuSwitch,
         }
     }
 
@@ -139,7 +140,7 @@ impl Command {
         }
     }
 
-    fn outline(&self) -> MenuEntry {
+    fn outline(&self, parent: Parent) -> MenuEntry {
         MenuEntry::Item {
             command_id: self.id.as_str().to_owned(),
             kind: self.text_kind(parent),
@@ -147,18 +148,21 @@ impl Command {
         }
     }
 
-    fn record(&self, ctx: &Context) {
-        audit::record(ctx, || Record::Label {
-            kind: self.text_kind(),
-            text: self.label.clone(),
-        });
-        audit::record(ctx, || {
-            Record::Control(ControlRecord {
-                shortcut: self.shortcut.map(format::shortcut),
-                ..labeled_control(&self.label, self.disabled_reason.as_deref())
-            })
-        });
+    fn record(&self, ctx: &Context, parent: Parent) {
+        record_labeled_control(
+            ctx,
+            self.text_kind(parent),
+            &self.label,
+            self.disabled_reason.as_deref(),
+            self.shortcut,
+        );
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Parent {
+    Menu,
+    Submenu,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,12 +251,8 @@ impl Submenu {
         MenuOutline {
             title: self.label.clone(),
             entries: self
-                .entries
-                .iter()
-                .filter_map(|entry| match entry {
-                    SubmenuEntry::Command(command) => Some(command.outline()),
-                    SubmenuEntry::Separator => None,
-                })
+                .commands()
+                .map(|command| command.outline(Parent::Submenu))
                 .collect(),
         }
     }
@@ -331,15 +331,7 @@ impl Menu {
     pub fn outline(&self) -> MenuOutline {
         MenuOutline {
             title: self.title.clone(),
-            entries: self
-                .entries
-                .iter()
-                .filter_map(|entry| match entry {
-                    Entry::Command(command) => Some(command.outline()),
-                    Entry::Submenu(submenu) => Some(MenuEntry::Submenu(submenu.outline())),
-                    Entry::Separator => None,
-                })
-                .collect(),
+            entries: self.entries.iter().filter_map(Entry::outline).collect(),
         }
     }
 
@@ -366,40 +358,22 @@ impl Menu {
     }
 }
 
-/// The command that the user selected in a menu with these entries.
-fn command_at(entries: &[Entry], choice: open_menu::Choice) -> Option<&Command> {
-    match (entries.get(choice.item)?, choice.submenu_item) {
-        (Entry::Command(command), None) => Some(command),
-        (Entry::Submenu(submenu), Some(index)) => match submenu.entries.get(index)? {
-            SubmenuEntry::Command(command) => Some(command),
-            SubmenuEntry::Separator => None,
-        },
-        _ => None,
-    }
-}
-
-/// Gives the items of an open menu to the audit. The items of a submenu are a
-/// part of it, also while the submenu is not open.
-fn record_entries(ctx: &Context, entries: &[Entry]) {
-    for entry in entries {
-        match entry {
-            Entry::Command(command) => command.record(ctx, Parent::Menu),
-            Entry::Submenu(submenu) => {
-                audit::record(ctx, || Record::Label {
-                    kind: TextKind::MenuCommand,
-                    text: submenu.label.clone(),
-                });
-                audit::record(ctx, || {
-                    Record::Control(labeled_control(
-                        &submenu.label,
-                        submenu.disabled_reason.as_deref(),
-                    ))
-                });
-                for entry in &submenu.entries {
-                    if let SubmenuEntry::Command(command) = entry {
-                        command.record(ctx, Parent::Submenu);
-                    }
-                }
+fn record_labeled_control(
+    ctx: &Context,
+    kind: TextKind,
+    label: &str,
+    disabled_reason: Option<&str>,
+    shortcut: Option<Shortcut>,
+) {
+    audit::record(ctx, || Record::Label {
+        kind,
+        text: label.to_owned(),
+    });
+    audit::record(ctx, || {
+        let reason = disabled_reason.map(ToOwned::to_owned);
+        let availability = if reason.is_some() {
+            Availability::Disabled {
+                reason: reason.clone(),
             }
         } else {
             Availability::Enabled
