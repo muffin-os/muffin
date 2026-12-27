@@ -9,8 +9,9 @@ use std::{env, io};
 use compositor_protocol::window::{
     ConfigureEvent, DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse,
     FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse, OpenWindowRequest,
-    OpenWindowResponse, SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse,
-    WindowCommand, WindowRequest, WindowResponse,
+    OpenWindowResponse, PingEvent, PongRequest, PongResponse, SetCommandsRequest,
+    SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCommand, WindowEvent,
+    WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, Event, Request, connect};
 use gfx::backend::virtio::{VirtioBackend, VirtioDevice, VirtioTexture};
@@ -210,21 +211,35 @@ impl Window {
     /// `Window::wait_events` waits for an event of the compositor until
     /// `deadline`, or without a limit for `None`. It adds the event and all
     /// other events that already arrived to `out`. It does not wait when an
-    /// event arrived during [`Window::present`].
+    /// event arrived during a request.
+    ///
+    /// The function answers each `Ping` itself and does not return for it.
     pub fn wait_events(
         &mut self,
         mut deadline: Option<Instant>,
         out: &mut Vec<Event>,
     ) -> io::Result<()> {
-        while let Some(event) = self.connection.take_early_event() {
-            out.push(event);
-            deadline = Some(Instant::now());
+        loop {
+            let event = match self.connection.take_early_event() {
+                Some(event) => event,
+                None if self.has_event_before(deadline)? => self.connection.next_event()?,
+                None => return Ok(()),
+            };
+            if let Event::Window(WindowEvent::Ping(PingEvent { serial })) = event {
+                self.pong(serial)?;
+            } else {
+                out.push(event);
+                deadline = Some(Instant::now());
+            }
         }
-        while self.has_event_before(deadline)? {
-            out.push(self.connection.next_event()?);
-            deadline = Some(Instant::now());
+    }
+
+    fn pong(&mut self, serial: u32) -> io::Result<()> {
+        let request = WindowRequest::Pong(PongRequest { serial });
+        match call(&mut self.connection, request)? {
+            WindowResponse::Pong(PongResponse {}) => Ok(()),
+            other => Err(unexpected(other)),
         }
-        Ok(())
     }
 
     /// This function also returns `true` when the compositor closed the

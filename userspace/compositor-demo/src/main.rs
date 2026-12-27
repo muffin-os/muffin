@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use compositor_protocol::window::{
     DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewBufferRequest,
-    NewBufferResponse, OpenWindowRequest, OpenWindowResponse, WindowEvent, WindowRequest,
-    WindowResponse,
+    NewBufferResponse, OpenWindowRequest, OpenWindowResponse, PingEvent, PongRequest, PongResponse,
+    WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, Event, Request};
 use gfx::api::{

@@ -171,13 +171,32 @@ rust_test(
     size = "small",
 )
 
+rust_library(
+    name = "heartbeat",
+    srcs = ["src/clients/heartbeat.rs"],
+    crate_name = "compositor_heartbeat",
+    edition = "2024",
+)
+
+rust_test(
+    name = "heartbeat_test",
+    crate = ":heartbeat",
+    size = "small",
+)
+
+# The binary uses devices and system calls, so it builds only for the muffin platform. We keep
+# the code that needs neither in libraries, because their tests can run on the host.
 rust_binary(
     name = "compositor",
-    srcs = ["src/main.rs"] + glob(["src/clients/**/*.rs"]),
+    srcs = ["src/main.rs"] + glob(
+        ["src/clients/**/*.rs"],
+        exclude = ["src/clients/heartbeat.rs"],
+    ),
     edition = "2024",
     platform = "//platforms:x86_64-unknown-muffin",
     deps = [
         ":cursor",
+        ":heartbeat",
         ":scene",
         ":seat",
         "//kernel/abi",

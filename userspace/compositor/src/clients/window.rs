@@ -1,11 +1,13 @@
 use std::io;
+use std::time::{Duration, Instant};
 
+use compositor_heartbeat::{Beat, Heartbeat};
 use compositor_protocol::window::{
     ConfigureEvent, DamageRequest, DamageResponse, DestroyRequest, DestroyResponse,
     DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest,
     NewBufferResponse, NewWindowRequest, NewWindowResponse, OpenWindowRequest, OpenWindowResponse,
-    SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCommand,
-    WindowEvent, WindowRequest, WindowResponse,
+    PingEvent, PongRequest, PongResponse, SetCommandsRequest, SetCommandsResponse, SetTitleRequest,
+    SetTitleResponse, WindowCommand, WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
@@ -28,6 +30,7 @@ pub struct Window {
     next: Option<SurfaceId>,
     /// The client changed this part of its last buffer since its last `Finish`.
     damage: Option<Rect>,
+    heartbeat: Heartbeat,
 }
 
 impl Window {
@@ -41,6 +44,27 @@ impl Window {
             shown: None,
             next: None,
             damage: None,
+            heartbeat: Heartbeat::new(Instant::now()),
+        }
+    }
+
+    pub fn next_beat(&self) -> Option<Instant> {
+        self.heartbeat.next_beat()
+    }
+
+    pub fn beat(&mut self, now: Instant) -> Option<PingEvent> {
+        match self.heartbeat.beat(now)? {
+            Beat::Ping(serial) => Some(PingEvent { serial }),
+            Beat::NoAnswer => {
+                println!("compositor: window {:?} gives no answer", self.data.title);
+                None
+            }
+        }
+    }
+
+    fn receive_pong(&mut self, serial: u32) {
+        if self.heartbeat.receive_pong(serial, Instant::now()) {
+            println!("compositor: window {:?} answers again", self.data.title);
         }
     }
 
@@ -252,6 +276,10 @@ pub fn answer(
             let window = window.as_mut().ok_or_else(no_window)?;
             window.data.set_commands(commands);
             WindowResponse::SetCommands(SetCommandsResponse {})
+        }
+        WindowRequest::Pong(PongRequest { serial }) => {
+            window.as_mut().ok_or_else(no_window)?.receive_pong(serial);
+            WindowResponse::Pong(PongResponse {})
         }
         WindowRequest::NewBuffer(NewBufferRequest {}) => {
             let window = window.as_mut().ok_or_else(no_window)?;

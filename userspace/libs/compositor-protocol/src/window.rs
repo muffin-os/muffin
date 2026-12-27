@@ -151,6 +151,15 @@ pub struct NewWindowRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewWindowResponse {}
 
+/// Answers the [`PingEvent`] with the same `serial`.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PongRequest {
+    pub serial: u32,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PongResponse {}
+
 /// Marks a window rectangle as changed. The next `Finish` shows it. The
 /// compositor can show it earlier, when a different surface changes at the same
 /// place. The part outside the window is ignored. The compositor ends the
@@ -237,6 +246,7 @@ pub enum WindowRequest {
     OpenWindow(OpenWindowRequest),
     SetTitle(SetTitleRequest),
     SetCommands(SetCommandsRequest),
+    Pong(PongRequest),
     NewBuffer(NewBufferRequest),
     NewWindow(NewWindowRequest),
     Damage(DamageRequest),
@@ -250,6 +260,7 @@ pub enum WindowResponse {
     OpenWindow(OpenWindowResponse),
     SetTitle(SetTitleResponse),
     SetCommands(SetCommandsResponse),
+    Pong(PongResponse),
     NewBuffer(NewBufferResponse),
     NewWindow(NewWindowResponse),
     Damage(DamageResponse),

@@ -158,12 +158,19 @@ impl Compositor {
     }
 
     /// This function returns `None` when it is time to write the unsent
-    /// messages again.
+    /// messages again or to examine the answers of the clients.
     fn next_event(&self, events: &Receiver<Event>) -> io::Result<Option<Event>> {
-        let received = if self.clients.has_unsent_messages() {
-            events.recv_timeout(WRITE_RETRY_INTERVAL)
-        } else {
-            events.recv().map_err(RecvTimeoutError::from)
+        let until_write_retry = self
+            .clients
+            .has_unsent_messages()
+            .then_some(WRITE_RETRY_INTERVAL);
+        let next_beat = self
+            .clients
+            .next_beat()
+            .map(|at| at.saturating_duration_since(Instant::now()));
+        let received = match write_retry.into_iter().chain(next_beat).min() {
+            Some(timeout) => events.recv_timeout(timeout),
+            None => events.recv().map_err(RecvTimeoutError::from),
         };
         match received {
             Ok(event) => Ok(Some(event)),

@@ -8,13 +8,14 @@ use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::time::Instant;
 
 use compositor_cursor::pointer::Pointer;
 use compositor_protocol::seat::{
     ConfigChangedEvent, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
     SeatRequest, SeatResponse,
 };
-use compositor_protocol::window::WindowRequest;
+use compositor_protocol::window::{WindowEvent, WindowRequest};
 use compositor_protocol::{Event, Request, Response};
 use compositor_scene::Screen;
 use compositor_scene::stack::{SurfaceId, SurfaceStack};
@@ -472,6 +473,24 @@ impl Clients {
                 && let Some(configure) = popup.set_place(place, stack)
             {
                 client.push_configure(configure);
+            }
+        }
+    }
+
+    /// This function returns the time at which [`Clients::beat`] has work.
+    pub fn next_beat(&self) -> Option<Instant> {
+        self.clients
+            .values()
+            .filter_map(|client| client.window.as_ref()?.next_beat())
+            .min()
+    }
+
+    pub fn beat(&mut self, now: Instant) {
+        for client in self.clients.values_mut() {
+            if let Some(ping) = client.window.as_mut().and_then(|window| window.beat(now)) {
+                client
+                    .outbox
+                    .push_event(Event::Window(WindowEvent::Ping(ping)));
             }
         }
     }

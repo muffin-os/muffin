@@ -197,6 +197,8 @@ impl App {
                 Event::Window(WindowEvent::CloseRequested(CloseRequestedEvent {})) => {
                     self.is_close_requested = true;
                 }
+                // `Window` answers it.
+                Event::Window(WindowEvent::Ping(_)) => {}
                 Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})) => {
                     self.is_config_changed = true;
                 }
