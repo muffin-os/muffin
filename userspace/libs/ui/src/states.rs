@@ -149,16 +149,21 @@ impl Control {
         let stop = Stop::new(ui, &response, StopKeys::Control(self.keys));
         stop.scroll_into_view_on_arrival(ui);
         stop.add(ctx);
-        let key = keys::activity(ctx, self.id);
-        let (mouse, can_hover) = {
-            let mouse = ctx.plugin_or_default::<Mouse>();
-            let mut mouse = mouse.lock();
-            let mouse = mouse.viewports.get_or_default(ctx.viewport_id());
-            mouse.confirm_press_on(self.id);
+        let key_activity = keys::activity(ctx, self.id);
+        let (mouse_activity, can_hover) = Mouse::with_primary_button(ctx, |button| {
+            button.confirm_press_on(self.id);
             (
-                mouse.activity_on(self.id),
-                mouse.is_up_or_held_on(ctx, self.id),
+                button.activity_on(self.id),
+                button.is_up_or_held_on(ctx, self.id),
             )
+        };
+
+        // `Response::hovered` is not correct after a press and a move in one
+        // frame. egui keeps the hits for one frame after the cursor leaves the
+        // window.
+        let is_top_widget = ui.ctx().viewport(|viewport| {
+            let top = viewport.hits.click.or(viewport.hits.drag);
+            top.is_some_and(|widget| widget.id == self.id)
         });
 
         let is_hit = is_hit_by_cursor(ctx, self.id);
@@ -216,10 +221,8 @@ impl Interaction {
 
     pub(crate) fn is_pressed_or_clicked_with_mouse(&self) -> bool {
         let Response { id, ctx, .. } = &self.response;
-        let mouse = ctx.plugin_or_default::<Mouse>();
-        let mut mouse = mouse.lock();
-        let mouse = mouse.viewports.get_or_default(ctx.viewport_id());
-        mouse.pressed_in_pass.contains(id) || mouse.clicked_in_pass.contains(id)
+        let activity = Mouse::with_primary_button(ctx, |button| button.activity_on(*id));
+        activity.starts_press || activity.completes_press
     }
 
     pub(crate) fn is_selected_by_user(&self) -> bool {
@@ -323,12 +326,26 @@ enum Press {
 
 #[derive(Default)]
 pub(crate) struct Mouse {
-    viewports: PerViewport<ViewportMouse>,
+    viewports: PerViewport<PrimaryMouseButton>,
 }
 
-/// The primary button for the widgets of one viewport.
+impl Mouse {
+    fn with_primary_button<R>(
+        ctx: &Context,
+        use_button: impl FnOnce(&mut PrimaryMouseButton) -> R,
+    ) -> R {
+        let mouse = ctx.plugin_or_default::<Self>();
+        let mut mouse = mouse.lock();
+        use_button(mouse.viewports.get_or_default(ctx.viewport_id()))
+    }
+}
+
+// egui ends a click after a time and after a distance, but the design ends it only
+// at the release. For a press, egui also uses the last position of the cursor in the
+// frame, and it does not separate the buttons. Thus we follow the primary mouse
+// button ourselves.
 #[derive(Default)]
-struct ViewportMouse {
+struct PrimaryMouseButton {
     held: Option<HeldButton>,
     pressed_in_pass: Vec<Id>,
     clicked_in_pass: Vec<Id>,
@@ -349,7 +366,7 @@ fn top_mouse_target(widgets: &WidgetRects, layer: LayerId, position: Pos2) -> Op
         .copied()
 }
 
-impl ViewportMouse {
+impl PrimaryMouseButton {
     fn confirm_press_on(&mut self, control: Id) {
         if let Some(held) = &mut self.held {
             held.confirm_on(control);
@@ -387,6 +404,33 @@ impl ViewportMouse {
                 PointerChange::PrimaryRelease => self.release(mouse_target_at(ctx, position)),
             }
         }
+    }
+
+    fn press(&mut self, target: Option<WidgetRect>) {
+        self.held = target.map(|widget| HeldButton {
+            widget,
+            press: Press::WaitsForControl,
+        });
+        self.pressed_in_pass.extend(target.map(|widget| widget.id));
+    }
+
+    fn release(&mut self, target: Option<WidgetRect>) {
+        if let Some(held) = self.held.take()
+            && target.is_some_and(|widget| held.is_down_on(widget.id))
+        {
+            self.clicked_in_pass.push(held.widget.id);
+        }
+    }
+}
+
+impl egui::Plugin for Mouse {
+    fn debug_name(&self) -> &'static str {
+        "muffin_ui mouse"
+    }
+
+    fn on_begin_pass(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx();
+        self.viewports.begin_pass(ctx.viewport_id()).begin_pass(ctx);
     }
 
     fn on_end_pass(&mut self, ui: &mut Ui) {

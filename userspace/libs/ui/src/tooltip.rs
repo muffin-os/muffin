@@ -20,7 +20,7 @@ use egui::{
 };
 use muffin_theme::{Length, Role, TextStyle};
 
-use crate::overlay::{Overlay, OverlayHost, OverlayKind, OverlayPlace};
+use crate::overlay::{Overlay, OverlayHost, OverlayKind, OverlayPlace, PerViewport};
 use crate::{keys, style, text};
 
 /// The name of the tooltip in its probe line. The window has one tooltip.
@@ -115,10 +115,12 @@ impl<'a> Tooltip<'a> {
     /// is time for it, also for a disabled control.
     pub fn show(self, ui: &Ui, control: &Response) {
         let ctx = ui.ctx();
-        let is_visible =
-            ctx.plugin_or_default::<Tooltips>()
-                .lock()
-                .is_visible(ctx, control, self.anchor);
+        let is_visible = ctx
+            .plugin_or_default::<Tooltips>()
+            .lock()
+            .viewports
+            .get(ctx.viewport_id())
+            .is_visible(ctx, control, self.anchor);
         if !is_visible {
             return;
         }
@@ -190,8 +192,11 @@ impl Caption {
     }
 }
 
-/// The window has a maximum of one tooltip: for the control below the cursor,
-/// or for the control that got the focus from the keyboard.
+#[derive(Default)]
+pub(crate) struct Tooltips {
+    viewports: PerViewport<ViewportTooltip>,
+}
+
 #[derive(Default)]
 struct ViewportTooltip {
     hover: Option<Hover>,
@@ -227,7 +232,7 @@ enum HoverTooltip {
     HiddenUntilCursorLeaves,
 }
 
-impl Tooltips {
+impl ViewportTooltip {
     fn is_visible(&mut self, ctx: &Context, control: &Response, anchor: Anchor) -> bool {
         let id = control.id;
         let (is_menu_item, is_reached_by_key) = match anchor {
@@ -310,32 +315,24 @@ impl Tooltips {
             ctx.request_repaint_after(remaining_delay(ctx, cursor_still_since_secs));
         }
     }
-}
 
-/// The time that the cursor must still rest on a control before its tooltip
-/// shows. The cursor did not move after the input time `since_secs`, and the
-/// input time now is `now_secs`.
-fn time_to_tooltip(ctx: &Context, since_secs: f64, now_secs: f64) -> Duration {
-    let delay = style::appearance(ctx).times().tooltip_delay;
-    delay.saturating_sub(Duration::from_secs_f64(now_secs - since_secs))
-}
-
-impl egui::Plugin for Tooltips {
-    fn debug_name(&self) -> &'static str {
-        "muffin_ui tooltips"
-    }
-
-    fn on_begin_pass(&mut self, ui: &mut Ui) {
+    fn begin_pass(&mut self, ctx: &Context) {
         // The mouse or the program can move the focus, and the program can
         // remove the control.
         self.reached_by_key.take_if(|reached| !reached.is_confirmed);
 
-        let (is_key_down, has_lost_window_focus, cursor, time) = ui.input(|input| {
-            // The other parts of the toolkit remove some keys from
-            // `InputState::events`.
-            let mut is_key_down = false;
-            for event in &input.raw.events {
-                is_key_down |= self.observe_key(event);
+    fn begin_pass(&mut self, ctx: &Context) {
+        // The mouse or the program can move the focus, and the program can remove the
+        // control.
+        self.reached_by_key
+            .take_if(|reached| !reached.is_still_current);
+
+        self.has_key_press_in_pass = false;
+        let (has_lost_window_focus, cursor, now_secs) = ctx.input(|input| {
+            // The other parts of the toolkit remove some keys from `InputState::events`.
+            let events = &input.raw.events;
+            for event in events {
+                self.note_key_press(event);
             }
             (
                 events.contains(&Event::WindowFocused(false)),
@@ -368,15 +365,12 @@ impl egui::Plugin for Tooltips {
         }
     }
 
-    fn on_end_pass(&mut self, ui: &mut Ui) {
+    fn end_pass(&mut self, ctx: &Context) {
         // The cursor can leave a control that the program removes.
-        self.hover.take_if(|hover| !hover.is_below_cursor_in_pass);
-        let covered = self.covered_by_hover.take();
-        if self.hover.is_none()
-            && let Some(control) = covered
-        {
-            let time = ui.input(|input| input.time);
-            self.rest_on(ui.ctx(), control, time);
+        let is_not_added =
+            |hover: &mut Hover| matches!(hover.this_pass, HoverInPass::NotAddedYet { .. });
+        if let Some(hover) = self.hover.take_if(is_not_added) {
+            self.rest_on_control_below(ctx, &hover);
         }
 
         // egui finds the control below the cursor in the places of the last pass. If a
@@ -390,6 +384,31 @@ impl egui::Plugin for Tooltips {
             self.top_control_at_cursor_in_prev_pass = top_control;
             ctx.request_repaint();
         }
+    }
+}
+
+fn remaining_delay(ctx: &Context, cursor_still_since_secs: f64) -> Duration {
+    let delay = style::appearance(ctx).times().tooltip_delay;
+    let now_secs = ctx.input(|input| input.time);
+    let remaining_secs = cursor_still_since_secs + delay.as_secs_f64() - now_secs;
+    Duration::from_secs_f64(remaining_secs.max(0.0))
+}
+
+impl egui::Plugin for Tooltips {
+    fn debug_name(&self) -> &'static str {
+        "muffin_ui tooltips"
+    }
+
+    fn on_begin_pass(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx();
+        self.viewports.begin_pass(ctx.viewport_id()).begin_pass(ctx);
+    }
+
+    fn on_end_pass(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx();
+        self.viewports
+            .get_or_default(ctx.viewport_id())
+            .end_pass(ctx);
     }
 }
 

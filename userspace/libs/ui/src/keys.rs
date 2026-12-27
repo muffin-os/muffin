@@ -96,10 +96,7 @@ pub(crate) fn pressed_key_without_modifiers(event: &Event) -> Option<Key> {
 /// The key that moved the focus to `control` in this frame.
 #[must_use]
 pub fn arrival(ctx: &Context, control: Id) -> Option<Arrival> {
-    ctx.plugin_or_default::<Keys>()
-        .lock()
-        .arrived
-        .and_then(|(arrived, arrival)| (arrived == control).then_some(arrival))
+    ViewportKeys::with(ctx, |keys| keys.arrival(control))
 }
 
 /// Adds a stop to this pass and tells what the keys do with it.
@@ -112,8 +109,43 @@ pub(crate) fn register(ui: &Ui, stop: Stop) -> Activity {
     if arrival(ctx, stop.id).is_some() {
         ui.scroll_to_rect(stop.rect.expand(focus_ring::outset(ctx)), None);
     }
+    ViewportKeys::with(ctx, |keys| {
+        let activity = keys.activity(stop.id);
+        keys.added_stops.push(stop);
+        activity
+    })
+}
+
+/// The result is `false` until the program adds the control in this pass.
+pub(crate) fn has_rows(ctx: &Context, control: Id) -> bool {
+    ViewportKeys::with(ctx, |keys| {
+        keys.added_stop(control).is_some_and(Stop::has_rows)
+    })
+}
+
+/// Tells if `control` added a stop in this pass for which `condition` is true.
+fn is_stop_where(ctx: &Context, control: Id, condition: impl Fn(&Stop) -> bool) -> bool {
     let keys = ctx.plugin_or_default::<Keys>();
     let mut keys = keys.lock();
+    let mut stops = keys.viewports.get(ctx.viewport_id()).stops.iter();
+    stops.any(|stop| stop.id == control && condition(stop))
+}
+
+/// Adds a stop to this pass and tells what the keys do with it.
+///
+/// If a key gave the focus to the stop, the scroll area around it scrolls until
+/// the stop is visible. If that area is in a different scroll area, the outer
+/// area does not scroll, because egui gives the request only to the inner one. A
+/// [`ScrollView`](crate::controls::scrollbar::ScrollView) also moves the views
+/// around it.
+pub(crate) fn register(ui: &Ui, stop: Stop) -> Activity {
+    let ctx = ui.ctx();
+    if arrival(ctx, stop.id).is_some() {
+        ui.scroll_to_rect(stop.rect.expand(focus_ring::outset(ctx)), None);
+    }
+    let keys = ctx.plugin_or_default::<Keys>();
+    let mut keys = keys.lock();
+    let keys = keys.viewports.get_or_default(ctx.viewport_id());
     let activity = Activity {
         is_down: keys.held.is_some_and(|held| held.control == stop.id),
         change: Change {
@@ -125,6 +157,7 @@ pub(crate) fn register(ui: &Ui, stop: Stop) -> Activity {
     activity
 }
 
+/// The membership of a control in a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GroupMember {
     pub group: Id,
@@ -250,13 +283,17 @@ enum Step {
     Previous,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    ToControls,
+    Consumed,
+}
+
 #[derive(Default)]
 pub(crate) struct Keys {
     viewports: PerViewport<ViewportKeys>,
 }
 
-/// The keyboard rules for one viewport. Each viewport has its own focus and gets
-/// its own keys.
 #[derive(Default)]
 struct ViewportKeys {
     added_stops: Vec<Stop>,
@@ -285,9 +322,18 @@ impl egui::Plugin for Keys {
         });
     }
 
-    fn input_hook(&mut self, ctx: &Context, _input: &mut RawInput) {
-        OverlayHost::hold_focus(ctx);
-        self.focus_before_events = ctx.memory(|memory| memory.focused());
+    fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        let viewport = input.viewport_id;
+        let focus = if viewport == ctx.viewport_id() {
+            OverlayHost::hold_focus_in_top_overlay(ctx);
+            ctx.memory(|memory| memory.focused())
+        } else {
+            // The pass of a popup starts in the pass of its parent, and `ctx` still gives
+            // the focus of the parent. The program cannot request the focus of the popup
+            // between two passes of the popup.
+            OverlayHost::focus_after_last_pass(ctx, viewport)
+        };
+        self.viewports.get_or_default(viewport).focus_before_events = focus;
     }
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
@@ -310,8 +356,10 @@ impl ViewportKeys {
     fn activity(&self, control: Id) -> Activity {
         Activity {
             is_down: self.held.is_some_and(|held| held.control == control),
-            starts_press: self.pressed_controls.contains(&control),
-            completes_press: self.released_controls.contains(&control),
+            change: Change {
+                is_press: self.pressed_controls.contains(&control),
+                is_release: self.released_controls.contains(&control),
+            },
         }
     }
 
@@ -376,7 +424,6 @@ impl ViewportKeys {
             self.held = None;
         }
     }
-}
 
     fn update_last_focused_stops(&mut self, ctx: &Context, focus: Option<Id>) {
         // When an overlay opens again, `Tab` starts at its first stop.

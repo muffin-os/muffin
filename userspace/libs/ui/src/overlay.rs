@@ -23,17 +23,18 @@ use std::mem;
 
 use egui::{
     Align2, AreaState, Context, Event, Id, Key, LayerId, Modifiers, Order, Pos2, Rect, Sense, Ui,
-    UiBuilder, Vec2, pos2,
+    UiBuilder, Vec2, ViewportId, pos2,
 };
 
 use crate::{probe, style};
 
+mod per_viewport;
 mod popup;
 #[cfg(test)]
 pub(crate) mod popup_tests;
 
-pub(crate) use popup::PerViewport;
-use popup::{Compositor, PopupPlace};
+pub(crate) use per_viewport::PerViewport;
+use popup::{Compositor, PopupRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayKind {
@@ -130,16 +131,21 @@ pub struct Overlay {
 /// It gives the focus of egui only to a control of the top one of these.
 #[derive(Default)]
 pub struct OverlayHost {
-    /// The overlays of this pass. An overlay comes after the overlay that
-    /// contains its owner.
-    open: Vec<OpenOverlay>,
-    /// The overlays that the user sees when an event occurs.
-    shown: Vec<OpenOverlay>,
-    /// The overlays that the user closes in this pass.
-    closing: Vec<Id>,
-    /// The control of the window that has the focus, or that gets it when no
-    /// menu and no dialog is open.
-    window_focus: Option<Id>,
+    viewports: PerViewport<ViewportOverlays>,
+}
+
+/// The overlays of the window or of one popup.
+#[derive(Default)]
+struct ViewportOverlays {
+    this_pass: Vec<OpenOverlay>,
+    prev_pass: Vec<OpenOverlay>,
+    closed_by_user: Vec<Id>,
+    last_focus: HashMap<LayerId, Id>,
+    focus_after_last_pass: Option<Id>,
+    screen_rect_points: Option<Rect>,
+    // The window starts its pass before its menus, so it gets an event of a menu only in
+    // the next frame. egui asks for that frame after each event.
+    events_from_other_viewports: Vec<Event>,
 }
 
 struct OpenOverlay {
@@ -202,15 +208,13 @@ impl OverlayHost {
         let rect = place.rect(size, window);
         let rect = style::appearance(ctx).scale().round_rect(rect);
 
-        let host = ctx.plugin_or_default::<Self>();
-        let is_submenu = {
-            let mut host = host.lock();
-            if host.closing.contains(&id) {
+        let is_submenu = Self::with(ctx, |overlays| {
+            if overlays.closing.contains(&id) {
                 return None;
             }
-            host.open(ctx, &overlay, rect, ui.layer_id());
-            kind == OverlayKind::Menu && host.is_in_menu(ui.layer_id())
-        };
+            overlays.open(ctx, &overlay, rect, ui.layer_id());
+            Some(kind == OverlayKind::Menu && overlays.is_in_menu(ui.layer_id()))
+        })?;
 
         // The parent menu of a submenu still gets the mouse.
         let blocks_window = kind.takes_input() && !is_submenu;
@@ -258,48 +262,207 @@ impl OverlayHost {
         for overlays in host.lock().viewports.values_mut() {
             overlays.remove(id);
         }
-        Some(result)
     }
 
-    pub(crate) fn note_focus(ctx: &Context) {
+    fn screen_rect(ctx: &Context, viewport: ViewportId) -> Option<Rect> {
         let host = ctx.plugin_or_default::<Self>();
-        let mut host = host.lock();
-        if let Some((focus, layer)) = focused_control(ctx)
-            && let Some(last_focus) = host.last_focus_mut(layer)
-        {
-            *last_focus = Some(focus);
+        let host = host.lock();
+        host.viewports.peek(viewport)?.screen_rect
+    }
+
+    /// The viewport at `position` on the screen: a menu that `viewport` contains, or
+    /// `viewport` itself. A submenu is above its menu. `position` is the center of
+    /// a display pixel, as [`GlobalScale::pixel_center`] gives it.
+    fn viewport_at(&self, viewport: ViewportId, position: Pos2) -> Option<ViewportId> {
+        let overlays = self.viewports.peek(viewport)?;
+        let mut menus = overlays
+            .shown
+            .iter()
+            .filter(|overlay| overlay.kind == OverlayKind::Menu)
+            .map(|overlay| ViewportId(overlay.id))
+            // The viewport of a menu also has the menu itself.
+            .filter(|menu| *menu != viewport);
+        menus
+            .find_map(|menu| self.viewport_at(menu, position))
+            .or_else(|| {
+                let is_here = overlays.screen_rect?.contains(position);
+                is_here.then_some(viewport)
+            })
+    }
+
+    /// Gives the events of a press in `viewport` to the viewport below the cursor.
+    fn share_press(&mut self, viewport: ViewportId, events: &[Event], scale: GlobalScale) {
+        let Some(origin) = self
+            .viewports
+            .get(viewport)
+            .screen_rect
+            .map(|rect| rect.min)
+        else {
+            return;
+        };
+        for event in events {
+            let position = match *event {
+                Event::PointerButton {
+                    button,
+                    pressed: true,
+                    ..
+                } => {
+                    if !self
+                        .press
+                        .as_ref()
+                        .is_some_and(|press| press.owner == viewport)
+                    {
+                        self.press = Some(Press {
+                            owner: viewport,
+                            button,
+                            below_cursor: Some(viewport),
+                        });
+                    }
+                    continue;
+                }
+                Event::PointerMoved(pos) | Event::PointerButton { pos, .. } => {
+                    Some(origin + pos.to_vec2())
+                }
+                Event::PointerGone => None,
+                _ => continue,
+            };
+            let below_cursor = position.and_then(|position| {
+                self.viewport_at(ViewportId::ROOT, scale.pixel_center(position))
+            });
+            let Some(press) = self.press.as_mut().filter(|press| press.owner == viewport) else {
+                continue;
+            };
+            let last = mem::replace(&mut press.below_cursor, below_cursor);
+            let is_end = match *event {
+                Event::PointerButton { button, .. } => button == press.button,
+                Event::PointerGone => true,
+                _ => false,
+            };
+            if is_end {
+                self.press = None;
+            }
+            if let Some(last) = last.filter(|last| *last != viewport)
+                && below_cursor != Some(last)
+            {
+                self.viewports
+                    .get(last)
+                    .shared_events
+                    .push(Event::PointerGone);
+            }
+            if let (Some(position), Some(target)) = (position, below_cursor)
+                && target != viewport
+            {
+                self.viewports.get(target).share(event, position);
+            }
         }
     }
 
-    /// Keeps the focus in the top menu or dialog. The program can request the
-    /// focus for a control below between two frames. Call this function before
-    /// the events of a frame, so that this control gets no key.
-    pub(crate) fn hold_focus(ctx: &Context) {
+    fn begin_press(&mut self, viewport: ViewportId, button: PointerButton) {
+        let is_other_button_down = self
+            .press
+            .as_ref()
+            .is_some_and(|press| press.owner == viewport);
+        if !is_other_button_down {
+            self.press = Some(Press {
+                owner: viewport,
+                button,
+                viewport_below_cursor: Some(viewport),
+            });
+        }
+    }
+
+    fn share_event(&mut self, owner: ViewportId, screen_event: Event, scale: GlobalScale) {
+        let below_cursor = pointer_position(&screen_event)
+            .and_then(|position| self.viewport_at(ViewportId::ROOT, scale.pixel_center(position)));
+        let Some(press) = self.press.as_mut().filter(|press| press.owner == owner) else {
+            return;
+        };
+        let last_below_cursor = mem::replace(&mut press.viewport_below_cursor, below_cursor);
+        if press.ends_with(&screen_event) {
+            self.press = None;
+        }
+        if let Some(left) = last_below_cursor
+            && left != owner
+            && below_cursor != Some(left)
+        {
+            self.viewports
+                .get_or_default(left)
+                .events_from_other_viewports
+                .push(Event::PointerGone);
+        }
+        if let Some(target) = below_cursor
+            && target != owner
+        {
+            self.viewports
+                .get_or_default(target)
+                .add_screen_event(screen_event);
+        }
+    }
+
+    fn with_current_viewport<R>(ctx: &Context, run: impl FnOnce(&mut ViewportOverlays) -> R) -> R {
         let host = ctx.plugin_or_default::<Self>();
-        let mut host = host.lock();
-        host.finish_first_pass();
-        let top = top_layer(&host.shown);
-        host.hold_focus_in(ctx, top);
+        run(host.lock().viewports.get_or_default(ctx.viewport_id()))
+    }
+
+    pub(crate) fn note_focus(ctx: &Context) {
+        Self::with_current_viewport(ctx, |overlays| overlays.note_focus(ctx));
+    }
+
+    // The program can request the focus for a control below the top overlay between two
+    // frames. Without this call, that control gets the keys of the next frame.
+    pub(crate) fn hold_focus_in_top_overlay(ctx: &Context) {
+        Self::with_current_viewport(ctx, |overlays| overlays.hold_focus_in_top_overlay(ctx));
+    }
+
+    pub(crate) fn focus_after_last_pass(ctx: &Context, viewport: ViewportId) -> Option<Id> {
+        let host = ctx.plugin_or_default::<Self>();
+        let host = host.lock();
+        host.viewports.peek(viewport)?.focus_after_last_pass
     }
 
     pub(crate) fn keyboard_layer(ctx: &Context) -> Option<LayerId> {
-        let host = ctx.plugin_or_default::<Self>();
-        let host = host.lock();
-        top_overlay(host.shown.iter()).map(|overlay| overlay.layer)
+        Self::with_current_viewport(ctx, |overlays| overlays.keyboard_layer())
     }
 
     pub(crate) fn is_shown(ctx: &Context, layer: LayerId) -> bool {
-        let host = ctx.plugin_or_default::<Self>();
-        let host = host.lock();
-        host.shown.iter().any(|overlay| overlay.layer == layer)
+        Self::with_current_viewport(ctx, |overlays| overlays.is_shown(layer))
     }
 
     pub(crate) fn takes_mouse_from(ctx: &Context, layer: LayerId) -> bool {
-        let host = ctx.plugin_or_default::<Self>();
-        let host = host.lock();
-        let is_top_level = |overlay: &&OpenOverlay| !host.is_submenu(overlay);
-        top_overlay(host.shown.iter().filter(is_top_level))
-            .is_some_and(|top| !host.has_layer(top, layer))
+        Self::with_current_viewport(ctx, |overlays| overlays.takes_mouse_from(layer))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    ToControls,
+    HandledByHost,
+}
+
+impl ViewportOverlays {
+    /// Keeps a mouse event of a different viewport for the next pass. `position` is
+    /// the position of the cursor on the screen.
+    fn share(&mut self, event: &Event, position: Pos2) {
+        let Some(rect) = self.screen_rect else {
+            return;
+        };
+        let mut event = event.clone();
+        if let Event::PointerMoved(pos) | Event::PointerButton { pos, .. } = &mut event {
+            *pos = (position - rect.min).to_pos2();
+        }
+        self.shared_events.push(event);
+    }
+
+    fn remove(&mut self, id: Id) {
+        let Some(index) = self.this_pass.iter().position(|open| open.overlay.id == id) else {
+            return;
+        };
+        let removed_layer = self.this_pass.remove(index).overlay.layer();
+        let is_child = |open: &&OpenOverlay| open.parent_layer == removed_layer;
+        while let Some(child) = self.this_pass.iter().find(is_child) {
+            let child = child.overlay.id;
+            self.remove(child);
+        }
     }
 
     fn is_in_menu_tree(&self, menu: &OpenOverlay, layer: LayerId) -> bool {
@@ -537,14 +700,21 @@ impl egui::Plugin for OverlayHost {
     }
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
-        self.finish_first_pass();
-        self.closing.clear();
-        ui.input_mut(|input| input.events.retain(|event| self.apply(event)));
+        let overlays = self.viewports.begin_pass(ui.ctx().viewport_id());
+        overlays.finish_first_pass();
+        overlays.closed_by_user.clear();
+        let scale = style::appearance(ui.ctx()).scale();
+        ui.input_mut(|input| {
+            let events = &mut input.events;
+            events.retain(|event| overlays.apply(viewport, event, scale));
+        });
     }
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
-        self.settle_focus(ui.ctx());
-        self.finish_pass();
+        let ctx = ui.ctx();
+        self.viewports
+            .get_or_default(ctx.viewport_id())
+            .end_pass(ctx);
     }
 }
 
