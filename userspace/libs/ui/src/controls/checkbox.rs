@@ -61,29 +61,6 @@ impl From<bool> for Value {
     }
 }
 
-/// The part of the look of a control that does not come from its value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Look {
-    pub state: State,
-    pub has_focus: bool,
-}
-
-impl From<&Interaction> for Look {
-    fn from(control: &Interaction) -> Self {
-        Self {
-            state: control.state,
-            has_focus: control.has_focus,
-        }
-    }
-}
-
-/// One option that is independent of the other options. Use it for an option in
-/// a form or a list.
-///
-/// If the label is too long for its place, the checkbox cuts it at the end.
-///
-/// The functions that show the checkbox panic if the program did not call
-/// [`style::apply`] before.
 #[derive(Debug, Clone, Copy)]
 #[must_use = "`show` adds the checkbox to the window"]
 pub struct Checkbox<'a> {
