@@ -1,0 +1,285 @@
+use std::io;
+
+use compositor_protocol::Event;
+use compositor_protocol::layer::{
+    ActivateEvent, HiddenEvent, LayerEvent, LayerOptions, LayerRole, Placement,
+};
+use compositor_protocol::{Event, shell};
+use egui::{Context, Rect, Ui};
+use kernel_abi::{PollEvents, PollFd};
+
+use crate::frame_loop::FrameLoop;
+use crate::{FrameTimes, LayerSurface, WindowRect};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Hidden,
+    /// The app asked for the surface. It appears with the next frame.
+    ShowsNextFrame,
+    Visible,
+}
+
+/// `LayerApp` runs an egui context in one layer surface, for example the menu bar or
+/// the launcher. It works as [`App`](crate::App) does, with these differences:
+///
+/// - The surface is hidden until [`LayerApp::show`]. The app also runs its frames
+///   while the surface is hidden.
+/// - The surface has no title and no commands.
+/// - [`LayerApp::take_activation`] tells that the user calls the surface.
+///
+/// ```ignore
+/// let mut app = LayerApp::open(options)?;
+/// loop {
+///     app.next_frame(|ui| launcher.ui(ui))?;
+///     if app.take_activation().is_some() {
+///         launcher.clear();
+///         app.show();
+///     }
+///     if launcher.is_done {
+///         app.hide()?;
+///     }
+/// }
+/// ```
+pub struct LayerApp {
+    surface: LayerSurface,
+    frames: FrameLoop,
+    visibility: Visibility,
+    activation: Option<ActivateEvent>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Hidden,
+    VisibleAfterNextFrame,
+    Visible,
+}
+
+impl LayerState {
+    fn apply(&mut self, event: Event) {
+        match event {
+            Event::Layer(LayerEvent::Activate(event)) => self.activation = Some(event),
+            Event::Layer(LayerEvent::Hidden(HiddenEvent {})) => {
+                // After a later call of `LayerApp::show`, the event is old.
+                if self.visibility == Visibility::Visible {
+                    self.visibility = Visibility::Hidden;
+                }
+            }
+            Event::Shell(event) => {
+                if let Some(shell) = &self.shell {
+                    shell.apply(event);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl LayerApp {
+    /// The new surface is hidden.
+    ///
+    /// Read the settings after this function returns. The surface gets no event for a change
+    /// of the settings that occurs before its connection to the compositor.
+    pub fn open(options: LayerOptions) -> io::Result<Self> {
+        Ok(Self {
+            frames: FrameLoop::new(surface.surface())?,
+            surface,
+            visibility: Visibility::Hidden,
+            activation: None,
+        })
+    }
+
+    pub fn context(&self) -> &Context {
+        self.frames.context()
+    }
+
+    /// Returns the place of the surface on the screen in the last frame, also for a hidden surface.
+    pub fn surface_rect(&self) -> WindowRect {
+        self.frames.surface().rect()
+    }
+
+    /// `rect` is in egui points from the top-left corner of the surface.
+    pub fn rect_on_screen(&self, rect: Rect) -> ScreenRect {
+        let pixels_per_point = self.context().pixels_per_point();
+        let min = (rect.min * pixels_per_point).round();
+        let size = (rect.size() * pixels_per_point).round();
+        let min_on_screen = self.surface_rect().to_screen(min);
+        ScreenRect {
+            x: min_on_screen.x as u32,
+            y: min_on_screen.y as u32,
+            width: size.x as u32,
+            height: size.y as u32,
+        }
+    }
+
+    /// The surface appears with the next frame, so the user never sees an old frame. That frame
+    /// does not wait.
+    pub fn show(&mut self) {
+        if self.state.visibility == Visibility::Hidden {
+            self.state.visibility = Visibility::VisibleAfterNextFrame;
+            self.frames.request_frame();
+        }
+    }
+
+    pub fn hide(&mut self) -> io::Result<()> {
+        if self.state.visibility == Visibility::Visible {
+            self.frames.surface_owner_mut().hide()?;
+        }
+        self.state.visibility = Visibility::Hidden;
+        Ok(())
+    }
+
+    /// `LayerApp::is_visible` returns `false` after [`LayerApp::hide`], and also after
+    /// the compositor hid the surface. [`LayerRole`] tells when the compositor does
+    /// this.
+    pub fn is_visible(&self) -> bool {
+        self.state.visibility == Visibility::Visible
+    }
+
+    /// `LayerApp::set_placement` asks for a new place. A later frame has the new size.
+    pub fn set_placement(&mut self, placement: Placement) -> io::Result<()> {
+        self.surface.set_placement(placement)
+    }
+
+    /// Returns the last activation one time. An app that does not show its hidden surface for the
+    /// activation must call [`LayerApp::release_keyboard`].
+    pub fn take_activation(&mut self) -> Option<ActivateEvent> {
+        self.state.activation.take()
+    }
+
+    /// `LayerApp::release_keyboard` gives the keyboard back after an activation.
+    pub fn release_keyboard(&mut self) -> io::Result<()> {
+        self.frames.surface_owner_mut().release_keyboard()
+    }
+
+    /// Does the same as [`App::activate_role`](crate::App::activate_role).
+    pub fn activate_role(&mut self, role: LayerRole, activation: ActivateEvent) -> io::Result<()> {
+        self.frames.surface_mut().activate_role(role, activation)
+    }
+
+    /// `LayerApp::subscribe_to_shell` returns the state of the windows, the workspaces, and
+    /// the status values. After that, each change starts a frame, also while the surface is
+    /// hidden. The app sends commands with a [`ShellClient`](crate::ShellClient).
+    ///
+    /// Call it one time. After a second call, the first [`ShellView`] gets no more changes.
+    pub fn subscribe_to_shell(&mut self) -> io::Result<ShellView> {
+        let state = shell::subscribe(&mut self.surface.surface().connection_mut())?;
+        let view = ShellView::new(state);
+        self.shell = Some(view.clone());
+        Ok(view)
+    }
+
+    /// Does the same as [`App::take_config_changed`](crate::App::take_config_changed).
+    pub fn take_config_changed(&mut self) -> bool {
+        self.frames.take_config_changed()
+    }
+
+    /// `LayerApp::request_frame` makes the next frame start without a wait, also when no
+    /// event arrives. The app calls it after a change that the UI code shows.
+    pub fn request_frame(&mut self) {
+        self.frames.skip_wait();
+    }
+
+    /// Waits and runs one frame as [`App::next_frame`](crate::App::next_frame) does.
+    pub fn next_frame(&mut self, mut ui: impl FnMut(&mut Ui)) -> io::Result<FrameTimes> {
+        self.next_frame_with_placement(|root| {
+            ui(root);
+            None
+        })
+    }
+
+    /// `LayerApp::next_frame_with_placement` works as [`LayerApp::next_frame`] does, but the
+    /// frame has the place that `ui` returns. With `None`, the surface keeps its place.
+    ///
+    /// When `ui` returns a new place, the function asks the compositor for it before it shows
+    /// the frame. Then it runs `ui` one more time, in the new place. This second pass has no
+    /// input event, so no key has its effect two times. The input that arrives between the two
+    /// passes goes into the next frame. If `ui` gives an action to the program, the program must
+    /// thus keep the action of the first pass.
+    ///
+    /// When the compositor leaves the surface at its place, there is no second pass, and the
+    /// frame has the old size. When the second pass returns a different place again, the next
+    /// frame starts without a wait and asks for that place. A `ui` that reads new data only in
+    /// its first pass avoids this.
+    pub fn next_frame_with_placement(
+        &mut self,
+        ui: impl FnMut(&mut Ui) -> Option<Placement>,
+    ) -> io::Result<FrameTimes> {
+        let on_event = layer_event_handler(
+            &mut self.activation,
+            &mut self.visibility,
+            self.shell.as_ref(),
+        );
+        self.frames
+            .wait_for_input(self.surface.surface_mut(), on_event)?;
+        self.run_frame(ui)
+    }
+
+    /// `LayerApp::next_frame_if_ready` runs one frame as [`LayerApp::next_frame`] does, but
+    /// only when that function does not wait. Otherwise it returns `None`. A program with
+    /// more than one layer surface calls it for each of them, and then [`wait_for_layers`].
+    pub fn next_frame_if_ready(
+        &mut self,
+        mut ui: impl FnMut(&mut Ui),
+    ) -> io::Result<Option<FrameTimes>> {
+        self.next_frame_with_placement_if_ready(|root| {
+            ui(root);
+            None
+        })
+    }
+
+    /// `LayerApp::next_frame_with_placement_if_ready` runs one frame as
+    /// [`LayerApp::next_frame_with_placement`] does, but only when that function does not wait
+    /// for the start of the frame. Otherwise it returns `None`.
+    pub fn next_frame_with_placement_if_ready(
+        &mut self,
+        ui: impl FnMut(&mut Ui) -> Option<Placement>,
+    ) -> io::Result<Option<FrameTimes>> {
+        let on_event = layer_event_handler(
+            &mut self.activation,
+            &mut self.visibility,
+            self.shell.as_ref(),
+        );
+        if self
+            .frames
+            .poll_for_input(self.surface.surface_mut(), on_event)?
+        {
+            self.run_frame(ui).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// This function runs one frame with the input that arrived, and shows it in the place
+    /// that `ui` returns.
+    fn run_frame(
+        &mut self,
+        mut ui: impl FnMut(&mut Ui) -> Option<Placement>,
+    ) -> io::Result<FrameTimes> {
+        let mut wanted = None;
+        let mut frame = self
+            .frames
+            .run(self.surface.surface_mut(), |root| wanted = ui(root))?;
+        let mut has_new_state = false;
+        if let Some(placement) = wanted.filter(|wanted| *wanted != self.placement) {
+            let started = Instant::now();
+            let old_place = self.surface_rect();
+            self.set_placement(placement)?;
+            has_new_state = self.receive_events_between_passes()?;
+            frame.times.present += started.elapsed();
+            if self.surface_rect() != old_place {
+                let surface = self.surface.surface();
+                self.frames
+                    .run_again(&mut frame, surface, |root| wanted = ui(root));
+            }
+            _ => {}
+        };
+        let times = self
+            .frames
+            .next_frame(self.surface.surface_mut(), on_event, ui)?;
+        if self.visibility == Visibility::ShowsNextFrame {
+            self.surface.show()?;
+            self.visibility = Visibility::Visible;
+        }
+        Ok(times)
+    }
+}

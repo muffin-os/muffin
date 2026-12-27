@@ -1,4 +1,5 @@
-//! This module holds the event loop of one egui surface.
+//! This module holds the event loop of one egui surface. A window and a layer
+//! surface have the same loop.
 
 use std::time::{Duration, Instant};
 use std::{fmt, io, mem};

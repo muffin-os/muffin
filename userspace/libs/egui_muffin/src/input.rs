@@ -22,6 +22,14 @@ impl WindowRect {
     pub fn to_screen(self, local: Pos2) -> Pos2 {
         Pos2::new(self.x as f32 + local.x, self.y as f32 + local.y)
     }
+
+    pub fn screen_origin(self) -> Pos2 {
+        self.to_screen(Pos2::ZERO)
+    }
+
+    pub fn size(self) -> Vec2 {
+        Vec2::new(self.width as f32, self.height as f32)
+    }
 }
 
 /// This implementation writes the rectangle as `640x480 at (80,60)`.

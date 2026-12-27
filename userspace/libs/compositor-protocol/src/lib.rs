@@ -149,10 +149,8 @@ impl Connection {
         self.queued_events.pop_front()
     }
 
-    /// Drops each kept event for which `is_old` returns `true`. This function does
-    /// not read the stream.
-    pub fn drop_early_events(&mut self, is_old: impl Fn(&Event) -> bool) {
-        self.early_events.retain(|event| !is_old(event));
+    pub fn retain_queued_events(&mut self, should_keep: impl FnMut(&Event) -> bool) {
+        self.queued_events.retain(should_keep);
     }
 
     /// Blocks until an event arrives, if the queue is empty.
@@ -231,6 +229,7 @@ mod tests {
     use libinput::{KeyCode, KeyState, Modifiers};
 
     use super::*;
+    use crate::layer::{HiddenEvent, ShowRequest, ShowResponse};
     use crate::seat::{FocusEvent, GetClipboardResponse, KeyEvent, MAX_CLIPBOARD_BYTES};
     use crate::window::{
         DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest,
@@ -424,6 +423,45 @@ mod tests {
         assert_eq!(connection.next_event().unwrap(), focus(false));
         assert_eq!(connection.take_queued_event(), None);
         assert_eq!(connection.next_event().unwrap(), focus(true));
+    }
+
+    #[test]
+    fn given_copy_of_descriptor_when_connection_dropped_then_stream_ends() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let _copy_of_child = client.try_clone().unwrap();
+        // Without the timeout, a stream that stays open would block the test forever.
+        server
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+
+        drop(Connection::new(client));
+
+        assert_eq!(read_message::<Request>(&mut &server).unwrap(), None);
+    }
+
+    #[test]
+    fn given_hidden_around_response_when_other_events_retained_then_only_later_hidden_stays() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let hidden = || Event::Layer(LayerEvent::Hidden(HiddenEvent {}));
+        for message in [
+            ServerMessage::Event(focus(true)),
+            ServerMessage::Event(hidden()),
+            ServerMessage::Event(focus(false)),
+            ServerMessage::Response(Response::Layer(LayerResponse::Show(ShowResponse {}))),
+            ServerMessage::Event(hidden()),
+        ] {
+            write_message(&mut &server, &message).unwrap();
+        }
+        let mut connection = Connection::new(client);
+        let request = Request::Layer(LayerRequest::Show(ShowRequest {}));
+        connection.call(&request).unwrap();
+
+        connection.retain_queued_events(|event| *event != hidden());
+
+        assert_eq!(connection.take_queued_event(), Some(focus(true)));
+        assert_eq!(connection.take_queued_event(), Some(focus(false)));
+        assert_eq!(connection.take_queued_event(), None);
+        assert_eq!(connection.next_event().unwrap(), hidden());
     }
 
     #[test]

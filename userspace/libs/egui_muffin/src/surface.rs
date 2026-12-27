@@ -1,10 +1,15 @@
-//! This module holds a surface of the compositor that the GPU draws.
+//! This module holds a surface of the compositor that the GPU draws. It is the
+//! common part of a window and a layer surface.
 
 use std::os::unix::io::AsRawFd;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use std::{fmt, io};
 
+use compositor_protocol::layer::{
+    ActivateEvent, ActivateRoleRequest, ActivateRoleResponse, LayerRequest, LayerResponse,
+    LayerRole,
+};
 use compositor_protocol::seat::{
     CursorShape, GetClipboardRequest, GetClipboardResponse, MAX_CLIPBOARD_BYTES, SeatRequest,
     SeatResponse, SetClipboardRequest, SetClipboardResponse, SetCursorRequest, SetCursorResponse,
@@ -113,8 +118,12 @@ impl Surface {
         &self.texture
     }
 
-    /// `Surface::present` shows the full surface after the GPU work of `fence`.
-    /// It returns when the compositor puts the frame on the screen.
+    pub(crate) fn new_render_queue(&self) -> io::Result<VirtioQueue> {
+        VirtioQueue::new(self.device.clone(), &self.texture).map_err(gfx_error)
+    }
+
+    /// Shows the texture after the GPU work of `fence`. Returns when the compositor puts the
+    /// frame on the screen. A hidden layer surface keeps the frame until it appears.
     pub fn present(&mut self, fence: u64) -> io::Result<()> {
         let damage = DamageRequest {
             x: 0,
@@ -150,6 +159,14 @@ impl Surface {
             } else {
                 out.push(event);
             }
+        }
+    }
+
+    pub fn activate_role(&mut self, role: LayerRole, activation: ActivateEvent) -> io::Result<()> {
+        let request = LayerRequest::ActivateRole(ActivateRoleRequest { role, activation });
+        match call_layer(&mut self.connection, request)? {
+            LayerResponse::ActivateRole(ActivateRoleResponse {}) => Ok(()),
+            other => Err(unexpected(other)),
         }
     }
 
@@ -199,6 +216,13 @@ pub(crate) fn call(
 
 fn call_seat(connection: &mut Connection, request: SeatRequest) -> io::Result<SeatResponse> {
     connection.call(&Request::Seat(request))?.try_into()
+}
+
+pub(crate) fn call_layer(
+    connection: &mut Connection,
+    request: LayerRequest,
+) -> io::Result<LayerResponse> {
+    connection.call(&Request::Layer(request))?.try_into()
 }
 
 pub(crate) fn unexpected(response: impl fmt::Debug) -> io::Error {

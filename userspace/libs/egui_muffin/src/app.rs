@@ -109,6 +109,13 @@ impl App {
         self.frames.take_config_changed()
     }
 
+    /// `App::activate_role` calls the layer surface with the role `role`, for example
+    /// the shortcut sheet. It has no effect when no program has such a surface, or when a
+    /// window in the full screen covers the surface.
+    pub fn activate_role(&mut self, role: LayerRole, activation: ActivateEvent) -> io::Result<()> {
+        self.frames.surface_mut().activate_role(role, activation)
+    }
+
     /// Waits for an event of the compositor or for the repaint time of the last frame. Then it
     /// runs `ui`, and draws and shows one frame. The first frame does not wait. `ui` can run more
     /// than one time for a frame.
