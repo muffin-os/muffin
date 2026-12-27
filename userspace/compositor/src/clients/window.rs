@@ -2,8 +2,9 @@ use std::io;
 
 use compositor_protocol::Response;
 use compositor_protocol::window::{
-    DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse, FinishRequest,
-    FinishResponse, NewWindowRequest, NewWindowResponse, WindowRequest, WindowResponse,
+    DamageRequest, DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest,
+    DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest, NewWindowResponse,
+    WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
@@ -160,6 +161,11 @@ pub fn answer(
             }
             window.finish(screen, is_probing)?;
             WindowResponse::Finish(FinishResponse {})
+        }
+        WindowRequest::Destroy(DestroyRequest {}) => {
+            let window = window.take().ok_or_else(no_window)?;
+            window.close(screen, is_probing)?;
+            WindowResponse::Destroy(DestroyResponse {})
         }
     };
     Ok(Answer {

@@ -129,6 +129,7 @@ pub enum WindowRequest {
     NewWindow(NewWindowRequest),
     Damage(DamageRequest),
     Finish(FinishRequest),
+    Destroy(DestroyRequest),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +138,7 @@ pub enum WindowResponse {
     NewWindow(NewWindowResponse),
     Damage(DamageResponse),
     Finish(FinishResponse),
+    Destroy(DestroyResponse),
 }
 
 /// Drops the events that arrive before the response, as [`crate::call`] does.
