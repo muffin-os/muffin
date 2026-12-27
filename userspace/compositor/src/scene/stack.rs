@@ -511,6 +511,49 @@ mod tests {
     }
 
     #[test]
+    fn a_surface_that_hides_or_moves_uncovers_its_old_place() {
+        let mut stack = stack_with_visible_background();
+        let old_place = rect(10, 10, 20, 20);
+        let new_place = rect(15, 40, 20, 20);
+        let id = show_new(&mut stack, "bar", old_place, Layer::Bar);
+        let _ = stack.take_changed_rects();
+
+        stack.set_place(&id, new_place);
+        assert_eq!(stack.take_changed_rects(), [old_place, new_place]);
+        assert_eq!(names_in(&stack, new_place), ["bar"]);
+        assert_eq!(names_in(&stack, old_place), ["background"]);
+
+        stack.hide(&id);
+        assert_eq!(stack.take_changed_rects(), [new_place]);
+        assert_eq!(names_in(&stack, new_place), ["background"]);
+
+        stack.set_place(&id, old_place);
+        assert_eq!(stack.take_changed_rects(), [], "a hidden surface");
+        stack.show(&id);
+        assert_eq!(stack.take_changed_rects(), [old_place]);
+    }
+
+    #[test]
+    fn a_surface_takes_input_before_it_is_opaque() {
+        let mut stack = stack_with_visible_background();
+        let place = rect(10, 10, 20, 20);
+        let id = stack.add(surface(
+            "notification",
+            place,
+            Layer::Notification,
+            Opacity(0),
+        ));
+        stack.show(&id);
+        assert_eq!(stack.visible_at((10, 10)), Some(&id));
+        assert_eq!(names_in(&stack, place), ["background", "notification"]);
+        let _ = stack.take_changed_rects();
+
+        stack.set_opacity(&id, Opacity::OPAQUE);
+        assert_eq!(stack.take_changed_rects(), [place]);
+        assert_eq!(names_in(&stack, place), ["notification"]);
+    }
+
+    #[test]
     fn the_top_visible_surface_covers_a_pixel() {
         let mut stack = stack_with_visible_background();
         let window = show_new(&mut stack, "window", rect(10, 10, 20, 20), Layer::Window);

@@ -2,9 +2,10 @@
 //! surfaces in their fixed order. `Scene` draws them into one texture, and
 //! `Screen` copies that texture to the display and draws the cursor on top.
 //!
-//! [`stack`] has no device code, so it builds and tests on the host. The types
-//! that draw exist only for muffin.
+//! [`stack`] and [`fade`] have no device code, so they build and test on the
+//! host. The types that draw exist only for muffin.
 
+pub mod fade;
 pub mod stack;
 
 #[cfg(target_os = "muffin")]
