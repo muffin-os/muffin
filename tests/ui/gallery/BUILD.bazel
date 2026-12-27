@@ -1,0 +1,82 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "tile",
+    srcs = ["tile.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+rust_library(
+    name = "steps",
+    testonly = True,
+    srcs = ["steps.rs"],
+    crate_name = "gallery_steps",
+    edition = "2024",
+    deps = [
+        "//tests/support",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+DEPS = [
+    ":steps",
+    "//tests/support/look",
+    "//userspace/libs/theme",
+]
+
+[
+    ui_test(
+        name = "gallery_" + theme,
+        srcs = ["gallery_views.rs"],
+        contents = {"etc/muffin/settings.yaml": "theme: {}\nnotification.time: 30\n".format(theme)},
+        files = {
+            "bin/gallery": "//userspace/gallery",
+            "bin/notifications": "//userspace/system/notifications",
+        },
+        rustc_env = {"GALLERY_THEME": theme},
+        services = [
+            "gallery",
+            "notifications",
+        ],
+        deps = DEPS,
+    )
+    for theme in [
+        "dark",
+        "light",
+    ]
+]
+
+ui_test(
+    name = "gallery_keyboard",
+    files = {"bin/gallery": "//userspace/gallery"},
+    services = ["gallery"],
+    deps = DEPS,
+)
+
+ui_test(
+    name = "gallery_scale",
+    contents = {"etc/muffin/settings.yaml": "scale: 200\n"},
+    files = {"bin/gallery": "//userspace/gallery"},
+    services = ["gallery"],
+    deps = DEPS,
+)
+
+# `gallery-tile` starts `gallery`, so only `gallery-tile` is a service.
+ui_test(
+    name = "gallery_windows",
+    files = {
+        "bin/gallery": "//userspace/gallery",
+        "bin/gallery-tile": ":tile",
+    },
+    services = ["gallery-tile"],
+    deps = DEPS,
+)
