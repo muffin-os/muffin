@@ -73,20 +73,14 @@ pub fn open_menu(
     Ok(())
 }
 
-/// Presses the key `qcode` and waits for a new line with each marker. The clients print
-/// their lines in any sequence.
-pub fn press_key(ui: &mut UiSession, qcode: &str, markers: &[&str]) -> Result<(), String> {
-    let line_count = ui.transcript().len();
-    ui.key(qcode)?;
-    wait_for_all(ui, line_count, markers)
-}
-
-/// Closes the top popup, which has the name `popup`, with `Esc`. The client prints its line
-/// before it removes the popup. Until the compositor removes it, the popup gets the next
-/// key, and the next press only closes the popup.
 pub fn close_with_esc(ui: &mut UiSession, popup: &str) -> Result<(), String> {
-    let closed = format!("{popup}: closed by Esc");
-    press_key(ui, "esc", &[&closed, "compositor: popup closed"])
+    // The client prints its line before the compositor removes the popup. During that time, the
+    // popup still gets the next key, and the next press only closes the popup.
+    ui.act_and_wait(
+        |ui| ui.key("esc"),
+        &[format!("{popup}: closed by Esc"), POPUP_CLOSED.to_owned()],
+    )?;
+    Ok(())
 }
 
 pub fn check_menu(image: &Image, menu: Rect) -> Result<(), String> {

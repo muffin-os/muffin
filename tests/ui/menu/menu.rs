@@ -4,14 +4,8 @@ use test_support::screen::Rect;
 use test_support::ui::{DEFAULT_SCREEN, MouseButton, UiRun, UiSession};
 use test_support::{check_eq, host_env};
 
-use muffin_theme::{Base, Focus, Length, Role, Theme};
-use test_support::host_env;
-use test_support::screen::{Dashes, Rect, Rgb, ScreenProbe};
-use test_support::ui::{DEFAULT_SCREEN_SIZE, MouseButton, UiRun, UiSession};
-
-/// A line of a letter can cover a pixel not fully, so its color is between two
-/// colors. The disabled text and the fill of the current item differ by more than
-/// this value in the two themes.
+// With `ANTIALIASED_TOLERANCE`, the fill of the current item would have the color of a disabled
+// text in the dark theme.
 const LETTER_TOLERANCE: u8 = 12;
 
 // `docs/design/components/menu.md` gives this width, and the theme has no token for it.
@@ -242,43 +236,23 @@ fn check_note_item(screen: &Screen, layout: &MenuLayout, item: NoteItem) -> Resu
     }
 }
 
-/// This function captures the screen and examines it.
-fn check_shot(
-    ui: &mut UiSession,
-    name: &str,
-    look: &Look,
-    check: impl FnOnce(&Screen) -> Result<(), String>,
-) -> Result<(), String> {
-    let image = ui.shot(name)?;
-    let screen = Screen {
-        probe: ScreenProbe::new(&image),
-        look,
-    };
-    check(&screen).map_err(|e| format!("{name}: {e}"))
-}
-
-fn count_lines_with(ui: &mut UiSession, marker: &str) -> usize {
-    let lines = ui.transcript().iter();
-    lines.filter(|line| line.contains(marker)).count()
-}
-
-/// Waits until the compositor has no open menu and no tooltip. Until then, a press
-/// outside the menu only closes the menu.
-fn wait_for_closed_menus(ui: &mut UiSession) -> Result<(), String> {
-    loop {
-        let closed = count_lines_with(ui, "compositor: popup closed");
-        // Each other line about a popup tells that a popup opens.
-        if count_lines_with(ui, "compositor: popup ") == 2 * closed {
-            return Ok(());
-        }
-        ui.sleep(Duration::from_millis(50))?;
+fn check_note_menu_with_current_rename(screen: &Screen, layout: &MenuLayout) -> Result<(), String> {
+    screen.check_outline(layout.note_menu(), Role::BorderStrong)?;
+    check_space_between_items(screen, layout)?;
+    for item in NoteItem::ALL {
+        check_note_item(screen, layout, item).map_err(|e| format!("{item:?}: {e}"))?;
     }
+    let shortcut = layout
+        .note_item(NoteItem::New)
+        .last_columns(MIN_MENU_WIDTH / 3);
+    screen
+        .find_ink(shortcut, Role::TextMuted, LETTER_TOLERANCE)
+        .map(drop)
 }
 
-/// The program prints the line of a command before it removes the menu.
 fn wait_for_command(ui: &mut UiSession, id: &str) -> Result<(), String> {
     ui.wait_for(&format!("command {id}"))?;
-    wait_for_closed_menus(ui)
+    ui.wait_for_closed_popups()
 }
 
 fn note_menu_layout<'a>(ui: &mut UiSession, look: &'a Look) -> Result<MenuLayout<'a>, String> {
@@ -371,7 +345,9 @@ fn check_disabled_item(ui: &mut UiSession, name: &str, look: &Look) -> Result<()
     })?;
     ui.click(MouseButton::Left)?;
     ui.key("esc")?;
-    ui.key("f7")
+    ui.wait_for_closed_popups()?;
+    let command_count = ui.count_lines_with("command restore");
+    check_eq("commands of the disabled item", command_count, 0)
 }
 
 fn check_current_garden(screen: &Screen, move_to: Rect, garden: Rect) -> Result<(), String> {
@@ -400,7 +376,7 @@ fn run_command_from_submenu(ui: &mut UiSession, name: &str, look: &Look) -> Resu
         check_current_garden(screen, move_to, garden)
     })?;
     ui.click(MouseButton::Left)?;
-    ui.wait_for("command move-garden")
+    wait_for_command(ui, "move-garden")
 }
 
 fn wait_for_context_menu(ui: &mut UiSession) -> Result<[Rect; 2], String> {
@@ -414,7 +390,7 @@ fn wait_for_context_menu(ui: &mut UiSession) -> Result<[Rect; 2], String> {
         check_item(screen, delete, ItemState::Current)
     })?;
     ui.click(MouseButton::Left)?;
-    ui.wait_for("command delete-picture")
+    wait_for_command(ui, "delete-picture")
 }
 
 fn switch_pin_off_and_on(ui: &mut UiSession, look: &Look) -> Result<(), String> {
@@ -422,7 +398,7 @@ fn switch_pin_off_and_on(ui: &mut UiSession, look: &Look) -> Result<(), String> 
     let run_pin = |ui: &mut UiSession| {
         ui.move_to(pin.center())?;
         ui.click(MouseButton::Left)?;
-        ui.wait_for("command pin")
+        wait_for_command(ui, "pin")
     };
     ui.click_widget(NOTE_TITLE)?;
     run_pin(ui)?;
@@ -447,7 +423,7 @@ fn run_command_with_one_press(ui: &mut UiSession, look: &Look) -> Result<(), Str
     };
     ui.move_to(layout.note_item(NoteItem::Open).center())?;
     ui.release(MouseButton::Left)?;
-    ui.wait_for("command open")
+    wait_for_command(ui, "open")
 }
 
 fn check_disabled_title(ui: &mut UiSession, look: &Look) -> Result<(), String> {
@@ -525,7 +501,7 @@ fn click_without_move_on_item_from_keys(ui: &mut UiSession, look: &Look) -> Resu
         check_item(screen, open, ItemState::Current)
     })?;
     ui.click(MouseButton::Left)?;
-    ui.wait_for("command open")?;
+    wait_for_command(ui, "open")?;
     ui.wait_for("note focus=true")
 }
 
@@ -546,7 +522,7 @@ fn open_submenu_left_of_menu_at_screen_edge(ui: &mut UiSession, look: &Look) -> 
         check_current_garden(screen, move_to, garden)
     })?;
     ui.click(MouseButton::Left)?;
-    ui.wait_for("command move-garden")?;
+    wait_for_command(ui, "move-garden")?;
 
     let picture = ui.widget("picture")?;
     let position = (picture.x_end() - 30, picture.y_end() - 10);
@@ -585,7 +561,7 @@ fn open_submenu_left_of_menu_at_screen_edge(ui: &mut UiSession, look: &Look) -> 
         )
     })?;
     ui.release(MouseButton::Left)?;
-    ui.wait_for("command delete-picture")?;
+    wait_for_command(ui, "delete-picture")?;
     ui.key("f9")
 }
 

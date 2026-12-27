@@ -1,7 +1,7 @@
 use muffin_theme::{Base, Role};
 use popup_steps::{
-    SCREEN, check_absent, check_menu, color, menu_at, open_menu, place_line, press_key, type_text,
-    wait_for_all, wait_for_window,
+    check_menu, close_with_esc, menu_below, menu_right_of, open_menu, popup_line,
+    type_a_into_ready_window, type_text,
 };
 use test_look::{Look, Screen};
 use test_support::host_env;
@@ -74,7 +74,7 @@ fn esc_closes_one_level_of_the_menus_and_a_press_outside_closes_all() {
             check_menu(&probe, child)?;
 
             let line_count = ui.transcript().len();
-            press_key(ui, "esc", &["child: closed by Esc"])?;
+            close_with_esc(ui, "child")?;
             type_text(ui, "menu", "", "c")?;
             check_absent(ui, line_count, "menu: closed")?;
             let image = ui.shot("popups-child-closed")?;
@@ -82,7 +82,7 @@ fn esc_closes_one_level_of_the_menus_and_a_press_outside_closes_all() {
             check_menu(&probe, menu)?;
             probe.fill(child, color(Role::Accent, Focus::Focused))?;
 
-            press_key(ui, "esc", &["menu: closed by Esc"])?;
+            close_with_esc(ui, "menu")?;
             type_text(ui, "window", "a", "d")?;
 
             open_menu(ui, "title", menu)?;

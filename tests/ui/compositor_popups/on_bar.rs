@@ -1,7 +1,7 @@
 use muffin_theme::{Base, Focus, Role};
 use popup_steps::{
-    SCREEN, below, check_menu, color, length, menu_at, open_menu, place_line, press_key, type_text,
-    wait_for_all, wait_for_window, window_in,
+    SCREEN, below, check_menu, close_with_esc, color, length, menu_at, open_menu, place_line,
+    press_key, type_text, wait_for_all, wait_for_window, window_in,
 };
 use test_look::{Look, Screen};
 use test_support::host_env;
@@ -44,7 +44,7 @@ fn the_menu_of_a_bar_gives_the_keyboard_back_to_the_window() {
             check_menu(&probe, menu)?;
             // The menu bar is a system overlay, so the window has the gray look.
             probe.fill(below(menu, window), color(Role::Accent, Focus::Unfocused))?;
-            press_key(ui, "esc", &["menu: closed by Esc"])?;
+            close_with_esc(ui, "menu")?;
             type_text(ui, "window", "a", "c")?;
 
             open_menu(ui, "bar", "status", menu)?;

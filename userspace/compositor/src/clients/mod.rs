@@ -687,6 +687,9 @@ impl Clients {
         opened.close(screen, self.is_probing)?;
         self.layers.remove(id);
         let mut popups = self.popups.close(id);
+        if popups.contains(&id) {
+            println!("compositor: popup closed");
+        }
         popups.retain(|&popup| popup != id);
         self.tell_seat_closed([id]);
         self.finish_popup_close(popups, screen);
