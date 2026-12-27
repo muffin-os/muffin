@@ -12,12 +12,11 @@ The base decisions are:
 
 egui 0.37.0 builds for `//platforms:x86_64-unknown-muffin` and shows interactive windows in the compositor. The shell (`userspace/shell`) uses egui for its UI. The demo `userspace/egui-demo` is on the main disk, but no service starts it.
 
-The egui code is in the crate `userspace/libs/egui_muffin`. The crate has a window part, an input part and a painter part. The painter draws with virgl primitives in `gfx`. Each app reads input directly from `/dev/input/eventN`, because the compositor does not forward input.
+The egui code is in the crate `userspace/libs/egui_muffin`. The crate has a window part, an input part and a painter part. The painter draws with virgl primitives in `gfx`. The compositor reads the input devices and sends each event to one window. An app gets its events from the compositor socket and does not open `/dev/input/eventN`.
 
 ```mermaid
 flowchart LR
     app["egui app (shell, egui-demo)"] --> window
-    app --> input
     app --> painter
     subgraph egui_muffin["userspace/libs/egui_muffin"]
         window["window"]
@@ -27,12 +26,14 @@ flowchart LR
     painter --> gfx["gfx virtio backend"]
     window --> gfx
     gfx --> render0["/dev/render0"]
-    window --> sock["compositor socket /var/run/compositor.sock"]
-    sock --> comp["compositor"]
+    window -- "requests" --> sock["compositor socket /var/run/compositor.sock"]
+    sock -- "events" --> window
+    window -- "seat events" --> input
+    sock <--> comp["compositor"]
     render0 -. "shared window texture" .-> comp
     comp --> gpu0["/dev/gpu0"]
     evdev["/dev/input/eventN"] --> libinput["userspace/libs/input"]
-    libinput --> input
+    libinput --> comp
 ```
 
 The frame flow is as follows:
@@ -41,7 +42,7 @@ The frame flow is as follows:
 2. The window imports the fd on its own `/dev/render0` device with `import_texture_fd`.
 3. The painter draws the egui meshes into the window texture through virgl (`userspace/libs/egui_muffin/src/painter.rs`).
 4. `Window::present` sends `Damage` and `Finish{fence}`. The compositor draws the changed part of the screen again from all its surfaces. It responds after the frame is on the screen.
-5. The `Finish` round trip sets the rate of the frames. The app waits for input or for the egui repaint time and uses no CPU when it is idle (`app.rs`).
+5. The `Finish` round trip sets the rate of the frames. The app waits for an event of the compositor or for the egui repaint time and uses no CPU when it is idle (`app.rs`).
 
 ## 2. Tests and results
 
@@ -55,11 +56,15 @@ The frame flow is as follows:
 | `//tests:shell` | QEMU | The egui shell runs commands that the test types, shows the output and powers off with `poweroff`. The test also takes a VNC screenshot. |
 | `//userspace/libs/gfx:test`, `//userspace/libs/gfx:doc_test` | host | It checks the dword layout of each virgl command. |
 | `//kernel/abi:test` | host | It checks the `IoctlRequest::ALL` round trip, which includes `GpuRelease`. |
-| `//userspace/libs/egui_muffin:test` | host | It checks the input mapping (with Esc and the frame end at Enter) and the mesh conversions. |
+| `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends) and the mesh conversions. |
 | `//userspace/shell:core_test` | host | It checks the shell command parser, the path resolution and `tree`. |
 | `//tests/support:test` | host | It checks the CRC-32 of the VNC PNG encoder. |
 | `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows that overlap. It checks each pixel of the screen after a client ends and after a client destroys its window. |
 | `//tests/ui/compositor_scene:composition` | QEMU | It draws a scene with layers and an opacity on `/dev/render0` and checks pixels of the picture. |
+| `//tests/ui/compositor_input:compositor_input` | QEMU | It has two egui windows that cross. It checks that text goes only to the focused window, that a press moves the focus, and that pointer positions are relative to the window. It also checks `Super`, a drag out of the window, `ConfigChanged`, and the focus after a window closes. |
+| `//tests/ui/compositor_input:unread_events` | QEMU | A client that does not read its events does not stop the other clients. The compositor ends its connection. |
+| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus, and the keys that are down. |
+| `//userspace/libs/compositor-protocol:test` | host | It checks the message frames and the sequence of the events around a response. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
 
 Both `gfx_egui_probe` and `egui_smoke` are permanent tests. The probe is the only check of the virgl commands against the host. `egui_smoke` is the smallest check that egui builds and runs.
@@ -170,21 +175,21 @@ A second `release` of the same resource returns `Err(Device(EINVAL))`. A `transf
 
 #### API
 
-The API is `App::open(w, h)`, `App::open_for_screen(size)` and `App::next_frame(ui)`.
+The API is `App::open(w, h)`, `App::open_for_screen(size)` and `App::next_frame(ui)`. `App::close_requested()` tells that the user wants to close the window. No part of the compositor sends this event yet. `App::take_config_changed()` tells that a program sent `NotifyConfigChanged` after it stored settings or a theme.
 
 #### Files
 
 The files in `userspace/libs/egui_muffin/src` are as follows:
 
-- `window.rs` has `Window::open` and `present(fence)`. `present` sends a full-window `Damage` and `Finish{fence}`.
-- `source.rs` has `InputSource`. `InputSource` opens `InputDevices::open_all()` and starts the threads `input-fill` and `input-forward`. The `InputBuffer` holds 256 events.
-- `input.rs` has `InputMapper`. `InputMapper` maps libinput events to `egui::Event`. The pointer uses `compositor_cursor::Pointer` with the same start and clamp as the compositor. It tracks Ctrl and Alt and stops `Text` while the user holds them. Ctrl+C/X/V give `Copy`, `Cut` and `Paste` with an in-process clipboard. Esc maps to `Key::Escape` and gives no text.
+- `window.rs` has `Window::open`, `present(fence)` and `wait_events(deadline)`. `present` sends a full-window `Damage` and `Finish{fence}`. An event that arrives before the response stays in the `Connection` of `compositor_protocol` until the next `wait_events`.
+- `input.rs` has `InputMapper`. `InputMapper` maps the seat events of the compositor to `egui::Event`. The compositor gives the text of a key and the modifier keys. Ctrl+C/X/V give `Copy`, `Cut` and `Paste` with an in-process clipboard. Esc maps to `Key::Escape` and gives no text.
 - `mesh.rs` has the vertex layout, the RGBA to `0xAARRGGBB` conversion and the clip rectangle to scissor conversion.
 - `painter.rs` has `Painter` with `MAX_TEXTURE_SIDE = 2048`. For each frame, it uploads the texture deltas. It packs all meshes into one vertex buffer and one `u32` index buffer. It records one `submit` with one `draw_indexed` for each mesh. Then it drains `textures_delta.free`, and the drop releases the GPU resources.
-- `app.rs` has `next_frame`. `next_frame` waits until `repaint_at` or the next input, builds `RawInput`, runs the UI, tessellates, draws and presents.
-#### Frame end at Enter
+- `app.rs` has `next_frame`. `next_frame` waits until `repaint_at` or the next event, sets the focus state of egui from `Focus`, builds `RawInput`, runs the UI, tessellates, draws and presents.
 
-A frame ends after the first Enter press. The other events go into the next frame without a wait. The doc of `frame_end` in `input.rs` gives the reason.
+#### Frame end at Enter and at the loss of the focus
+
+A frame ends after the first Enter press and before the window loses the focus. The other events go into the next frame without a wait. The comments in `frame_end` in `input.rs` give the reasons.
 
 #### egui 0.37 API facts
 
@@ -196,16 +201,16 @@ After the start animations, the app waits without a limit. Continuous frames com
 
 #### Limits
 
-- The muffin sysroot has no `test` crate, so the window, the source and the painter have no unit tests. Only the QEMU tests cover them.
-- `InputBuffer` drops the oldest events on overflow. A lost button-release event can keep a button in the pressed state.
+- The muffin sysroot has no `test` crate, so the window and the painter have no unit tests. Only the QEMU tests cover them.
+- The `InputBuffer` of the compositor holds 1024 events and drops the oldest events on overflow. A lost release can keep a key or a button in the pressed state.
 
 ### 3.4 The shell
 
-`userspace/shell` uses `egui_muffin`. The window has 60% of the screen size and is in the center of the screen. A bottom panel holds the prompt and a single-line `TextEdit` that always has the focus. A scroll area above it shows the output, with a maximum of 1000 lines. The host-testable core is in `userspace/shell/src/core`.
+`userspace/shell` uses `egui_muffin`. The window has 60% of the screen size and is in the center of the screen. A bottom panel holds the prompt and a single-line `TextEdit` that always has the focus in the window. The shell gets keys only while its window has the focus. A scroll area above it shows the output, with a maximum of 1000 lines. The host-testable core is in `userspace/shell/src/core`.
 
 ### 3.5 `egui-demo`
 
-`userspace/egui-demo` shows a 640x480 window. The window has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change and the frame times. `//muffinos:disk` contains `bin/egui-demo`, but no service starts it, because the demo and the shell get the same keys.
+`userspace/egui-demo` shows a 640x480 window. The window has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change (with the window focus) and the frame times. `//muffinos:disk` contains `bin/egui-demo`, but no service starts it.
 
 ### 3.6 VNC screenshot helper
 
@@ -241,7 +246,19 @@ The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 1
 
 ### 4.2 Compositor input routing and keyboard focus
 
-The compositor does not forward input, and no focus model exists. Each client reads `/dev/input/eventN` itself and gets every key, so the shell and an egui app on the same screen get the same keys. The fix is a compositor → client event stream with window-relative coordinates and focus. This is a protocol change. It also fixes problem 4.4, and `egui_muffin` then does not need `source.rs`.
+The compositor sends each input event to one window. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
+
+- A pointer event goes to the top window below the cursor. Its position is relative to the window. While a button is down, the pointer stays with the window of the press.
+- A press gives the focus to the window. The same press also goes to the content.
+- A key event goes only to the focused window. A key together with `Super` goes to no window.
+- The first window gets the focus when it opens. When the focused window closes, the top window gets the focus.
+- A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
+
+These parts are still open:
+
+- The compositor does not show which window has the focus.
+- A press does not move a window above the other windows.
+- The main disk starts `compositor-demo` and the shell at the same time. When the window of the demo opens first, the shell gets keys only after a press in its window.
 
 ### 4.3 Fixed window size and no resize
 
@@ -249,7 +266,7 @@ The protocol has no resize or move message.
 
 ### 4.4 Pointer drift
 
-The client copies the compositor pointer model. If the mouse moves before the client opens `/dev/input`, the two positions are different. The tests inject only after `ready` and first move to (0,0).
+This problem no longer exists. The compositor has the only pointer model and sends window-relative positions, so a client cannot have a different position. The pointer cannot leave the screen. Because of this, the tests first move the pointer into a corner of the screen. After this move, they know its position.
 
 ### 4.5 Full-window damage
 
@@ -257,7 +274,7 @@ The client copies the compositor pointer model. If the mouse moves before the cl
 
 ### 4.6 US keymap only and no IME
 
-`libinput::Keyboard` tracks only Shift and Caps Lock for the US layout. There is no keypad, no F13-F35, no AltGr, no compose and no IME.
+`libinput::Keyboard` has only the US layout. It tracks Shift, Ctrl, Alt, Super and Caps Lock, but only Shift and Caps Lock change the character of a key. There is no keypad, no F13-F35, no AltGr, no compose and no IME.
 
 ### 4.7 `pixels_per_point` = 1
 
