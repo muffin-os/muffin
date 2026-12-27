@@ -17,6 +17,20 @@ _QUIET_FN = """quiet() {
   fi
 }"""
 
+_COMPILATION_MODE = "//command_line_option:compilation_mode"
+
+def _compilation_mode_of_files_impl(settings, attr):
+    return {_COMPILATION_MODE: "opt" if attr.optimized else settings[_COMPILATION_MODE]}
+
+# With its debug information, a fastbuild egui program is about 20 times as large
+# as its `opt` build. Thus a disk with such programs can use their `opt` build,
+# also when the rest of the build is fastbuild.
+_compilation_mode_of_files = transition(
+    implementation = _compilation_mode_of_files_impl,
+    inputs = [_COMPILATION_MODE],
+    outputs = [_COMPILATION_MODE],
+)
+
 def _single_file(target):
     files = target.files.to_list()
     if len(files) != 1:
@@ -101,12 +115,17 @@ ext2_image = rule(
         ),
         "files": attr.string_keyed_label_dict(
             allow_files = True,
+            cfg = _compilation_mode_of_files,
             doc = "Destination path inside the image to a single-file target. One target may fill several destinations.",
         ),
         # Not `size`: Bazel reserves that attribute name for test targets.
         "image_size": attr.string(
             default = "64M",
             doc = "Filesystem size passed to mke2fs.",
+        ),
+        "optimized": attr.bool(
+            default = False,
+            doc = "Whether each target of `files` has the compilation mode `opt`, also when the rest of the build has a different one.",
         ),
         "_mke2fs": attr.label(
             allow_single_file = True,
