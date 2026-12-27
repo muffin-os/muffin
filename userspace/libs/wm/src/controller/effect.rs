@@ -20,13 +20,11 @@ pub enum Effect {
     /// Shows a new window that an application opened by itself. If a different
     /// window hides the new window at first, it later gets [`Effect::Show`].
     FadeIn(WindowId),
-    /// Tells which window covers the full screen. The compositor hides the menu
-    /// bar while there is such a window.
+    /// The window covers the full screen, also the menu bar. With `None`, no
+    /// window does so.
     FullScreen(Option<WindowId>),
     /// With `None`, no window gets the keys.
     Focus(Option<WindowId>),
-    /// With `None`, the element below the pointer selects the shape.
-    Cursor(Option<CursorShape>),
     /// The place that the dragged window gets after the release. With `None`, a
     /// release does not move a window.
     DropOutline(Option<Rect>),

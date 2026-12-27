@@ -8,12 +8,12 @@ fn number(number: u8) -> WorkspaceNumber {
     WorkspaceNumber::new(number).unwrap()
 }
 
-fn empty() -> Workspaces {
+fn without_windows() -> Workspaces {
     Workspaces::new(DISPLAY, TilingLayout::Dwindle, GEOMETRY)
 }
 
 fn with_windows_of_user(windows: &[WindowId]) -> Workspaces {
-    let mut workspaces = empty();
+    let mut workspaces = without_windows();
     for &window in windows {
         open_by_user(&mut workspaces, window);
     }
@@ -587,44 +587,43 @@ fn full_screen_ends_when_the_window_loses_the_focus_of_its_workspace() {
         Workspaces::toggle_fill,
     ];
     for operation in operations {
-        let mut workspaces = with_windows(&[A, B]);
+        let mut workspaces = with_windows_of_user(&[A, B]);
         workspaces.set_full_screen(B, true).unwrap();
-        assert_eq!(workspaces.active().full_screen_window(), Some(B));
+        assert_eq!(full_screen_window(&workspaces), Some(B));
 
         operation(&mut workspaces);
 
-        for (_, workspace) in workspaces.numbered_workspaces() {
-            assert_eq!(workspace.full_screen_window(), None, "{workspace:?}");
-            assert_eq!(workspace.layout.filled_window(), None, "{workspace:?}");
+        for workspace in workspaces.workspaces_with_windows.values() {
+            assert!(!workspace.focus.hides_other_windows(), "{workspace:?}");
         }
     }
 }
 
 #[test]
 fn full_screen_continues_when_its_workspace_appears_again() {
-    let mut workspaces = with_windows(&[A, B]);
+    let mut workspaces = with_windows_of_user(&[A, B]);
     workspaces.set_full_screen(B, true).unwrap();
 
-    open_by_application(&mut workspaces, C, gallery());
+    open_by_application(&mut workspaces, C, "gallery");
     workspaces.go_to(number(2));
-    assert_eq!(workspaces.active().full_screen_window(), None);
+    assert_eq!(full_screen_window(&workspaces), None);
     workspaces.close_window(A).unwrap();
     workspaces.go_to(number(1));
 
-    assert_eq!(workspaces.active().full_screen_window(), Some(B));
+    assert_eq!(full_screen_window(&workspaces), Some(B));
 }
 
 #[test]
 fn full_screen_needs_the_focus_of_the_workspace() {
-    let mut workspaces = with_windows(&[A, B]);
+    let mut workspaces = with_windows_of_user(&[A, B]);
 
     workspaces.set_full_screen(A, true).unwrap();
-    assert_eq!(workspaces.active().full_screen_window(), None);
+    assert_eq!(full_screen_window(&workspaces), None);
 
     workspaces.go_to(number(2));
     workspaces.set_full_screen(B, true).unwrap();
     workspaces.go_to(number(1));
-    assert_eq!(workspaces.active().full_screen_window(), Some(B));
+    assert_eq!(full_screen_window(&workspaces), Some(B));
     assert_eq!(
         workspaces.set_full_screen(C, true),
         Err(LayoutError::UnknownWindow(C))
@@ -662,38 +661,19 @@ fn new_geometry_and_new_tiling_change_each_workspace() {
 
 #[test]
 fn workspaces_are_on_their_display() {
-    assert_eq!(empty().display(), DISPLAY);
+    assert_eq!(without_windows().display(), DISPLAY);
 }
 
-/// Examines the invariants of `workspaces` now and after each operation of each
-/// sequence of `depth` operations on the workspaces 1 and 2:
-///
-/// - Each window of `open_windows` is on exactly one workspace.
-/// - Each workspace with a window has one of its windows as the focused window.
-/// - Only the focused window can fill a workspace.
-/// - A workspace without a window is not in full screen.
-/// - Each attention mark is on a window of its workspace.
-/// - Each hidden workspace has a window.
-///
-/// `open_windows` is in the order of the ids.
-fn assert_invariants_hold(workspaces: &Workspaces, open_windows: &[WindowId], depth: u32) {
+fn assert_invariants_after_each_sequence(
+    workspaces: &Workspaces,
+    open_windows: &[WindowId],
+    operation_count: u32,
+) {
     let mut all_windows = Vec::new();
     for workspace in workspaces.workspaces_with_windows.values() {
         let windows = workspace.layout.windows();
-        match workspace.focused {
-            Some(focused) => assert!(windows.contains(&focused), "{workspace:?}"),
-            None => {
-                assert_eq!(windows, [], "{workspace:?}");
-                assert!(!workspace.is_full_screen, "{workspace:?}");
-            }
-        }
-        if let Some(filled) = workspace.layout.filled_window() {
-            assert_eq!(workspace.focused, Some(filled), "{workspace:?}");
-        }
-        if let Some(filled) = workspace.layout.filled_window() {
-            assert_eq!(workspace.focused, Some(filled), "{workspace:?}");
-        }
-        for marked in &workspace.attention {
+        assert!(windows.contains(&workspace.focus.window), "{workspace:?}");
+        for marked in &workspace.windows_with_attention {
             assert!(windows.contains(marked), "{workspace:?}");
         }
         all_windows.extend(windows);

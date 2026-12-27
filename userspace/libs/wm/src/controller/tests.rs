@@ -10,7 +10,10 @@ use crate::workspace::{
     WorkspaceCell,
 };
 
-const WORK_AREA: Rect = rect(0, 28, 1280, 772);
+const SCREEN: Screen = Screen {
+    bounds: rect(0, 0, 1280, 800),
+    work_area: GEOMETRY.work_area,
+};
 
 const FULL: Rect = rect(4, 32, 1272, 764);
 const LEFT: Rect = rect(4, 32, 634, 764);
@@ -61,6 +64,7 @@ impl FakeCompositor {
         let controller = Controller::new(DisplayId(0), SCREEN, settings);
         FakeCompositor {
             windows: HashMap::new(),
+            full_screen: None,
             focused: None,
             drop_outline: None,
             snapshot: controller.snapshot().clone(),
@@ -101,6 +105,10 @@ impl FakeCompositor {
                     assert!(!window.is_visible);
                     window.is_visible = true;
                 }
+                Effect::FullScreen(window) => {
+                    assert_ne!(self.full_screen, *window);
+                    self.full_screen = *window;
+                }
                 Effect::Focus(window) => {
                     assert_ne!(self.focused, *window);
                     self.focused = *window;
@@ -126,8 +134,16 @@ impl FakeCompositor {
 
     #[track_caller]
     fn assert_shows_the_model(&self) {
-        let active = self.controller.workspaces.active();
-        let mut expected = active.layout().tiles();
+        let workspaces = &self.controller.workspaces;
+        let focus = workspaces.focus();
+        assert_eq!(self.focused, focus.map(Focus::window));
+        assert_eq!(self.full_screen, focus.and_then(Focus::full_screen_window));
+        let mut expected: Vec<_> = workspaces
+            .placed_windows(self.controller.screen.bounds)
+            .into_iter()
+            .filter(|window| window.is_visible)
+            .map(|window| window.tile)
+            .collect();
         expected.sort_unstable_by_key(|tile| tile.window.0);
         assert_eq!(self.visible_tiles_by_id(), expected);
         assert!(
@@ -179,6 +195,14 @@ impl FakeCompositor {
     fn close(&mut self, window: WindowId) -> Vec<Effect> {
         let effects = self.controller.close_window(window).unwrap();
         self.windows.remove(&window);
+        self.apply(effects)
+    }
+
+    fn set_full_screen(&mut self, window: WindowId, is_full_screen: bool) -> Vec<Effect> {
+        let effects = self
+            .controller
+            .set_full_screen(window, is_full_screen)
+            .unwrap();
         self.apply(effects)
     }
 
@@ -901,7 +925,10 @@ fn new_work_area_and_new_settings_place_each_window() {
     let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
     compositor.run(move_to(2));
 
-    let effects = compositor.controller.set_work_area(rect(0, 0, 1280, 800));
+    let screen = Screen {
+        work_area: SCREEN.bounds,
+        ..SCREEN
+    };
     assert_eq!(
         compositor.set_screen(screen),
         [
@@ -928,8 +955,183 @@ fn new_work_area_and_new_settings_place_each_window() {
 }
 
 #[test]
+fn windows_get_their_places_in_the_order_of_the_workspaces() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A]);
+    compositor.run(go_to(2));
+    compositor.open(B);
+
+    let screen = Screen {
+        work_area: SCREEN.bounds,
+        ..SCREEN
+    };
+    let full = rect(4, 4, 1272, 792);
+    assert_eq!(
+        compositor.set_screen(screen),
+        [place(A, full), place(B, full)]
+    );
+}
+
+#[test]
+fn window_in_full_screen_covers_the_menu_bar() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(
+        compositor.set_full_screen(B, true),
+        [
+            Effect::Hide(A),
+            place(B, SCREEN.bounds),
+            Effect::FullScreen(Some(B))
+        ]
+    );
+    assert_eq!(
+        compositor.run(go_to(2)),
+        [
+            Effect::Hide(B),
+            Effect::FullScreen(None),
+            Effect::Focus(None)
+        ]
+    );
+    compositor.run(go_to(1));
+    assert_eq!(
+        compositor.run(focus(Direction::Left)),
+        [
+            place(B, RIGHT),
+            Effect::Show(A),
+            Effect::FullScreen(None),
+            Effect::Focus(Some(A))
+        ]
+    );
+}
+
+#[test]
+fn fill_action_ends_the_full_screen() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.set_full_screen(B, true);
+
+    assert_eq!(
+        compositor.run(Action::FillWorkspace),
+        [place(B, RIGHT), Effect::Show(A), Effect::FullScreen(None)]
+    );
+}
+
+#[test]
+fn fill_action_in_full_screen_keeps_the_fill_state() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.run(Action::FillWorkspace);
+    compositor.set_full_screen(B, true);
+
+    assert_eq!(
+        compositor.run(Action::FillWorkspace),
+        [place(B, FULL), Effect::FullScreen(None)]
+    );
+    assert_eq!(compositor.visible_windows(), [B]);
+}
+
+#[test]
+fn window_in_full_screen_gets_the_size_of_a_new_screen() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.set_full_screen(B, true);
+
+    let screen = Screen {
+        bounds: rect(0, 0, 1920, 1080),
+        work_area: rect(0, 28, 1920, 1052),
+    };
+    assert_eq!(
+        compositor.set_screen(screen),
+        [
+            place(A, rect(4, 32, 954, 1044)),
+            place(B, rect(0, 0, 1920, 1080)),
+        ]
+    );
+}
+
+#[test]
+fn window_in_full_screen_hides_a_window_that_opens_by_itself() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A]);
+    compositor.set_full_screen(A, true);
+
+    assert_eq!(
+        compositor.open_by_application(B, "gallery"),
+        [place(B, RIGHT)]
+    );
+    assert_eq!(
+        compositor.set_full_screen(A, false),
+        [place(A, LEFT), Effect::Show(B), Effect::FullScreen(None)]
+    );
+}
+
+#[test]
+fn window_in_full_screen_takes_the_pointer_and_the_keys() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.set_settings(FOCUS_BY_POINTER);
+    compositor.set_full_screen(B, true);
+
+    let (column_of_a, column_of_hidden_gap) = (100, 640);
+    assert_eq!(compositor.move_pointer(column_of_a, 100), []);
+    assert_eq!(compositor.move_pointer(column_of_hidden_gap, 100), []);
+    assert_eq!(compositor.press_gap(column_of_hidden_gap, 100), None);
+    compositor.run(Action::ResizeWindow);
+    assert_eq!(compositor.press(NamedKey::Left), None);
+}
+
+#[test]
+fn dragged_window_stays_after_its_outline_goes_away() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.drag_window(B, 1000, 40);
+    compositor.move_pointer(100, 500);
+    assert!(compositor.drop_outline.is_some());
+
+    compositor.set_full_screen(B, true);
+    assert_eq!(compositor.drop_outline, None);
+    compositor.release();
+    compositor.set_full_screen(B, false);
+
+    assert_eq!(compositor.bounds(A), LEFT);
+    assert_eq!(compositor.bounds(B), RIGHT);
+}
+
+fn assert_each_sequence_shows_the_model(compositor: &FakeCompositor, input_count: u32) {
+    if input_count == 0 {
+        return;
+    }
+    let assert_after = |input: &dyn Fn(&mut FakeCompositor)| {
+        let mut compositor = compositor.clone();
+        input(&mut compositor);
+        assert_each_sequence_shows_the_model(&compositor, input_count - 1);
+    };
+    let unused_id = WindowId(u64::from(input_count) + 10);
+    assert_after(&|c| drop(c.open(unused_id)));
+    assert_after(&|c| drop(c.open_by_application(unused_id, "gallery")));
+    for action in [
+        focus(Direction::Left),
+        Action::MoveWindow(Direction::Up),
+        Action::FillWorkspace,
+        Action::ResizeWindow,
+        go_to(2),
+        move_to(2),
+        Action::GoToPreviousWorkspace,
+    ] {
+        assert_after(&|c| drop(c.run(action)));
+    }
+    if let Some(focused) = compositor.focused {
+        assert_after(&|c| drop(c.close(focused)));
+        assert_after(&|c| drop(c.set_full_screen(focused, true)));
+        assert_after(&|c| drop(c.drag_window(focused, 100, 40)));
+    }
+    assert_after(&|c| drop(c.press(NamedKey::Left)));
+    assert_after(&|c| drop(c.press_gap(640, 100)));
+    assert_after(&|c| drop(c.move_pointer(1000, 500)));
+    assert_after(&|c| drop(c.release()));
+}
+
+#[test]
+fn effects_of_each_sequence_of_inputs_show_the_model() {
+    assert_each_sequence_shows_the_model(&FakeCompositor::with_windows_of_user(&[A, B]), 4);
+}
+
+#[test]
 fn action_that_is_not_for_a_window_or_a_workspace_changes_nothing() {
-    let mut controller = Controller::new(DisplayId(0), WORK_AREA, SETTINGS);
+    let mut controller = Controller::new(DisplayId(0), SCREEN, SETTINGS);
 
     for action in Action::all() {
         let is_window_management = matches!(
@@ -946,12 +1148,13 @@ fn action_that_is_not_for_a_window_or_a_workspace_changes_nothing() {
 
 #[test]
 fn unknown_window_is_an_error() {
-    let mut controller = Controller::new(DisplayId(0), WORK_AREA, SETTINGS);
+    let mut controller = Controller::new(DisplayId(0), SCREEN, SETTINGS);
     let error = Err(LayoutError::UnknownWindow(D));
 
     assert_eq!(controller.close_window(D), error);
     assert_eq!(controller.focus_window(D), error);
     assert_eq!(controller.set_title(D, String::new()), error);
+    assert_eq!(controller.set_full_screen(D, true), error);
     assert_eq!(controller.drag_window(D, Point { x: 0, y: 0 }), error);
     assert_eq!(controller.double_press_title_bar(D), error);
 

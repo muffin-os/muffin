@@ -75,17 +75,10 @@ pub(crate) struct PlacedWindow {
     pub(crate) is_visible: bool,
 }
 
-/// The windows of one workspace.
-#[derive(Debug, Clone)]
-pub struct Workspace {
-    display: DisplayId,
-    /// Only the focused window can fill the workspace. Thus a hidden window
-    /// never gets the keys.
-    layout: Layout,
-    /// A window of `layout`. `None` only if `layout` has no window.
-    focused: Option<WindowId>,
-    /// The focused window covers the full screen. `false` if no window has the
-    /// focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Focus {
+    window: WindowId,
+    fills_workspace: bool,
     is_full_screen: bool,
 }
 
@@ -163,37 +156,13 @@ struct Workspace {
 impl Workspace {
     fn new(tiling: TilingLayout, geometry: Geometry, first_window: WindowId) -> Workspace {
         Workspace {
-            layout,
-            focused: None,
-            attention: HashSet::new(),
+            layout: Layout::new(tiling, geometry, first_window),
+            focus: Focus::on(first_window),
+            windows_with_attention: HashSet::new(),
         }
     }
 
-    /// The display on which the workspace started. The workspace stays on that
-    /// display.
-    pub fn display(&self) -> DisplayId {
-        self.display
-    }
-
-    pub fn layout(&self) -> &Layout {
-        &self.layout
-    }
-
-    /// The window that has the focus while the workspace is on the screen.
-    /// `None` only if the workspace has no window.
-    pub fn focused_window(&self) -> Option<WindowId> {
-        self.focused
-    }
-
-    fn has_windows(&self) -> bool {
-        self.focused.is_some()
-    }
-
-    pub(crate) fn contains(&self, window: WindowId) -> bool {
-        self.layout.windows().contains(&window)
-    }
-
-    fn cell(&self, number: WorkspaceNumber, is_active: bool) -> WorkspaceCell {
+    fn cell(&self, number: WorkspaceNumber) -> WorkspaceCell {
         WorkspaceCell {
             number,
             windows: self.layout.windows(),
@@ -272,16 +241,11 @@ impl Workspace {
                 self.windows_with_attention.remove(&successor);
             }
         }
-        self.focused = successor;
-        Ok(successor)
+        Ok(())
     }
 
-    /// Gives the focus to `window`, a window of this workspace. In the fill
-    /// state, `window` then fills the workspace.
-    fn focus(&mut self, window: WindowId) {
-        if self.focused != Some(window) {
-            self.is_full_screen = false;
-        }
+    fn focus_window(&mut self, window: WindowId) {
+        self.focus.move_to(window);
         self.windows_with_attention.remove(&window);
     }
 
@@ -553,18 +517,21 @@ impl Workspaces {
         window: WindowId,
         is_full_screen: bool,
     ) -> Result<(), LayoutError> {
-        let workspace = self
-            .workspaces_with_windows
-            .values_mut()
-            .find(|workspace| workspace.layout.contains(window))
-            .ok_or(LayoutError::UnknownWindow(window))?;
+        let (_, workspace) = self.workspace_of(window)?;
         workspace.focus.set_full_screen(window, is_full_screen);
         Ok(())
     }
 
+    pub fn end_full_screen(&mut self) {
+        if let Some(workspace) = self.active_mut() {
+            workspace.focus.is_full_screen = false;
+        }
+    }
+
     /// Ends the full screen of the focused window. If that window is not in full
     /// screen, this method makes it fill the active workspace or ends that
-    /// state.
+    /// state. The state also ends when a window comes to the workspace or when
+    /// the focused window leaves it.
     pub fn toggle_fill(&mut self) {
         if let Some(workspace) = self.active_mut() {
             workspace.focus.toggle_fill();
@@ -629,41 +596,6 @@ impl Workspaces {
         let active_number = self.active_number;
         let (number, workspace) = self.workspace_of(window)?;
         match workspace.remove(window, number == active_number) {
-            Err(LayoutError::OnlyWindow(_)) => {
-                self.workspaces_with_windows.remove(&number);
-                Ok(())
-            }
-            result => result,
-        }
-    }
-
-    fn insert_with_attention(
-        &mut self,
-        window: WindowId,
-        application: &ApplicationId,
-    ) -> Result<(), LayoutError> {
-        match self.workspaces_with_windows.entry(self.active_number) {
-            Entry::Occupied(mut entry) => {
-                let descriptions = &self.descriptions;
-                entry.get_mut().insert_with_attention(window, |other| {
-                    descriptions[other].application == *application
-                })
-            }
-            Entry::Vacant(entry) => {
-                let workspace = entry.insert(Workspace::new(self.tiling, self.geometry, window));
-                workspace.windows_with_attention.insert(window);
-                Ok(())
-            }
-        }
-    }
-
-    fn remove(&mut self, number: WorkspaceNumber, window: WindowId) -> Result<(), LayoutError> {
-        let is_active = number == self.active_number;
-        let workspace = self
-            .workspaces_with_windows
-            .get_mut(&number)
-            .ok_or(LayoutError::UnknownWindow(window))?;
-        match workspace.remove(window, is_active) {
             Err(LayoutError::OnlyWindow(_)) => {
                 self.workspaces_with_windows.remove(&number);
                 Ok(())

@@ -6,18 +6,23 @@
 //!
 //! ```
 //! use muffin_settings::{Action, FocusMode, TilingLayout};
-//! use muffin_wm::controller::{Controller, Effect, NewWindow, WindowSettings};
-//! use muffin_wm::layout::{Rect, WindowId};
-//! use muffin_wm::workspace::{ApplicationId, DisplayId, OpenedBy};
+//! use muffin_wm::controller::{Controller, Effect, Screen, WindowSettings};
+//! use muffin_wm::layout::{Rect, Spacing, WindowId};
+//! use muffin_wm::workspace::{
+//!     ApplicationId, DisplayId, NewWindow, OpenedBy, WindowDescription,
+//! };
 //!
-//! let work_area = Rect { x: 0, y: 28, width: 1280, height: 772 };
+//! let screen = Screen {
+//!     bounds: Rect { x: 0, y: 0, width: 1280, height: 800 },
+//!     work_area: Rect { x: 0, y: 28, width: 1280, height: 772 },
+//! };
 //! let settings = WindowSettings {
 //!     tiling: TilingLayout::Dwindle,
 //!     focus_mode: FocusMode::Press,
 //!     spacing: Spacing { gap: 4, border: 2 },
 //!     scale: 1.0,
 //! };
-//! let mut controller = Controller::new(DisplayId(0), work_area, settings);
+//! let mut controller = Controller::new(DisplayId(0), screen, settings);
 //! let effects = controller.open_window(NewWindow {
 //!     id: WindowId(1),
 //!     description: WindowDescription {
@@ -47,14 +52,8 @@ use crate::workspace::{DisplayId, NewWindow, OpenedBy, Snapshot, Workspaces};
 
 const SIZE_STEP_PX_AT_SCALE_1: f32 = 16.0;
 
-/// The pixels that an arrow key moves an edge in the size change mode at a scale
-/// of 100 %.
-const SIZE_STEP: f32 = 16.0;
-
-/// The areas of the display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Screen {
-    /// The full screen.
     pub bounds: Rect,
     /// The part for windows and gaps. It is `bounds` without the menu bar, also
     /// while a window in full screen hides the menu bar.
@@ -105,7 +104,7 @@ enum Mode {
 /// [`LayoutError::UnknownWindow`] if the controller does not have that window.
 #[derive(Debug, Clone)]
 pub struct Controller {
-    work_area: Rect,
+    screen: Screen,
     settings: WindowSettings,
     workspaces: Workspaces,
     mode: Mode,
@@ -166,11 +165,26 @@ impl Controller {
         Ok(self.update())
     }
 
-    /// Changes the part of the screen for windows and gaps.
-    pub fn set_work_area(&mut self, work_area: Rect) -> Vec<Effect> {
-        self.work_area = work_area;
+    /// Takes the request of an application. [`Workspaces::set_full_screen`]
+    /// gives the rules.
+    pub fn set_full_screen(
+        &mut self,
+        window: WindowId,
+        is_full_screen: bool,
+    ) -> Result<Vec<Effect>, LayoutError> {
+        self.workspaces.set_full_screen(window, is_full_screen)?;
+        Ok(self.update())
+    }
+
+    pub fn end_full_screen(&mut self) -> Vec<Effect> {
+        self.workspaces.end_full_screen();
+        self.update()
+    }
+
+    pub fn set_screen(&mut self, screen: Screen) -> Vec<Effect> {
+        self.screen = screen;
         self.workspaces
-            .set_geometry(self.settings.geometry(work_area));
+            .set_geometry(self.settings.geometry(screen.work_area));
         self.update()
     }
 
@@ -403,15 +417,6 @@ impl Controller {
         }
     }
 
-    fn interrupt_mode(&mut self) {
-        if self.is_dragging() {
-            // The user still holds the button, and the next position of the pointer can come
-            // much later. The cursor must not keep the shape of a gap until then.
-            self.pointer = None;
-        }
-        self.mode = Mode::Idle;
-    }
-
     fn can_continue_mode(&self) -> bool {
         let layout = self.workspaces.tiled_layout();
         match self.mode {
@@ -443,73 +448,22 @@ impl Controller {
         self.shown.replace_pointer(next)
     }
 
-    /// The state that the screen must have now.
-    fn view(&self) -> View {
-        View {
-            windows: self.window_views(),
-            focused: self.workspaces.active().focused_window(),
-            pointer: self.pointer_view(),
-            snapshot: self.current_snapshot(),
-        }
-    }
-
     fn pointer_view(&self) -> PointerView {
-        let layout_and_point = self.tiled_layout().zip(self.pointer);
-        let split = match self.mode {
-            Mode::DragWindow { window } => {
-                let drop_outline =
-                    layout_and_point.and_then(|(layout, point)| layout.drop_outline(window, point));
-                let cursor = match drop_outline {
-                    Some(_) => CursorShape::Move,
-                    None => CursorShape::NotAllowed,
-                };
-                return PointerView {
-                    cursor: Some(cursor),
-                    drop_outline,
-                };
-            }
-            Mode::DragGap { split, .. } => Some(split),
-            Mode::Idle | Mode::ChangeSize { .. } => {
-                layout_and_point.and_then(|(layout, point)| layout.split_at(point))
-            }
-        };
-        PointerView {
-            cursor: split.map(|split| match split.axis() {
-                Axis::Horizontal => CursorShape::ResizeHorizontal,
-                Axis::Vertical => CursorShape::ResizeVertical,
-            }),
-            drop_outline: None,
-        }
-    }
-
-    fn window_views(&self) -> Vec<WindowView> {
-        let mut views = Vec::new();
-        for (number, workspace) in self.workspaces.numbered_workspaces() {
-            let is_active = number == self.workspaces.active_number();
-            let layout = workspace.layout();
-            let covering = layout.filled_window();
-            views.extend(layout.all_tiles().into_iter().map(|tile| WindowView {
-                tile,
-                is_visible: is_active && covering.is_none_or(|covering| covering == tile.window),
-            }));
-        }
-        views
-    }
-
-    fn current_snapshot(&self) -> Snapshot {
-        let active = self.workspaces.active();
-        let focused_window = active.focused_window().map(|window| {
-            let application = self.workspaces.application(window);
-            FocusedWindow {
-                window,
-                title: self.titles[&window].clone(),
-                application: application.expect("the window is open").clone(),
-            }
-        });
-        Snapshot {
-            workspaces: self.workspaces.cells(),
-            focused_window,
-            fill_position: active.layout().fill_position(),
+        let layout_and_point = self.workspaces.tiled_layout().zip(self.pointer);
+        match self.mode {
+            Mode::DragWindow { dragged } => layout_and_point
+                .and_then(|(layout, point)| {
+                    layout
+                        .drop_outline(dragged, point)
+                        .expect("the dragged window is on the active workspace")
+                })
+                .map_or(PointerView::NoDropTarget, PointerView::DropTarget),
+            Mode::DragGap { split, .. } => PointerView::Resize(split.movement_axis()),
+            Mode::Idle | Mode::ChangeSize { .. } => layout_and_point
+                .and_then(|(layout, point)| layout.split_at(point))
+                .map_or(PointerView::Plain, |split| {
+                    PointerView::Resize(split.movement_axis())
+                }),
         }
     }
 }

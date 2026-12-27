@@ -4,11 +4,10 @@ use crate::workspace::{Focus, PlacedWindow, Snapshot, Workspaces};
 
 #[derive(Debug, Clone)]
 pub(super) struct View {
-    /// The windows of all workspaces.
-    pub(super) windows: Vec<WindowView>,
-    pub(super) focused: Option<WindowId>,
-    pub(super) pointer: PointerView,
-    pub(super) snapshot: Snapshot,
+    windows: Vec<PlacedWindow>,
+    focus: Option<Focus>,
+    pointer: PointerView,
+    snapshot: Snapshot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,9 +38,6 @@ impl PointerView {
 
     fn effects_to(self, next: PointerView) -> Vec<Effect> {
         let mut effects = Vec::new();
-        if self.drop_outline() != next.drop_outline() {
-            effects.push(Effect::DropOutline(next.drop_outline()));
-        }
         if self.drop_outline() != next.drop_outline() {
             effects.push(Effect::DropOutline(next.drop_outline()));
         }
@@ -98,8 +94,8 @@ impl View {
         effects.extend(moved.map(|placed| Effect::Place(placed.tile)));
         effects.append(&mut shows);
         effects.extend(fade_in);
-        if self.full_screen != next.full_screen {
-            effects.push(Effect::FullScreen(next.full_screen));
+        if self.full_screen_window() != next.full_screen_window() {
+            effects.push(Effect::FullScreen(next.full_screen_window()));
         }
         if self.focused_window() != next.focused_window() {
             effects.push(Effect::Focus(next.focused_window()));
