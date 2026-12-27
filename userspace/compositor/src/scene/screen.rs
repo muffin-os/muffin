@@ -40,45 +40,69 @@ impl CursorImage {
     }
 }
 
+struct CursorImages {
+    look: CursorLook,
+    by_shape: BTreeMap<CursorShape, CursorImage>,
+}
+
+impl CursorImages {
+    fn new(device: &VirtioDevice, backend: &mut VirtioBackend, look: CursorLook) -> Result<Self> {
+        let CursorLook { scale, colors } = look;
+        let by_shape = CursorShape::ALL
+            .into_iter()
+            .map(|shape| {
+                let sprite = Sprite::new(shape, scale, colors);
+                Ok((shape, CursorImage::new(device, backend, sprite)?))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { look, by_shape })
+    }
+
+    fn image(&self, shape: CursorShape) -> &CursorImage {
+        self.by_shape
+            .get(&shape)
+            .expect("`CursorImages::new` makes an image of each shape")
+    }
+
+    fn visible_part(
+        &self,
+        cursor: Cursor,
+        screen_size: (u32, u32),
+    ) -> Option<SurfacePart<'_, VirtioTexture>> {
+        let CursorImage { sprite, texture } = self.image(cursor.shape?);
+        Some(SurfacePart {
+            texture,
+            visible: sprite.visible_part_at(cursor.position, screen_size)?,
+            opacity: Opacity::OPAQUE,
+        })
+    }
+}
+
 pub struct Screen {
     device: Rc<VirtioDevice>,
     backend: VirtioBackend,
     scene: Scene,
-    scanout: VirtioTexture,
-    scanout_queue: VirtioQueue,
-    /// This draws the cursor, which has transparent pixels.
-    blender: Blender,
-    /// Each shape has an entry.
-    cursor_images: BTreeMap<CursorShape, CursorImage>,
+    scanout: Canvas,
+    cursor_images: CursorImages,
     cursor: Cursor,
 }
 
 impl Screen {
-    /// Opens the display. The first [`Screen::refresh`] draws the picture. The
-    /// cursor is hidden until [`Screen::show_cursor`]. `cursor_scale` multiplies
-    /// the size of the cursor in the design.
-    pub fn open(cursor_scale: f32, cursor_colors: CursorColors) -> Result<Self> {
+    /// The display shows the scene after the first [`Screen::refresh`], and the cursor after
+    /// [`Screen::show_cursor`].
+    pub fn open(background_argb: u32, cursor_look: CursorLook) -> Result<Self> {
         let device = VirtioDevice::open_display()?;
         let info = device.info();
         let (width, height) = (info.width, info.height);
         let mut backend = VirtioBackend::new(device.clone());
         let scanout = alloc_texture(&mut backend, width, height)?;
         device.set_scanout(&scanout)?;
-        let cursor_images = CursorShape::ALL
-            .into_iter()
-            .map(|shape| {
-                let sprite = Sprite::new(shape, cursor_scale, cursor_colors);
-                Ok((shape, CursorImage::new(&device, &mut backend, sprite)?))
-            })
-            .collect::<Result<_>>()?;
         Ok(Self {
-            scene: Scene::new(device.clone(), width, height)?,
-            scanout_queue: VirtioQueue::new(device.clone(), &scanout)?,
-            blender: Blender::new(&mut backend, &scanout)?,
+            scene: Scene::new(device.clone(), width, height, background_argb)?,
+            scanout: Canvas::new(device.clone(), &mut backend, scanout)?,
+            cursor_images: CursorImages::new(&device, &mut backend, cursor_look)?,
             device,
             backend,
-            scanout,
-            cursor_images,
             cursor: Cursor {
                 position: (0, 0),
                 shape: None,
@@ -122,20 +146,17 @@ impl Screen {
 
     #[must_use]
     pub fn cursor_look(&self) -> CursorLook {
-        self.cursor_look
+        self.cursor_images.look
     }
 
-    /// Changes the size and the colors of the cursor. A visible cursor changes
-    /// immediately.
     pub fn set_cursor_look(&mut self, look: CursorLook) -> Result<()> {
-        if look == self.cursor_look {
+        if look == self.cursor_images.look {
             return Ok(());
         }
-        let images = cursor_images(&self.device, &mut self.backend, look)?;
-        let before = self.cursor_placement();
+        let images = CursorImages::new(&self.device, &mut self.backend, look)?;
+        let old_rect = self.cursor_rect();
         self.cursor_images = images;
-        self.cursor_look = look;
-        self.show_cursor_change(before)
+        self.redraw_cursor(old_rect)
     }
 
     pub fn show_cursor(&mut self, cursor: Cursor) -> Result<()> {
@@ -144,16 +165,12 @@ impl Screen {
         }
         let old_rect = self.cursor_rect();
         self.cursor = cursor;
-        let after = self.cursor_placement();
-        let changed: Vec<_> = before
-            .into_iter()
-            .chain(after)
-            .map(Placement::on_screen)
-            .collect();
-        if changed.is_empty() {
-            return Ok(());
-        }
-        self.show(&changed)
+        self.redraw_cursor(old_rect)
+    }
+
+    fn redraw_cursor(&mut self, old_rect: Option<Rect>) -> Result<()> {
+        let changed_rects: Vec<_> = old_rect.into_iter().chain(self.cursor_rect()).collect();
+        self.present(&changed_rects)
     }
 
     /// Returns the screen position of the first pixel of the cursor with the color `argb`.

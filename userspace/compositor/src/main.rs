@@ -27,10 +27,10 @@ use compositor_protocol::SOCKET_PATH;
 use compositor_protocol::seat::CursorShape;
 use compositor_scene::Screen;
 use compositor_seat::open_input;
+use compositor_wm::Config;
 use gfx::error::GfxError;
 use libinput::DeviceEvent;
 use muffin_sys::Errno;
-use muffin_theme::{Base, Focus, Rgb, Role, Scale, Theme};
 
 use crate::clients::{ClientEvent, Clients, SocketReader};
 
@@ -120,7 +120,11 @@ fn print_cursor(buttons: Buttons, screen: &Screen) -> io::Result<()> {
         println!("compositor: cursor ({x},{y}) {buttons} hidden");
         return Ok(());
     };
-    let CursorColors { fill, outline, .. } = cursor_colors();
+    let CursorColors {
+        fill_argb,
+        outline_argb,
+        ..
+    } = screen.cursor_look().colors;
     let mut pixels = "ok".to_owned();
     for color in [fill_argb, outline_argb] {
         let shown = match screen.find_in_cursor(color) {
@@ -138,20 +142,6 @@ fn print_cursor(buttons: Buttons, screen: &Screen) -> io::Result<()> {
         shape.name(),
     );
     Ok(())
-}
-
-/// The cursor has the same colors in each built-in theme.
-fn cursor_colors() -> CursorColors {
-    let theme = Theme::built_in(Base::default());
-    let color = |role| {
-        let Rgb { red, green, blue } = theme.color(role, Focus::Focused);
-        u32::from_be_bytes([u8::MAX, red, green, blue])
-    };
-    CursorColors {
-        fill: color(Role::CursorFill),
-        outline: color(Role::CursorOutline),
-        accent: color(Role::Accent),
-    }
 }
 
 /// The main thread owns the display, the windows and the write side of each
@@ -234,7 +224,7 @@ fn run() -> io::Result<Infallible> {
     let config = Config::load();
     let mut screen =
         Screen::open(config.desktop_argb(), clients::cursor_look(&config)).map_err(gfx_error)?;
-    let (width, height) = screen.size();
+    let (width, height) = (screen.width(), screen.height());
     println!("compositor: gpu scanout {width}x{height}");
     let start = Instant::now();
     screen.refresh().map_err(gfx_error)?;
@@ -255,7 +245,7 @@ fn run() -> io::Result<Infallible> {
     })?;
 
     let compositor = Compositor {
-        clients: Clients::new(&screen, is_probing),
+        clients: Clients::new(&screen, config, is_probing),
         screen,
         reporter: is_probing.then_some(CursorReporter { reported: None }),
     };

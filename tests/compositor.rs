@@ -54,7 +54,7 @@ fn compositor() {
     report.assert_markers_in_order(&[
         "compositor: gpu scanout 800x600",
         "compositor: frame drawn 800x600",
-        "compositor: background 0xff000000",
+        &format!("{BACKGROUND_MARKER}0x"),
         "compositor: input /dev/input/event0",
         "compositor-demo: connected",
         "compositor: new window 256x128",

@@ -50,6 +50,17 @@ fn type_commands(qmp: &mut qmp::Qmp, commands: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Returns the color of the background that the compositor prints with `--probe`, as
+/// `0xAARRGGBB`.
+fn background(transcript: &[String]) -> u32 {
+    let color = transcript
+        .iter()
+        .find_map(|line| line.split_once("compositor: background 0x"))
+        .map(|(_, color)| color.trim())
+        .expect("a line with the background");
+    u32::from_str_radix(color, 16).expect("a color")
+}
+
 #[test]
 fn shell() {
     let qmp_socket = qmp::socket_path("shell");
@@ -124,7 +135,9 @@ fn shell() {
     let path = image.save("shell.png").expect("write the screenshot");
     eprintln!("shell: screenshot {}", path.display());
     assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
-    assert_eq!(image.pixel(10, 10), Some([0, 0, 0]), "outside the window");
+    let [_, red, green, blue] = background(&transcript).to_be_bytes();
+    let outside = image.pixel(10, 10);
+    assert_eq!(outside, Some([red, green, blue]), "outside the window");
     let colours = image.distinct_colours(160..640, 120..480);
     assert!(
         colours >= vnc::MIN_WINDOW_COLOURS,

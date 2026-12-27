@@ -2,8 +2,7 @@
 //! ends, and the client of the lower window destroys its window. After each
 //! step, the test examines each pixel of the screen.
 
-use compositor_scene::BACKGROUND;
-use muffin_theme::Rgb;
+use muffin_theme::{Rgb, Role};
 use test_support::host_env;
 use test_support::screen::{Rect, ScreenProbe};
 use test_support::ui::{DEFAULT_SCREEN_SIZE, UiRun};
@@ -28,7 +27,7 @@ impl Window {
 /// This function checks each pixel except the one below the pointer. The last
 /// window of `windows` is on top.
 fn check_screen(image: &Image, windows: &[Window]) -> Result<(), String> {
-    let [_, red, green, blue] = BACKGROUND.to_be_bytes();
+    let background = scene_colors::color(Role::Desktop);
     let probe = ScreenProbe::new(image);
     let screen = probe.full_screen();
     for point in (0..screen.y_end()).flat_map(|y| (0..screen.x_end()).map(move |x| (x, y))) {
@@ -38,10 +37,8 @@ fn check_screen(image: &Image, windows: &[Window]) -> Result<(), String> {
         let expected = windows
             .iter()
             .rfind(|window| window.contains(point))
-            .map_or([red, green, blue], |window| {
-                [window.color.red, window.color.green, window.color.blue]
-            });
-        probe.pixel(point, expected)?;
+            .map_or(background, |window| window.color);
+        probe.pixel(point, [expected.red, expected.green, expected.blue])?;
     }
     Ok(())
 }

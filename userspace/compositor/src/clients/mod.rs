@@ -26,7 +26,6 @@ use compositor_protocol::seat::{
 };
 use compositor_protocol::window::{ConfigureEvent, WindowEvent, WindowRequest};
 use compositor_protocol::{Event, Request, Response};
-use compositor_scene::Screen;
 use compositor_scene::stack::{SurfaceId, SurfaceStack};
 use compositor_scene::{CursorLook, Screen};
 use compositor_seat::{
@@ -280,13 +279,16 @@ impl Clients {
     pub fn new(screen: &Screen, config: Config, is_probing: bool) -> io::Result<Self> {
         let (width, height) = screen.size();
         let layers = Layers::new(width, height);
+        let mut seat = Seat::new(Pointer::new(width, height));
+        select_keyboard_layout(&mut seat, &config);
         Self {
             clients: BTreeMap::new(),
             work_area: layers.work_area(),
             layers,
             popups: Popups::new(width, height),
-            seat: Seat::new(Pointer::new(width, height)),
+            seat,
             clipboard: String::new(),
+            config,
             is_probing,
         }
     }
@@ -481,20 +483,48 @@ impl Clients {
                 self.serve_shell(id, request, screen);
                 Ok(())
             }
-            Request::Seat(request) => {
-                let response = client.serve_seat(request, &mut self.clipboard)?;
-                let is_config_changed = matches!(response, SeatResponse::NotifyConfigChanged(_));
-                client.outbox.push_response(Response::Seat(response));
-                if is_config_changed {
-                    self.reload_config(screen)?;
-                    self.send_config_changed();
-                }
-                Ok(())
-            }
+            Request::Seat(request) => self.serve_seat(id, request, screen),
         }
     }
 
-    /// This function reads the settings and the theme again and obeys each change.
+    fn serve_seat(
+        &mut self,
+        id: ClientId,
+        request: SeatRequest,
+        screen: &mut Screen,
+    ) -> io::Result<()> {
+        match request {
+            SeatRequest::SetCursor(SetCursorRequest { shape }) => {
+                self.client_mut(id)?.cursor_shape = shape;
+                self.respond_seat(id, SeatResponse::SetCursor(SetCursorResponse {}));
+            }
+            SeatRequest::SetClipboard(SetClipboardRequest { text }) => {
+                if text.len() > MAX_CLIPBOARD_BYTES {
+                    return Err(io::Error::other("the clipboard text is too long"));
+                }
+                self.clipboard = text;
+                self.respond_seat(id, SeatResponse::SetClipboard(SetClipboardResponse {}));
+            }
+            SeatRequest::GetClipboard(GetClipboardRequest {}) => {
+                let response = GetClipboardResponse {
+                    text: self.clipboard.clone(),
+                };
+                self.respond_seat(id, SeatResponse::GetClipboard(response));
+            }
+            SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {}) => {
+                let response = NotifyConfigChangedResponse {};
+                self.respond_seat(id, SeatResponse::NotifyConfigChanged(response));
+                self.reload_config(screen)?;
+                self.send_config_changed();
+            }
+        }
+        Ok(())
+    }
+
+    fn respond_seat(&mut self, id: ClientId, response: SeatResponse) {
+        self.respond(id, Response::Seat(response));
+    }
+
     fn reload_config(&mut self, screen: &mut Screen) -> io::Result<()> {
         let config = Config::load();
         if config == *self.windows.config() {
@@ -566,11 +596,30 @@ impl Clients {
                 let is_config_changed = matches!(response, SeatResponse::NotifyConfigChanged(_));
                 client.outbox.push_response(Response::Seat(response));
                 if is_config_changed {
+                    self.reload_config(screen)?;
                     self.send_config_changed();
                 }
                 Ok(())
             }
         }
+    }
+
+    /// This function reads the settings and the theme again and obeys each change.
+    fn reload_config(&mut self, screen: &mut Screen) -> io::Result<()> {
+        let config = Config::load();
+        if config == self.config {
+            return Ok(());
+        }
+        select_keyboard_layout(&mut self.seat, &config);
+        screen
+            .scene_mut()
+            .set_background(config.desktop_color())
+            .map_err(gfx_error)?;
+        screen
+            .set_cursor_look(cursor_look(&config))
+            .map_err(gfx_error)?;
+        self.config = config;
+        self.update_screen(screen)
     }
 
     fn send_config_changed(&mut self) {
@@ -762,4 +811,20 @@ impl Clients {
         }
         self.finish_close(id, screen)
     }
+}
+
+fn window_of(clients: &BTreeMap<ClientId, Client>, id: ClientId) -> Option<&Window> {
+    clients.get(&id)?.window()
+}
+
+pub fn cursor_look(config: &Config) -> CursorLook {
+    CursorLook {
+        scale: config.cursor_scale(),
+        colors: config.cursor_colors(),
+    }
+}
+
+fn select_keyboard_layout(seat: &mut Seat<ClientId>, config: &Config) {
+    seat.set_keyboard_layout(config.keyboard_layout_name())
+        .expect("the keyboard has each layout of the settings");
 }

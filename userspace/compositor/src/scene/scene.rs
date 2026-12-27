@@ -33,7 +33,6 @@ impl DropOutline {
 pub struct Scene {
     backend: VirtioBackend,
     surfaces: SurfaceStack<VirtioTexture>,
-    /// This surface is below all other surfaces and covers the full screen.
     background: SurfaceId,
     background_queue: VirtioQueue,
     drop_outline: Option<DropOutline>,
@@ -41,18 +40,18 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// The new scene has only the background. The first [`Scene::redraw`]
-    /// draws the full picture.
-    pub fn new(device: Rc<VirtioDevice>, width: u32, height: u32) -> Result<Self> {
+    pub fn new(
+        device: Rc<VirtioDevice>,
+        width: u32,
+        height: u32,
+        background_argb: u32,
+    ) -> Result<Self> {
         let mut backend = VirtioBackend::new(device.clone());
         let picture = alloc_texture(&mut backend, width, height)?;
         let picture = Canvas::new(device.clone(), &mut backend, picture)?;
 
-        let background = alloc_texture(&mut backend, width, height)?;
-        let _fence = VirtioQueue::new(device, &background)?.submit(|rec| {
-            rec.clear(BACKGROUND);
-            Ok(())
-        })?;
+        let background_texture = alloc_texture(&mut backend, width, height)?;
+        let background_queue = VirtioQueue::new(device, &background_texture)?;
         let mut surfaces = SurfaceStack::new(width, height);
         let background = surfaces.add(Surface::new(
             background_texture,
@@ -65,26 +64,17 @@ impl Scene {
             device,
             backend,
             surfaces,
+            background,
+            background_queue,
             picture,
         };
-        scene.set_background(background)?;
+        scene.set_background_color(background_argb)?;
         Ok(scene)
     }
 
-    /// Changes the color of each pixel that no other surface covers.
-    pub fn set_background(&mut self, color: u32) -> Result<()> {
-        let _fence = self.background_queue.submit(|rec| {
-            rec.clear(color);
-            Ok(())
-        })?;
-        let texture = self.surfaces.get(&self.background).texture();
-        let full = Rect {
-            x: 0,
-            y: 0,
-            width: texture.width(),
-            height: texture.height(),
-        };
-        self.surfaces.mark_changed(&self.background, full);
+    pub fn set_background_color(&mut self, argb: u32) -> Result<()> {
+        fill(&mut self.background_queue, argb)?;
+        self.surfaces.mark_fully_changed(&self.background);
         Ok(())
     }
 

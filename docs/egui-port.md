@@ -85,6 +85,7 @@ The frame flow is as follows:
 | `//userspace/compositor:layers_test` | host | It checks the place of a layer surface, the work area, the longest fade, and the surface that gets an activation. It also checks that the launcher and the shortcut sheet hide each other. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
 | `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, and the hidden cursor. |
+| `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
 | `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, the events that a client drops, and the longest clipboard text. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
@@ -117,11 +118,11 @@ The fastbuild is fast enough for interaction. The disks with egui programs have 
 
 `//tests:egui_demo` writes `egui-demo.png` and `//tests:shell` writes `shell.png` to `bazel-testlogs/tests/<test>/test.outputs/`.
 
-The demo screenshot is 800x600. It shows the 640x480 window at (80,60) on a black screen. The window has the dark, opaque egui panel. The panel has a heading, a label, the button "Clicked 1 times" and a ticked checkbox. It also has a slider, a text field with "hi", and a scroll area with rows 7-16 after the wheel. The text is sharp and anti-aliased. The colors are correct, with no R/B swap. The scroll area clips correctly, so the scissor has no y-flip error.
+The demo screenshot is 800x600. It shows the 640x480 window at (80,60) on a screen with the color `desktop`. The window has the dark, opaque egui panel. The panel has a heading, a label, the button "Clicked 1 times" and a ticked checkbox. It also has a slider, a text field with "hi", and a scroll area with rows 7-16 after the wheel. The text is sharp and anti-aliased. The colors are correct, with no R/B swap. The scroll area clips correctly, so the scissor has no y-flip error.
 
 The shell window is 480x360 at (160,120). It has an output area and an input row with the prompt.
 
-Both tests check that (10,10) is black and that the window has `vnc::MIN_WINDOW_COLOURS` or more colors (`tests/support/src/vnc.rs`).
+Both tests check that (10,10) has the color of the background that the compositor prints, and that the window has `vnc::MIN_WINDOW_COLOURS` or more colors (`tests/support/src/vnc.rs`).
 
 ## 3. Components
 
@@ -370,9 +371,9 @@ This problem no longer exists. The compositor has the only pointer model and sen
 
 `Surface::present` always sends the full surface as damage. At the measured present times of 0.76-4.0 ms, a smaller damage probably gives only a small gain. No measurement of this exists.
 
-### 4.6 US keymap only and no IME
+### 4.6 Two keymaps and no IME
 
-`libinput::Keyboard` has the layouts US and Dvorak. In the compositor, it always uses US, because the compositor does not read the setting `Keyboard layout`. It tracks Shift, Ctrl, Alt, Super and Caps Lock, but only Shift and Caps Lock change the character of a key. There is no keypad, no F13-F35, no AltGr, no compose and no IME.
+`libinput::Keyboard` has the layouts US and Dvorak. The compositor selects the layout of the setting `Keyboard layout`. The keyboard tracks Shift, Ctrl, Alt, Super and Caps Lock, but only Shift and Caps Lock change the character of a key. There is no keypad, no F13-F35, no AltGr, no compose and no IME.
 
 ### 4.7 `pixels_per_point` = 1
 

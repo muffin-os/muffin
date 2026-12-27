@@ -18,8 +18,4 @@ mod screen;
 #[cfg(target_os = "muffin")]
 pub use scene::Scene;
 #[cfg(target_os = "muffin")]
-pub use screen::Screen;
-
-/// This is the color of each pixel that no other surface covers, in
-/// `0xAARRGGBB` form.
-pub const BACKGROUND: u32 = 0xFF00_0000;
+pub use screen::{CursorLook, Screen};

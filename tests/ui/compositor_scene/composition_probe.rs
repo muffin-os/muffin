@@ -4,8 +4,8 @@
 use std::io;
 use std::rc::Rc;
 
+use compositor_scene::Scene;
 use compositor_scene::stack::{Layer, Opacity, SurfaceId};
-use compositor_scene::{BACKGROUND, Scene};
 use gfx::api::{CommandRecorder, GfxQueue, Rect};
 use gfx::backend::virtio::{VirtioDevice, VirtioQueue, VirtioRecorder, VirtioTexture};
 use gfx::error::GfxError;
@@ -320,96 +320,16 @@ impl Probe {
     }
 }
 
-fn run() -> Result<(), String> {
-    let window_color = argb(Role::Accent);
-    let notification_color = argb(Role::InfoBorder);
-    let quarter_color = argb(Role::DangerBorder);
-    let quarter_on_window = blended(quarter_color, window_color);
-    let quarter_on_background = blended(quarter_color, BACKGROUND);
-    let notification_on_background = blended(notification_color, BACKGROUND);
-
-    let device = VirtioDevice::open_render().map_err(gfx_error)?;
-    let mut scene = Scene::new(device.clone(), PICTURE.width, PICTURE.height).map_err(gfx_error)?;
-    // The notification is the older surface, so only its layer puts it above
-    // the window.
-    let notification = scene
-        .add(NOTIFICATION, Layer::Notification, NOTIFICATION_OPACITY)
-        .map_err(gfx_error)?;
-    let window = scene
-        .add(WINDOW, Layer::Window, Opacity::OPAQUE)
-        .map_err(gfx_error)?;
-    let popup = scene
-        .add(PICTURE, Layer::Menu, Opacity::OPAQUE)
-        .map_err(gfx_error)?;
-    let mut probe = Probe { device, scene };
-    probe.fill(&window, window_color)?;
-    probe.fill(&popup, quarter_color)?;
-    probe.fill(&notification, notification_color)?;
-    probe.draw_into(&notification, |rec| {
-        rec.blit(probe.texture(&popup), QUARTER, QUARTER.x, QUARTER.y)
-    })?;
-
-    probe.scene.surfaces_mut().show(&notification);
-    probe.scene.surfaces_mut().show(&window);
-    let window_end = WINDOW.x + WINDOW.width;
-    let notification_end = NOTIFICATION.x + NOTIFICATION.width;
-    let quarter_end = NOTIFICATION.x + QUARTER.width;
-    let outside = [
-        (diagonal(0), BACKGROUND),
-        (diagonal(WINDOW.x - 1), BACKGROUND),
-        (diagonal(notification_end), BACKGROUND),
-        (diagonal(PICTURE.width - 1), BACKGROUND),
-    ];
-    probe.scene.redraw().map_err(gfx_error)?;
-    probe.check("all surfaces", &outside)?;
-    probe.check(
-        "all surfaces",
-        &[
-            (diagonal(WINDOW.x), window_color),
-            (diagonal(NOTIFICATION.x - 1), window_color),
-            (diagonal(NOTIFICATION.x), quarter_on_window),
-            (diagonal(window_end - 1), quarter_on_window),
-            (diagonal(window_end), notification_on_background),
-            (diagonal(notification_end - 1), notification_on_background),
-        ],
-    )?;
-
-    // The changed rectangle starts inside the quarter and ends outside it. A
-    // second blend on the old picture gives a wrong color too.
-    let across_quarter = Rect {
-        x: QUARTER.width - 4,
-        y: QUARTER.height - 4,
-        width: 8,
-        height: 8,
-    };
-    probe
-        .scene
-        .surfaces_mut()
-        .mark_changed(&notification, across_quarter);
-    probe.scene.redraw().map_err(gfx_error)?;
-    probe.check(
-        "a part of the notification",
-        &[
-            (diagonal(quarter_end - 1), quarter_on_window),
-            (diagonal(quarter_end), notification_on_background),
-            // These two pixels are next to the quarter, one on each axis.
-            ((quarter_end, quarter_end - 1), notification_on_background),
-            ((quarter_end - 1, quarter_end), notification_on_background),
-        ],
-    )?;
-
-    probe.scene.surfaces_mut().remove(window);
-    probe.scene.redraw().map_err(gfx_error)?;
-    probe.check("a removed window", &outside)?;
-    probe.check(
-        "a removed window",
-        &[
-            (diagonal(WINDOW.x), BACKGROUND),
-            (diagonal(NOTIFICATION.x), quarter_on_background),
-            (diagonal(quarter_end - 1), quarter_on_background),
-            (diagonal(quarter_end), notification_on_background),
-        ],
-    )
+fn run() -> io::Result<()> {
+    let mut probe = Probe::new()?;
+    let window = probe.add_opaque(WINDOW, Layer::Window, window_color())?;
+    // The popup covers the full picture, so each pixel is wrong if the scene draws a surface
+    // that no call of `show` made visible.
+    let hidden_popup = probe.add_opaque(PICTURE, Layer::Menu, quarter_color())?;
+    probe.paint_notification(&hidden_popup)?;
+    probe.show_and_check(&window)?;
+    probe.change_part_of_notification_and_check()?;
+    probe.remove_window_and_check(window)
 }
 
 fn main() {
