@@ -31,7 +31,9 @@ use std::cmp::Reverse;
 use std::error::Error;
 use std::fmt;
 
-pub use geometry::{Axis, Direction, Point, Rect};
+pub(crate) use geometry::DirectionExt;
+pub use geometry::{Axis, Geometry, Point, Rect, Spacing};
+use muffin_settings::{Direction, TilingLayout};
 use tree::{Node, PlacedSplit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -60,49 +62,7 @@ impl SplitId {
     }
 }
 
-/// The rule for the places of the windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutKind {
-    /// A new window splits a window along its longer side.
-    Dwindle,
-    /// The first window is large and has the full height at the left. The
-    /// other windows are in a column at the right. The large window gets 60 %
-    /// of the width until the user moves the split. [`Layout::insert`] and
-    /// [`Layout::drop_window`] give all windows of the column the same height.
-    LargeAndColumn,
-}
-
-/// The sizes from which a [`Layout`] calculates the tiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Geometry {
-    /// The part of the screen for windows and gaps.
-    pub work_area: Rect,
-    /// The pixels between two windows, and between a window and the edge of
-    /// the work area.
-    pub gap: u32,
-    /// The width of the border inside each window. A press on it takes the gap
-    /// next to it.
-    pub border: u32,
-}
-
-/// The place of the window that fills the work area in the order of all
-/// windows. [`Display`](fmt::Display) gives the text for the menu bar, for
-/// example `1 of 3`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FillPosition {
-    /// The first window has the ordinal 1.
-    pub ordinal: usize,
-    /// The number of windows in the layout.
-    pub count: usize,
-}
-
-impl fmt::Display for FillPosition {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} of {}", self.ordinal, self.count)
-    }
-}
-
-/// The reason why a [`Layout`] did not change.
+/// A call that returns this error changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutError {
     UnknownWindow(WindowId),
@@ -178,25 +138,12 @@ impl Layout {
 
     /// The tiles have the order of [`Layout::windows`].
     pub fn tiles(&self) -> Vec<Tile> {
-        match self.filled {
-            Some(window) => vec![Tile {
-                window,
-                bounds: self.tiled_area(),
-            }],
-            None => self.split_tiles(),
-        }
-    }
-
-    /// The tiles of all windows, in the order of the windows. While a window
-    /// fills the work area, each other window has the tile that it gets after
-    /// the end of this state.
-    pub fn all_tiles(&self) -> Vec<Tile> {
-        let mut tiles = self.split_tiles();
-        for tile in &mut tiles {
-            if self.filled == Some(tile.window) {
-                tile.bounds = self.tiled_area();
-            }
-        }
+        let mut tiles = Vec::new();
+        self.root.collect_tiles(
+            self.geometry.work_area_inside_edge_gap(),
+            self.geometry.spacing.gap,
+            &mut tiles,
+        );
         tiles
     }
 

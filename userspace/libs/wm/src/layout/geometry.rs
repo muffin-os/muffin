@@ -147,13 +147,10 @@ impl Axis {
         }
     }
 
-impl From<muffin_settings::Direction> for Direction {
-    fn from(direction: muffin_settings::Direction) -> Direction {
-        match direction {
-            muffin_settings::Direction::Left => Direction::Left,
-            muffin_settings::Direction::Right => Direction::Right,
-            muffin_settings::Direction::Up => Direction::Up,
-            muffin_settings::Direction::Down => Direction::Down,
+    pub(super) fn backward(self) -> Direction {
+        match self {
+            Axis::Horizontal => Direction::Left,
+            Axis::Vertical => Direction::Up,
         }
     }
 }

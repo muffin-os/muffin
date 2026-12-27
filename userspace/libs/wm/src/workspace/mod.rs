@@ -42,7 +42,7 @@ use std::mem;
 use muffin_settings::{Direction, TilingLayout, WorkspaceNumber};
 pub use snapshot::{FillPosition, FocusedWindow, Snapshot, WorkspaceCell};
 
-use crate::layout::{Direction, Geometry, Layout, LayoutError, LayoutKind, WindowId};
+use crate::layout::{Axis, Direction, Geometry, Layout, LayoutError, LayoutKind, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisplayId(pub u32);
@@ -371,9 +371,10 @@ impl Workspaces {
         self.active_number
     }
 
-    /// The application of `window`. `None` if no workspace has `window`.
-    pub fn application(&self, window: WindowId) -> Option<&ApplicationId> {
-        self.applications.get(&window)
+    /// The focused window of the active workspace. `None` if that workspace has
+    /// no window.
+    pub fn focused_window(&self) -> Option<WindowId> {
+        self.focus().map(Focus::window)
     }
 
     pub(crate) fn focus(&self) -> Option<Focus> {
@@ -517,7 +518,7 @@ impl Workspaces {
     }
 
     /// Moves the edge of the focused window that [`Layout::move_edge`] selects.
-    /// Does nothing while one window hides the others.
+    /// Does nothing if [`Workspaces::tiled_layout`] is `None`.
     pub fn move_edge_of_focused(&mut self, axis: Axis, delta: i32) {
         if let Some(workspace) = self.active_mut() {
             workspace.move_edge_of_focused(axis, delta);
@@ -680,13 +681,11 @@ impl Workspaces {
             .ok_or(LayoutError::UnknownWindow(window))
     }
 
-    /// Each workspace that exists, with its number. The active workspace comes
-    /// first.
-    fn numbered_workspaces(&self) -> impl Iterator<Item = (WorkspaceNumber, &Workspace)> {
-        let hidden = self
-            .hidden
-            .iter()
-            .map(|(&number, workspace)| (number, workspace));
-        iter::once((self.active_number, &self.active)).chain(hidden)
+    fn active(&self) -> Option<&Workspace> {
+        self.workspaces_with_windows.get(&self.active_number)
+    }
+
+    fn active_mut(&mut self) -> Option<&mut Workspace> {
+        self.workspaces_with_windows.get_mut(&self.active_number)
     }
 }

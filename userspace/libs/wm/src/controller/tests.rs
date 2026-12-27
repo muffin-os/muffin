@@ -1,0 +1,651 @@
+use std::collections::HashMap;
+
+use muffin_settings::{ActionGroup, KeyCharacter, WorkspaceNumber};
+
+use super::*;
+use crate::fixtures::{A, B, C, D, GEOMETRY, new_window, rect};
+use crate::layout::Tile;
+use crate::workspace::{
+    ApplicationId, FillPosition, Focus, FocusedWindow, PlacedWindow, WindowDescription,
+    WorkspaceCell,
+};
+
+const WORK_AREA: Rect = rect(0, 28, 1280, 772);
+
+const FULL: Rect = rect(4, 32, 1272, 764);
+const LEFT: Rect = rect(4, 32, 634, 764);
+const RIGHT: Rect = rect(642, 32, 634, 764);
+const TOP_RIGHT: Rect = rect(642, 32, 634, 380);
+const BOTTOM_RIGHT: Rect = rect(642, 416, 634, 380);
+
+const SETTINGS: WindowSettings = WindowSettings {
+    tiling: TilingLayout::Dwindle,
+    focus_mode: FocusMode::Press,
+    spacing: GEOMETRY.spacing,
+    scale: 1.0,
+};
+
+const FOCUS_BY_POINTER: WindowSettings = WindowSettings {
+    focus_mode: FocusMode::Pointer,
+    ..SETTINGS
+};
+
+const fn place(window: WindowId, bounds: Rect) -> Effect {
+    Effect::Place(Tile { window, bounds })
+}
+
+fn go_to(number: u8) -> Action {
+    Action::GoToWorkspace(WorkspaceNumber::new(number).unwrap())
+}
+
+fn move_to(number: u8) -> Action {
+    Action::MoveWindowToWorkspace(WorkspaceNumber::new(number).unwrap())
+}
+
+fn focus(direction: Direction) -> Action {
+    Action::FocusWindow(direction)
+}
+
+#[derive(Debug, Clone)]
+struct FakeCompositor {
+    controller: Controller,
+    windows: HashMap<WindowId, PlacedWindow>,
+    full_screen: Option<WindowId>,
+    focused: Option<WindowId>,
+    snapshot: Snapshot,
+}
+
+impl FakeCompositor {
+    fn new(settings: WindowSettings) -> FakeCompositor {
+        let controller = Controller::new(DisplayId(0), SCREEN, settings);
+        FakeCompositor {
+            windows: HashMap::new(),
+            focused: None,
+            snapshot: controller.snapshot().clone(),
+            controller,
+        }
+    }
+
+    fn with_windows_of_user(windows: &[WindowId]) -> FakeCompositor {
+        let mut compositor = FakeCompositor::new(SETTINGS);
+        for &window in windows {
+            compositor.open(window);
+        }
+        compositor
+    }
+
+    fn apply(&mut self, mut effects: Vec<Effect>) -> Vec<Effect> {
+        for effect in &effects {
+            match effect {
+                Effect::RequestClose(window) => assert!(self.windows.contains_key(window)),
+                Effect::Hide(window) => {
+                    let window = self.windows.get_mut(window).unwrap();
+                    assert!(window.is_visible);
+                    window.is_visible = false;
+                }
+                Effect::Place(tile) => {
+                    let is_visible = self
+                        .windows
+                        .get(&tile.window)
+                        .is_some_and(|window| window.is_visible);
+                    let placed = PlacedWindow {
+                        tile: *tile,
+                        is_visible,
+                    };
+                    self.windows.insert(tile.window, placed);
+                }
+                Effect::Show(window) | Effect::FadeIn(window) => {
+                    let window = self.windows.get_mut(window).unwrap();
+                    assert!(!window.is_visible);
+                    window.is_visible = true;
+                }
+                Effect::Focus(window) => {
+                    assert_ne!(self.focused, *window);
+                    self.focused = *window;
+                }
+                Effect::Snapshot(snapshot) => {
+                    assert_ne!(self.snapshot, *snapshot);
+                    self.snapshot = snapshot.clone();
+                }
+            }
+        }
+        self.assert_shows_the_model();
+        effects.retain(|effect| !matches!(effect, Effect::Snapshot(_)));
+        effects
+    }
+
+    #[track_caller]
+    fn assert_shows_the_model(&self) {
+        let active = self.controller.workspaces.active();
+        let mut expected = active.layout().tiles();
+        expected.sort_unstable_by_key(|tile| tile.window.0);
+        assert_eq!(self.visible_tiles_by_id(), expected);
+        assert!(
+            self.focused
+                .is_none_or(|focused| self.windows[&focused].is_visible),
+            "the user sees the window that gets the keys"
+        );
+        assert_eq!(self.snapshot, workspaces.snapshot());
+        assert_eq!(&self.snapshot, self.controller.snapshot());
+    }
+
+    fn visible_tiles_by_id(&self) -> Vec<Tile> {
+        let mut tiles: Vec<_> = self
+            .windows
+            .values()
+            .filter(|window| window.is_visible)
+            .map(|window| window.tile)
+            .collect();
+        tiles.sort_unstable_by_key(|tile| tile.window.0);
+        tiles
+    }
+
+    fn fill_position(&self) -> Option<String> {
+        let position = self.snapshot.focused_window.as_ref()?.fill_position?;
+        Some(position.to_string())
+    }
+
+    fn visible_windows(&self) -> Vec<WindowId> {
+        let tiles = self.visible_tiles_by_id().into_iter();
+        tiles.map(|tile| tile.window).collect()
+    }
+
+    fn bounds(&self, window: WindowId) -> Rect {
+        self.windows[&window].tile.bounds
+    }
+
+    fn open(&mut self, window: WindowId) -> Vec<Effect> {
+        let window = new_window(window, "terminal", OpenedBy::User);
+        let effects = self.controller.open_window(window).unwrap();
+        self.apply(effects)
+    }
+
+    fn open_by_application(&mut self, window: WindowId, application: &str) -> Vec<Effect> {
+        let window = new_window(window, application, OpenedBy::Application);
+        let effects = self.controller.open_window(window).unwrap();
+        self.apply(effects)
+    }
+
+    fn close(&mut self, window: WindowId) -> Vec<Effect> {
+        let effects = self.controller.close_window(window).unwrap();
+        self.windows.remove(&window);
+        self.apply(effects)
+    }
+
+    fn focus(&mut self, window: WindowId) -> Vec<Effect> {
+        let effects = self.controller.focus_window(window).unwrap();
+        self.apply(effects)
+    }
+
+    fn run(&mut self, action: Action) -> Vec<Effect> {
+        let effects = self.controller.run_action(action).unwrap();
+        self.apply(effects)
+    }
+
+    fn set_settings(&mut self, settings: WindowSettings) -> Vec<Effect> {
+        let effects = self.controller.set_settings(settings);
+        self.apply(effects)
+    }
+
+    fn set_screen(&mut self, screen: Screen) -> Vec<Effect> {
+        let effects = self.controller.set_screen(screen);
+        self.apply(effects)
+    }
+
+    fn press(&mut self, key: NamedKey) -> Option<Vec<Effect>> {
+        let effects = self.controller.press_key(Some(Key::Named(key)))?;
+        Some(self.apply(effects))
+    }
+}
+
+#[test]
+fn new_window_of_the_user_splits_the_focused_window_and_gets_the_focus() {
+    let mut compositor = FakeCompositor::new(SETTINGS);
+
+    assert_eq!(
+        compositor.open(A),
+        [place(A, FULL), Effect::Show(A), Effect::Focus(Some(A))]
+    );
+    assert_eq!(
+        compositor.open(B),
+        [
+            place(A, LEFT),
+            place(B, RIGHT),
+            Effect::Show(B),
+            Effect::Focus(Some(B))
+        ]
+    );
+    compositor.open(C);
+    assert_eq!(compositor.bounds(B), TOP_RIGHT);
+    assert_eq!(compositor.bounds(C), BOTTOM_RIGHT);
+}
+
+#[test]
+fn window_of_an_application_fades_in_without_the_focus() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(
+        compositor.open_by_application(C, "terminal"),
+        [
+            place(A, rect(4, 32, 634, 380)),
+            place(C, rect(4, 416, 634, 380)),
+            Effect::FadeIn(C)
+        ]
+    );
+    assert!(compositor.snapshot.workspaces[0].needs_attention);
+}
+
+#[test]
+fn window_that_takes_the_space_of_a_closed_window_gets_the_focus() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(
+        compositor.close(B),
+        [place(A, FULL), Effect::Focus(Some(A))]
+    );
+    assert_eq!(compositor.close(A), [Effect::Focus(None)]);
+}
+
+#[test]
+fn arrow_key_moves_the_focus() {
+    use Direction::{Down, Left, Right, Up};
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+
+    for (direction, window) in [(Up, B), (Left, A), (Right, B), (Down, C)] {
+        assert_eq!(
+            compositor.run(focus(direction)),
+            [Effect::Focus(Some(window))]
+        );
+    }
+    assert_eq!(compositor.run(focus(Right)), []);
+}
+
+#[test]
+fn arrow_key_with_shift_exchanges_two_windows() {
+    use Direction::{Down, Left, Right, Up};
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+
+    let expected = [
+        (Left, [(C, LEFT), (A, BOTTOM_RIGHT)]),
+        (Right, [(B, LEFT), (C, TOP_RIGHT)]),
+        (Down, [(A, TOP_RIGHT), (C, BOTTOM_RIGHT)]),
+        (Up, [(C, TOP_RIGHT), (A, BOTTOM_RIGHT)]),
+    ];
+    for (direction, tiles) in expected {
+        let effects = compositor.run(Action::MoveWindow(direction));
+        assert_eq!(
+            effects,
+            tiles.map(|(window, bounds)| place(window, bounds)),
+            "{direction:?}"
+        );
+    }
+    assert_eq!(compositor.focused, Some(C));
+}
+
+#[test]
+fn close_action_asks_the_application_and_the_window_stays() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(
+        compositor.run(Action::CloseWindow),
+        [Effect::RequestClose(B)]
+    );
+    assert_eq!(compositor.visible_windows(), [A, B]);
+
+    compositor.run(go_to(2));
+    assert_eq!(compositor.run(Action::CloseWindow), []);
+}
+
+#[test]
+fn fill_action_hides_the_other_windows_and_shows_them_again() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+
+    assert_eq!(
+        compositor.run(Action::FillWorkspace),
+        [Effect::Hide(A), Effect::Hide(B), place(C, FULL)]
+    );
+    assert_eq!(compositor.fill_position().as_deref(), Some("3 of 3"));
+
+    assert_eq!(
+        compositor.run(Action::FillWorkspace),
+        [place(C, BOTTOM_RIGHT), Effect::Show(A), Effect::Show(B)]
+    );
+    assert_eq!(compositor.fill_position(), None);
+}
+
+#[test]
+fn arrow_key_in_the_fill_state_fills_the_workspace_with_the_next_window() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+    compositor.run(Action::FillWorkspace);
+
+    assert_eq!(
+        compositor.run(focus(Direction::Right)),
+        [
+            Effect::Hide(C),
+            place(A, FULL),
+            place(C, BOTTOM_RIGHT),
+            Effect::Show(A),
+            Effect::Focus(Some(A)),
+        ]
+    );
+    assert_eq!(compositor.fill_position().as_deref(), Some("1 of 3"));
+}
+
+#[test]
+fn new_window_ends_the_fill_state() {
+    for opened_by in [OpenedBy::User, OpenedBy::Application] {
+        let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+        compositor.run(Action::FillWorkspace);
+
+        let window = new_window(C, "terminal", opened_by);
+        let effects = compositor.controller.open_window(window).unwrap();
+        compositor.apply(effects);
+
+        assert_eq!(compositor.visible_windows(), [A, B, C], "{opened_by:?}");
+    }
+}
+
+#[test]
+fn window_of_an_application_fades_in_after_the_hidden_windows_appear() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.focus(A);
+    compositor.run(Action::FillWorkspace);
+
+    assert_eq!(
+        compositor.open_by_application(C, "terminal"),
+        [
+            place(A, rect(4, 32, 634, 380)),
+            place(C, rect(4, 416, 634, 380)),
+            Effect::Show(B),
+            Effect::FadeIn(C)
+        ]
+    );
+}
+
+#[test]
+fn step_of_the_size_change_includes_the_scale() {
+    let scale_of_settings_and_theme = 1.25 * 1.25;
+    for (scale, step) in [(1.5, 24), (2.0, 32), (scale_of_settings_and_theme, 25)] {
+        let mut compositor = FakeCompositor::new(WindowSettings { scale, ..SETTINGS });
+        compositor.open(A);
+        compositor.open(B);
+        compositor.focus(A);
+        compositor.run(Action::ResizeWindow);
+
+        compositor.press(NamedKey::Right).unwrap();
+        assert_eq!(
+            compositor.bounds(A),
+            rect(4, 32, 634 + step, 764),
+            "{scale}"
+        );
+        compositor.press(NamedKey::Left).unwrap();
+        assert_eq!(compositor.bounds(A), LEFT, "{scale}");
+    }
+}
+
+#[test]
+fn arrow_key_in_the_size_change_mode_moves_an_edge() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+    assert_eq!(compositor.press(NamedKey::Left), None);
+
+    compositor.run(Action::ResizeWindow);
+    compositor.press(NamedKey::Left).unwrap();
+    assert_eq!(compositor.bounds(A), rect(4, 32, 618, 764));
+    assert_eq!(compositor.bounds(C), rect(626, 416, 650, 380));
+    compositor.press(NamedKey::Down).unwrap();
+    assert_eq!(compositor.bounds(B), rect(626, 32, 650, 396));
+    assert_eq!(compositor.bounds(C), rect(626, 432, 650, 364));
+    compositor.press(NamedKey::Up).unwrap();
+    compositor.press(NamedKey::Right).unwrap();
+    assert_eq!(compositor.bounds(A), LEFT);
+    assert_eq!(compositor.bounds(C), BOTTOM_RIGHT);
+
+    compositor.focus(A);
+    compositor.run(Action::ResizeWindow);
+    compositor.press(NamedKey::Right).unwrap();
+    assert_eq!(compositor.bounds(A), rect(4, 32, 650, 764));
+}
+
+#[test]
+fn enter_or_esc_ends_the_size_change_mode() {
+    for key in [NamedKey::Enter, NamedKey::Esc] {
+        let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+        compositor.run(Action::ResizeWindow);
+
+        assert_eq!(compositor.press(NamedKey::Tab), Some(vec![]), "{key:?}");
+        let character = Key::Character(KeyCharacter::new('A').unwrap());
+        for key_for_window in [Some(character), None] {
+            assert_eq!(
+                compositor.controller.press_key(key_for_window),
+                Some(vec![]),
+                "no key goes to a window in the mode"
+            );
+        }
+        assert_eq!(compositor.press(key), Some(vec![]));
+
+        assert_eq!(compositor.press(NamedKey::Left), None);
+        assert_eq!(compositor.press(key), None, "{key:?} goes to the window");
+    }
+}
+
+#[test]
+fn compositor_can_end_the_size_change_mode() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.run(Action::ResizeWindow);
+
+    compositor.controller.end_size_change();
+    assert_eq!(compositor.press(NamedKey::Left), None);
+
+    compositor.drag_window(A, 100, 40);
+    compositor.controller.end_size_change();
+    assert!(compositor.controller.is_dragging());
+}
+
+#[test]
+fn size_change_mode_ends_with_a_new_focus_and_in_the_fill_state() {
+    for action in [
+        focus(Direction::Left),
+        Action::FillWorkspace,
+        move_to(2),
+        go_to(2),
+    ] {
+        let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+        compositor.run(Action::ResizeWindow);
+        compositor.run(action);
+        assert_eq!(compositor.press(NamedKey::Left), None, "{action}");
+    }
+
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.run(Action::FillWorkspace);
+    compositor.run(Action::ResizeWindow);
+    assert_eq!(compositor.press(NamedKey::Left), None);
+}
+
+#[test]
+fn size_change_mode_continues_when_a_different_window_opens_or_closes() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.run(Action::ResizeWindow);
+
+    compositor.open_by_application(C, "gallery");
+    assert!(compositor.press(NamedKey::Left).is_some());
+    compositor.close(C);
+    assert!(compositor.press(NamedKey::Left).is_some());
+}
+
+#[test]
+fn size_change_mode_continues_with_new_settings() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.focus(A);
+    compositor.run(Action::ResizeWindow);
+
+    let settings = WindowSettings {
+        scale: 2.0,
+        ..SETTINGS
+    };
+    assert_eq!(compositor.set_settings(settings), []);
+
+    compositor.press(NamedKey::Right).unwrap();
+    assert_eq!(compositor.bounds(A), rect(4, 32, 634 + 32, 764));
+}
+
+#[test]
+fn each_workspace_action_goes_to_its_workspace() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(
+        compositor.run(go_to(10)),
+        [Effect::Hide(A), Effect::Hide(B), Effect::Focus(None)]
+    );
+    for number in 1..=10 {
+        compositor.run(go_to(number));
+        assert_eq!(compositor.snapshot.active_workspace.get(), number);
+    }
+
+    assert_eq!(compositor.run(Action::GoToPreviousWorkspace), []);
+    compositor.run(go_to(1));
+    compositor.run(Action::GoToPreviousWorkspace);
+    assert_eq!(compositor.visible_windows(), []);
+    assert_eq!(
+        compositor.run(Action::GoToPreviousWorkspace),
+        [Effect::Show(A), Effect::Show(B), Effect::Focus(Some(B))]
+    );
+}
+
+#[test]
+fn moved_window_gets_its_new_size_before_its_workspace_appears() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(
+        compositor.run(move_to(2)),
+        [
+            Effect::Hide(B),
+            place(A, FULL),
+            place(B, FULL),
+            Effect::Focus(Some(A)),
+        ]
+    );
+    assert_eq!(compositor.snapshot.workspaces[1].windows, [B]);
+
+    assert_eq!(
+        compositor.run(go_to(2)),
+        [Effect::Hide(A), Effect::Show(B), Effect::Focus(Some(B))]
+    );
+}
+
+#[test]
+fn press_in_a_window_gives_it_the_focus() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(compositor.focus(A), [Effect::Focus(Some(A))]);
+    assert_eq!(compositor.focus(A), []);
+
+    compositor.run(go_to(2));
+    compositor.focus(B);
+    assert_eq!(compositor.visible_windows(), [A, B]);
+}
+
+#[test]
+fn snapshot_has_the_cells_and_the_focused_window() {
+    let cell = |number, windows: &[WindowId]| WorkspaceCell {
+        number: WorkspaceNumber::new(number).unwrap(),
+        windows: windows.to_vec(),
+        needs_attention: windows == [B],
+    };
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A]);
+    compositor.run(go_to(3));
+    let empty = Snapshot {
+        workspaces: vec![cell(1, &[A]), cell(3, &[])],
+        active_workspace: WorkspaceNumber::new(3).unwrap(),
+        focused_window: None,
+    };
+    assert_eq!(compositor.snapshot, empty);
+
+    compositor.open_by_application(B, "gallery");
+    let effects = compositor
+        .controller
+        .set_title(B, "Buttons".to_owned())
+        .unwrap();
+    compositor.apply(effects);
+    compositor.run(Action::FillWorkspace);
+
+    assert_eq!(
+        compositor.snapshot,
+        Snapshot {
+            workspaces: vec![cell(1, &[A]), cell(3, &[B])],
+            active_workspace: WorkspaceNumber::new(3).unwrap(),
+            focused_window: Some(FocusedWindow {
+                window: B,
+                description: WindowDescription {
+                    application: ApplicationId("gallery".to_owned()),
+                    title: "Buttons".to_owned(),
+                },
+                fill_position: FillPosition::find(&[B], |&window| window == B),
+            }),
+        }
+    );
+}
+
+#[test]
+fn new_work_area_and_new_settings_place_each_window() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+    compositor.run(move_to(2));
+
+    let effects = compositor.controller.set_work_area(rect(0, 0, 1280, 800));
+    assert_eq!(
+        compositor.set_screen(screen),
+        [
+            place(A, rect(4, 4, 634, 792)),
+            place(B, rect(642, 4, 634, 792)),
+            place(C, rect(4, 4, 1272, 792)),
+        ]
+    );
+
+    let settings = WindowSettings {
+        tiling: TilingLayout::Column,
+        focus_mode: FocusMode::Press,
+        spacing: Spacing { gap: 0, border: 1 },
+        scale: 1.0,
+    };
+    assert_eq!(
+        compositor.set_settings(settings),
+        [
+            place(A, rect(0, 0, 768, 800)),
+            place(B, rect(768, 0, 512, 800)),
+            place(C, rect(0, 0, 1280, 800)),
+        ]
+    );
+}
+
+#[test]
+fn action_that_is_not_for_a_window_or_a_workspace_changes_nothing() {
+    let mut controller = Controller::new(DisplayId(0), WORK_AREA, SETTINGS);
+
+    for action in Action::all() {
+        let is_window_management = matches!(
+            action.group(),
+            ActionGroup::Windows | ActionGroup::Workspaces
+        );
+        assert_eq!(
+            controller.run_action(action).is_some(),
+            is_window_management,
+            "{action}"
+        );
+    }
+}
+
+#[test]
+fn unknown_window_is_an_error() {
+    let mut controller = Controller::new(DisplayId(0), WORK_AREA, SETTINGS);
+    let error = Err(LayoutError::UnknownWindow(D));
+
+    assert_eq!(controller.close_window(D), error);
+    assert_eq!(controller.focus_window(D), error);
+    assert_eq!(controller.set_title(D, String::new()), error);
+
+    let window = new_window(D, "terminal", OpenedBy::User);
+    controller.open_window(window.clone()).unwrap();
+    assert_eq!(
+        controller.open_window(window),
+        Err(LayoutError::DuplicateWindow(D))
+    );
+}
