@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -16,5 +16,27 @@ rust_library(
 rust_test(
     name = "test",
     crate = ":theme",
+    size = "small",
+)
+
+rust_binary(
+    name = "check",
+    srcs = ["check.rs"],
+    edition = "2024",
+    deps = [":theme"],
+)
+
+rust_test(
+    name = "check_test",
+    srcs = ["tests/check.rs"],
+    data = [
+        ":check",
+        "//muffinos:disk/etc/muffin/themes/sage.yaml",
+    ],
+    edition = "2024",
+    env = {
+        "CHECK": "$(rootpath :check)",
+        "SAGE_THEME": "$(rootpath //muffinos:disk/etc/muffin/themes/sage.yaml)",
+    },
     size = "small",
 )
