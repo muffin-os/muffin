@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
-use egui::{Context, Rect, Ui};
+use egui::{Context, Pos2, Rect, Ui, ViewportId};
 use egui_muffin::WindowRect;
 
 const TEST_DISK_MARKER: &str = "/etc/muffin/ui-probe";
@@ -21,13 +21,29 @@ pub fn is_test_disk() -> bool {
     Path::new(TEST_DISK_MARKER).exists()
 }
 
-/// Gives the position of a part in this frame. The name contains no white
-/// space. If two parts have the same name, the position of the last one counts.
+/// `rect` is relative to the top left corner of the window or the popup that has the
+/// pass now. `name` contains no white space, because a test divides the line there.
+/// If two widgets have the same name, the last one gets the line.
 pub fn widget(ctx: &Context, name: &str, rect: Rect) {
     ctx.with_plugin(|probe: &mut Probe| {
-        if let Some(widgets) = &mut probe.widgets {
-            widgets.frame.insert(name.to_owned(), rect);
-        }
+        let Some(widgets) = &mut probe.widgets_to_print else {
+            return;
+        };
+        let surface = if ctx.viewport_id() == ViewportId::ROOT {
+            Surface::Window
+        } else {
+            let Some(popup) = ctx.input(|input| input.viewport().inner_rect) else {
+                return;
+            };
+            Surface::Popup {
+                screen_origin_pixels: popup.min,
+            }
+        };
+        let place = WidgetPlace {
+            rect_points: rect,
+            surface,
+        };
+        widgets.this_pass.insert(name.to_owned(), place);
     });
 }
 
@@ -62,19 +78,13 @@ struct Probe {
 
 #[derive(Default)]
 struct Widgets {
-    /// The position of each part in the current frame, in points.
-    frame: BTreeMap<String, Rect>,
-    /// The parts of the last frame that was on the screen.
-    shown: BTreeMap<String, ScreenRect>,
+    this_pass: BTreeMap<String, WidgetPlace>,
+    last_shown_frame: BTreeMap<String, ScreenRect>,
 }
 
-/// The position of a part in the current frame.
-struct Part {
-    /// The rectangle in the window or in the popup, in points.
-    rect: Rect,
-    /// The top left corner of the popup that has the part, in screen pixels. This
-    /// is `None` for a part of the window.
-    popup_origin: Option<Pos2>,
+struct WidgetPlace {
+    rect_points: Rect,
+    surface: Surface,
 }
 
 enum Surface {
@@ -82,12 +92,21 @@ enum Surface {
     Popup { screen_origin_pixels: Pos2 },
 }
 
-impl ScreenRect {
-    /// Rounds the edges of `rect` as egui does when it paints.
-    fn new(rect: Rect, window: WindowRect, pixels_per_point: f32) -> Self {
-        let min = window.to_screen((rect.min * pixels_per_point).round());
-        let max = window.to_screen((rect.max * pixels_per_point).round());
-        Self {
+impl WidgetPlace {
+    fn on_screen(&self, window: WindowRect, pixels_per_point: f32) -> ScreenRect {
+        let origin_pixels = match self.surface {
+            Surface::Window => window.to_screen(Pos2::ZERO),
+            Surface::Popup {
+                screen_origin_pixels,
+            } => screen_origin_pixels,
+        };
+        // egui rounds each edge when it paints. If we rounded the size, the rectangle
+        // could end one pixel beside the painted edge.
+        let to_screen_pixels =
+            |points: Pos2| origin_pixels + (points * pixels_per_point).round().to_vec2();
+        let min = to_screen_pixels(self.rect_points.min);
+        let max = to_screen_pixels(self.rect_points.max);
+        ScreenRect {
             x: min.x as i32,
             y: min.y as i32,
             width: (max.x - min.x) as i32,
@@ -142,7 +161,7 @@ impl Probe {
         if let Some(widgets) = &mut self.widgets_to_print {
             let shown: BTreeMap<_, _> = std::mem::take(&mut widgets.this_pass)
                 .into_iter()
-                .map(|(name, rect)| (name, ScreenRect::new(rect, window, pixels_per_point)))
+                .map(|(name, place)| (name, place.on_screen(window, pixels_per_point)))
                 .collect();
             for (name, rect) in &shown {
                 if widgets.last_shown_frame.get(name) != Some(rect) {
@@ -165,9 +184,9 @@ impl egui::Plugin for Probe {
     }
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
-        // egui runs the pass of a popup in the middle of the pass of the window.
-        // If the popup cleared the positions, the parts that the window added
-        // before the popup would have no probe line.
+        // egui runs the pass of a popup in the middle of the pass of the window. If the
+        // popup cleared the widgets, the ones that the window added before the popup
+        // would have no line.
         if ui.ctx().viewport_id() != ViewportId::ROOT {
             return;
         }
@@ -254,13 +273,12 @@ mod tests {
         assert_eq!(back, moved);
     }
 
-    #[test]
-    fn given_part_in_a_popup_when_frame_shown_then_position_from_the_popup() {
+    fn lines_after_frame_with_popup(popup_screen_rect_pixels: Option<Rect>) -> Vec<String> {
         let ctx = context(true);
         ctx.set_embed_viewports(false);
-        Context::set_immediate_viewport_renderer(|ctx, mut viewport| {
+        Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
             let info = egui::ViewportInfo {
-                inner_rect: Some(rect(300.0, 200.0, 400.0, 300.0)),
+                inner_rect: popup_screen_rect_pixels,
                 ..egui::ViewportInfo::default()
             };
             let id = viewport.ids.this;
@@ -282,10 +300,13 @@ mod tests {
             });
         })
         .drop_without_applying_deltas();
-        let lines = ctx.with_plugin(|probe: &mut Probe| probe.lines(WINDOW, 2.0));
+        take_lines(&ctx)
+    }
 
+    #[test]
+    fn given_widget_in_a_popup_when_frame_shown_then_position_from_the_popup() {
         assert_eq!(
-            lines.unwrap(),
+            lines_after_frame_with_popup(Some(rect(300.0, 200.0, 400.0, 300.0))),
             [
                 "app: widget item x=300 y=210 w=20 h=30",
                 "app: widget title x=82 y=64 w=6 h=8",

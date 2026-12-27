@@ -5,6 +5,10 @@
 //! so they can extend out of the window. A dialog is always inside its window. In
 //! a build for the host, all overlays are inside the window.
 //!
+//! On muffin, a menu, a list, and a tooltip are popup surfaces of the compositor,
+//! so they can extend out of the window. A dialog is always inside its window. In
+//! a build for the host, all overlays are inside the window.
+//!
 //! ```ignore
 //! if self.is_open {
 //!     let menu = Overlay {
@@ -25,6 +29,7 @@ use egui::{
     Align2, AreaState, Context, Event, Id, Key, LayerId, Modifiers, Order, Pos2, Rect, Sense, Ui,
     UiBuilder, Vec2, ViewportId, pos2,
 };
+use egui_muffin::PopupKind;
 
 use crate::{probe, style};
 
@@ -33,7 +38,7 @@ mod popup;
 #[cfg(test)]
 pub(crate) mod popup_tests;
 
-pub(crate) use per_viewport::PerViewport;
+pub(crate) use popup::PerViewport;
 use popup::{Compositor, PopupRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,13 +61,25 @@ impl OverlayKind {
         }
     }
 
+    fn layer(self, id: Id) -> LayerId {
+        LayerId::new(self.order(), id)
+    }
+
+    const fn popup_kind(self) -> Option<PopupKind> {
+        match self {
+            Self::Dialog => None,
+            Self::Menu => Some(PopupKind::Menu),
+            Self::Tooltip => Some(PopupKind::Tooltip),
+        }
+    }
+
     const fn takes_input(self) -> bool {
         !matches!(self, Self::Tooltip)
     }
 }
 
-/// The place of an overlay. If the overlay does not fit there, it moves the
-/// smallest distance that puts it fully into the window.
+/// If the overlay does not fit at this place, it moves the smallest distance that puts it
+/// fully on the screen, or fully in the window if it is not a popup.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OverlayPlace {
     /// The left edges align. If there is no space below `control`, the overlay is above
@@ -125,16 +142,50 @@ pub struct Overlay {
     pub size: Vec2,
 }
 
-/// The host draws the overlays inside the window.
-///
-/// The host keeps the last focus of the window and of each open menu and dialog.
-/// It gives the focus of egui only to a control of the top one of these.
+impl Overlay {
+    fn layer(&self) -> LayerId {
+        self.kind.layer(self.id)
+    }
+
+    fn rect_in(&self, window: Rect) -> Rect {
+        self.place.rect(self.size, window)
+    }
+}
+
 #[derive(Default)]
 pub struct OverlayHost {
     viewports: PerViewport<ViewportOverlays>,
 }
 
-/// The overlays of the window or of one popup.
+impl Press {
+    fn ends_with(&self, event: &Event) -> bool {
+        match event {
+            Event::PointerButton {
+                button, pressed, ..
+            } => !pressed && *button == self.button,
+            Event::PointerGone => true,
+            _ => false,
+        }
+    }
+}
+
+fn pointer_position(event: &Event) -> Option<Pos2> {
+    match *event {
+        Event::PointerMoved(pos) | Event::PointerButton { pos, .. } => Some(pos),
+        _ => None,
+    }
+}
+
+fn translate_pointer(mut event: Event, offset: Vec2) -> Event {
+    if let Event::PointerMoved(pos) | Event::PointerButton { pos, .. } = &mut event {
+        *pos += offset;
+    }
+    event
+}
+
+// An overlay in a popup is in two values of this type. The value of the popup is for the
+// contents of the overlay. The value of its owner is necessary because a menu takes the
+// keyboard from the controls there, and a menu that is not a submenu also takes the mouse.
 #[derive(Default)]
 struct ViewportOverlays {
     this_pass: Vec<OpenOverlay>,
@@ -179,15 +230,63 @@ fn is_submenu(overlays: &[OpenOverlay], kind: OverlayKind, parent_layer: LayerId
     kind == OverlayKind::Menu && overlays.iter().any(is_parent_menu)
 }
 
+struct FocusedControl {
+    id: Id,
+    layer: ControlLayer,
+}
+
+impl FocusedControl {
+    fn is_in(&self, layer: LayerId) -> bool {
+        matches!(self.layer, ControlLayer::Known(known) if known == layer)
+    }
+}
+
+enum ControlLayer {
+    Known(LayerId),
+    NotInLastTwoPasses,
+}
+
+fn focused_control(ctx: &Context) -> Option<FocusedControl> {
+    let id = ctx.memory(|memory| memory.focused())?;
+    let layer = ctx
+        .read_response(id)
+        .map_or(ControlLayer::NotInLastTwoPasses, |response| {
+            ControlLayer::Known(response.layer_id)
+        });
+    Some(FocusedControl { id, layer })
+}
+
+fn take_focus_request_for_parent(ctx: &Context, parent: ViewportId) -> Option<Id> {
+    let focus = ctx.memory(|memory| memory.focused())?;
+    let has_control = |viewport| {
+        ctx.viewport_for(viewport, |viewport| {
+            [&viewport.this_pass, &viewport.prev_pass]
+                .into_iter()
+                .any(|pass| pass.widgets.get(focus).is_some())
+        })
+    };
+    let is_in_parent_or_window = has_control(parent) || has_control(ViewportId::ROOT);
+    if has_control(ctx.viewport_id()) || !is_in_parent_or_window {
+        return None;
+    }
+    ctx.memory_mut(|memory| memory.surrender_focus(focus));
+    Some(focus)
+}
+
+struct PopupContents<R> {
+    result_unless_closed: Option<R>,
+    focus_request_for_parent: Option<Id>,
+}
+
 impl OverlayHost {
-    /// Shows an overlay above the window, or above the overlay of `ui`.
-    /// `contents` draws the full overlay, with its fill and its outline, in
-    /// `Ui::max_rect`.
+    /// Call this function in each frame in which the overlay is open. `contents` draws the
+    /// full overlay, with its fill and its outline, in `Ui::max_rect`. In a popup, the
+    /// positions in `contents` start at the top left corner of the popup.
     ///
-    /// Returns `None` in the frame in which the user closes the overlay with
-    /// `Esc` or with a press outside. The host then draws nothing, and the
-    /// owner stops the calls. The control that had the focus before gets the
-    /// focus again.
+    /// Returns `None` when the overlay closed, for example after `Esc`, after a press
+    /// outside, or because the compositor closed the popup. The owner then stops the
+    /// calls, and the control that had the focus before gets it again. The function can
+    /// still call `contents` in that frame, and it then drops the result.
     ///
     /// A new menu or dialog takes the focus from the window, and `contents` can request it
     /// for one of its controls. If the program requests the focus for a control below the
@@ -195,30 +294,117 @@ impl OverlayHost {
     /// request the focus for it. In the other sequence, the control can get the text of
     /// that frame and show the focus ring until the next frame.
     pub fn show<R>(ui: &Ui, overlay: Overlay, contents: impl FnOnce(&mut Ui) -> R) -> Option<R> {
-        let Overlay {
-            id,
-            name,
-            kind,
-            place,
-            size,
-        } = overlay;
         let ctx = ui.ctx();
-        let window = ctx.content_rect();
-        let layer = LayerId::new(kind.order(), id);
-        let rect = place.rect(size, window);
+        if Self::is_closed_by_user(ctx, overlay.id) {
+            return None;
+        }
+        if let Some(compositor) = Compositor::of(ctx)
+            && let Some(request) = PopupRequest::from_overlay(&overlay, ctx.pixels_per_point())
+        {
+            Self::open_popup(ui, &overlay);
+            let parent = ctx.viewport_id();
+            let popup = compositor.show(ctx, request, |ui| {
+                Self::show_popup_contents(ui, &overlay, parent, contents)
+            });
+            return Self::finish_popup(ctx, overlay.id, popup);
+        }
+        let rect = overlay.rect_in(ctx.content_rect());
         let rect = style::appearance(ctx).scale().round_rect(rect);
+        Some(Self::show_contents(ui, &overlay, rect, contents))
+    }
 
-        let is_submenu = Self::with(ctx, |overlays| {
-            if overlays.closing.contains(&id) {
-                return None;
+    fn is_closed_by_user(ctx: &Context, id: Id) -> bool {
+        Self::with_current_viewport(ctx, |overlays| overlays.closed_by_user.contains(&id))
+    }
+
+    fn open(ui: &Ui, overlay: &Overlay, rect_in_viewport: Option<Rect>) {
+        let ctx = ui.ctx();
+        Self::with_current_viewport(ctx, |overlays| {
+            let open = OpenOverlay {
+                overlay: *overlay,
+                rect_in_viewport,
+                parent_layer: ui.layer_id(),
+            };
+            overlays.open(ctx, open);
+        });
+    }
+
+    fn open_popup(ui: &Ui, overlay: &Overlay) {
+        // The compositor decides the place while it shows the popup.
+        Self::open(ui, overlay, None);
+        if Self::takes_mouse_from_viewport(ui, overlay) {
+            // The compositor gives the window the mouse beside the popup. This layer keeps
+            // that mouse from the controls of the window.
+            let window = ui.ctx().content_rect();
+            Self::add_layer(ui.ctx(), overlay, window, window);
+        }
+        let place = PopupPlace::new(overlay.place, overlay.size, ctx.pixels_per_point());
+        let parent = ctx.viewport_id();
+        let output = compositor.show(ctx, overlay.id, kind, place, |ui| {
+            let ctx = ui.ctx();
+            let result = Self::show_contents(ui, overlay, ctx.content_rect(), contents);
+            // The popup gets `Esc`, so only the overlays of the popup know that the
+            // user closes it.
+            let is_closing = Self::with(ctx, |overlays| overlays.closing.contains(&overlay.id));
+            let request = take_focus_request(ctx, parent);
+            ((!is_closing).then_some(result), request)
+        });
+        let (result, request) = output.unwrap_or_default();
+        Self::with(ctx, |overlays| {
+            if let (Some(popup), Some(window)) = (popup, window)
+                && let Some(open) = overlays.open.iter_mut().find(|open| open.id == overlay.id)
+            {
+                open.rect = popup.translate(-window.min.to_vec2());
             }
-            overlays.open(ctx, &overlay, rect, ui.layer_id());
-            Some(kind == OverlayKind::Menu && overlays.is_in_menu(ui.layer_id()))
-        })?;
+            if let Some(control) = focus_request {
+                overlays.request_focus_below_popup(ctx, control);
+            }
+            if result.is_none() {
+                overlays.remove(id);
+            }
+        });
+        result
+    }
 
-        // The parent menu of a submenu still gets the mouse.
-        let blocks_window = kind.takes_input() && !is_submenu;
-        let area = if blocks_window { window } else { rect };
+    fn popup_rect_in_viewport(ctx: &Context, id: Id) -> Option<Rect> {
+        let popup = Self::screen_rect_points(ctx, ViewportId(id))?;
+        let viewport = Self::screen_rect_points(ctx, ctx.viewport_id())?;
+        Some(popup.translate(-viewport.min.to_vec2()))
+    }
+
+    fn show_contents<R>(
+        ui: &Ui,
+        overlay: &Overlay,
+        rect: Rect,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        let ctx = ui.ctx();
+        Self::open(ui, overlay, Some(rect));
+        let mouse_area = if Self::takes_mouse_from_viewport(ui, overlay) {
+            ctx.content_rect()
+        } else {
+            rect
+        };
+        let mut ui = Self::add_layer(ctx, overlay, mouse_area, rect);
+        probe::widget(ctx, overlay.name, rect);
+        let result = contents(&mut ui);
+        // If `contents` requests the focus for a control below the overlay, the user did
+        // not move it. We then note nothing.
+        if focused_control(ctx).is_some_and(|focused| focused.is_in(overlay.layer())) {
+            Self::note_focus(ctx);
+        }
+        result
+    }
+
+    fn takes_mouse_from_viewport(ui: &Ui, overlay: &Overlay) -> bool {
+        Self::with_current_viewport(ui.ctx(), |overlays| {
+            overlays.gives_mouse_to(overlay, ui.layer_id())
+        })
+    }
+
+    fn add_layer(ctx: &Context, overlay: &Overlay, mouse_area: Rect, contents_rect: Rect) -> Ui {
+        let Overlay { id, kind, .. } = *overlay;
+        let layer = overlay.layer();
         ctx.memory_mut(|memory| {
             memory.areas_mut().set_state(
                 layer,
@@ -233,7 +419,7 @@ impl OverlayHost {
         });
         let builder = UiBuilder::new().layer_id(layer).max_rect(contents_rect);
         let mut ui = Ui::new(ctx.clone(), id, builder);
-        ui.set_clip_rect(window);
+        ui.set_clip_rect(ctx.content_rect());
         if kind.takes_input() {
             // Without this widget, a control below an empty part of the overlay gets the
             // mouse. A submenu can cover an item of its menu.
@@ -243,13 +429,12 @@ impl OverlayHost {
         ui
     }
 
-    /// The width that a tooltip can have, in points. It is the width of the
-    /// screen, or of the window if the tooltip is inside the window.
-    pub(crate) fn largest_tooltip_width(ctx: &Context) -> f32 {
+    pub(crate) fn max_tooltip_width(ctx: &Context) -> f32 {
         Compositor::of(ctx)
             .and_then(|compositor| compositor.screen_width_pixels())
-            .map_or(ctx.content_rect().width(), |width| {
-                width / ctx.pixels_per_point()
+            .map_or(ctx.content_rect().width(), |width_pixels| {
+                let scale = style::appearance(ctx).scale();
+                scale.pixels_to_points(width_pixels)
             })
     }
 
@@ -472,9 +657,10 @@ impl ViewportOverlays {
                 .any(|submenu| self.is_in_menu_tree(submenu, layer))
     }
 
-    fn open(&mut self, ctx: &Context, overlay: &Overlay, rect: Rect, parent: LayerId) {
-        let Overlay { id, kind, .. } = *overlay;
-        let layer = overlay.layer();
+    fn open(&mut self, ctx: &Context, open: OpenOverlay) {
+        let Overlay { id, kind, .. } = open.overlay;
+        let layer = open.overlay.layer();
+        let parent_layer = open.parent_layer;
         let is_new = self.prev_pass.iter().all(|prev| prev.overlay.id != id);
         let is_top = kind.takes_input()
             && top_overlay(self.prev_pass.iter()).is_none_or(|top| {
@@ -660,8 +846,9 @@ impl ViewportOverlays {
                 .any(|submenu| self.is_on_menu(submenu, pixel_center))
     }
 
-    /// Applies one event. Returns `false` if the controls do not get the event.
-    fn apply(&mut self, event: &Event) -> bool {
+    /// Applies one event of `viewport`. Returns `false` if the controls do not get
+    /// the event.
+    fn apply(&mut self, viewport: ViewportId, event: &Event) -> bool {
         match *event {
             Event::Key {
                 key: Key::Escape,
@@ -684,8 +871,10 @@ impl ViewportOverlays {
                 self.close_menus(|host, menu| !host.is_on_menu(menu, pos));
                 true
             }
-            // The user presses in a different window or goes to it.
-            Event::WindowFocused(false) => {
+            // The user presses in a different window or goes to it. A menu in a popup stays
+            // open, because the keyboard can come back to it a moment after its submenu
+            // closed. The compositor closes it at a press outside.
+            Event::WindowFocused(false) if viewport == ViewportId::ROOT => {
                 self.close_menus(|_, _| true);
                 Delivery::ToControls
             }
@@ -700,7 +889,8 @@ impl egui::Plugin for OverlayHost {
     }
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
-        let overlays = self.viewports.begin_pass(ui.ctx().viewport_id());
+        let viewport = ui.ctx().viewport_id();
+        let overlays = self.viewports.begin_pass(viewport);
         overlays.finish_first_pass();
         overlays.closed_by_user.clear();
         let scale = style::appearance(ui.ctx()).scale();

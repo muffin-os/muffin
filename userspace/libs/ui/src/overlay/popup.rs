@@ -1,4 +1,9 @@
-use egui::{Id, Rect, Vec2, pos2};
+//! The popup surfaces of the compositor, and the state that a plugin of egui keeps for
+//! each viewport.
+
+use std::mem;
+
+use egui::{Id, Rect, Vec2, ViewportId, ViewportIdMap, pos2};
 use egui_muffin::{PopupKind, Side};
 
 #[cfg(target_os = "muffin")]
@@ -51,7 +56,7 @@ mod surface {
     use std::sync::OnceLock;
 
     use egui::{Context, Ui};
-    use egui_muffin::{Popup, screen_size};
+    use egui_muffin::{Popup, screen_size_px};
 
     use super::PopupRequest;
 
@@ -60,10 +65,10 @@ mod surface {
             Self {
                 id: request.id,
                 kind: request.kind,
-                anchor: request.anchor_in_parent_pixels,
+                anchor_px: request.anchor_in_parent_pixels,
                 side: request.side,
-                gap: request.gap_pixels,
-                size: request.size_pixels,
+                gap_px: request.gap_pixels,
+                size_px: request.size_pixels,
             }
         }
     }
@@ -112,5 +117,9 @@ impl Compositor {
         _contents: impl FnOnce(&mut egui::Ui) -> R,
     ) -> Option<R> {
         match *self {}
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.entries.values_mut().map(|entry| &mut entry.value)
     }
 }

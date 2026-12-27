@@ -23,7 +23,6 @@ use muffin_theme::{Length, Role, TextStyle};
 use crate::overlay::{Overlay, OverlayHost, OverlayKind, OverlayPlace, PerViewport};
 use crate::{keys, style, text};
 
-/// The name of the tooltip in its probe line. The window has one tooltip.
 const PROBE_NAME: &str = "tooltip";
 
 /// Writes the text of a tooltip that has more than one part, for example the name of a
@@ -79,8 +78,9 @@ impl Anchor {
 }
 
 impl<'a> Tooltip<'a> {
-    /// A tooltip below the control. If the text is wider than the window, the
-    /// tooltip cuts it at the end.
+    /// The tooltip is below the control. It cuts the end of a text that is wider than the
+    /// screen. A tooltip that is inside the window cuts a text that is wider than the
+    /// window.
     pub const fn new(text: &'a str) -> Self {
         Self {
             text,
@@ -125,7 +125,8 @@ impl<'a> Tooltip<'a> {
             return;
         }
 
-        let caption = Caption::new(ctx, self.text, Length::SizeTooltip);
+        let max_width = OverlayHost::max_tooltip_width(ctx);
+        let caption = Caption::with_max_width(ctx, self.text, Length::SizeTooltip, max_width);
         let gap = style::appearance(ctx).length(Length::Space4);
         let overlay = Overlay {
             id: Self::id_for(control.id),
@@ -148,20 +149,24 @@ pub(crate) struct Caption {
 }
 
 impl Caption {
+    /// The caption cuts a text that is wider than the window.
     pub fn new(ctx: &Context, text: &str, height: Length) -> Self {
+        Self::with_max_width(ctx, text, height, ctx.content_rect().width())
+    }
+
+    /// The size includes the outline. Each side is a full number of display pixels.
+    #[must_use]
+    pub const fn size(&self) -> Vec2 {
+        self.size
+    }
+
+    fn with_max_width(ctx: &Context, text: &str, height: Length, max_width: f32) -> Self {
         let appearance = style::appearance(ctx);
-        let padding = 2.0 * appearance.length(Length::Space8);
-        let largest_text_width = ctx.content_rect().width() - padding;
-        let text = text::cut_end(
-            ctx,
-            text,
-            TextStyle::Caption,
-            Role::Text,
-            largest_text_width,
-        );
-        // We round up, so that the text always has its full padding.
-        let factor = appearance.scale().factor();
-        let text_width = (text.size().x * factor).ceil() / factor;
+        let padding = 2.0 * appearance.length(Self::SIDE_PADDING);
+        let max_text_width = max_width - padding;
+        let text = text::cut_end(ctx, text, TextStyle::Caption, Role::Text, max_text_width);
+        // With `GlobalScale::round`, the padding could be smaller than the design.
+        let text_width = appearance.scale().round_up(text.size().x);
         Self {
             size: vec2(text_width + padding, appearance.length(height)),
             text,

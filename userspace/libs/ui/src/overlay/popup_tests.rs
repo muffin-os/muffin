@@ -6,28 +6,31 @@ use egui::{
     Context, Event, Id, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Ui, ViewportBuilder,
     ViewportId, ViewportIdPair, pos2, vec2,
 };
-use egui_muffin::PopupKind;
+use egui_muffin::{PopupKind, Side};
 
-use super::popup::PopupRequest;
+use super::popup::{PerViewport, PopupRequest};
 use super::{Overlay, OverlayHost, OverlayKind, OverlayPlace};
 use crate::states::{Control, Interaction, State};
+use crate::style::Appearance;
 use crate::style::tests::{WINDOW, appearance_with, context, frame, window_input};
 use crate::tooltip::Tooltip;
 use crate::tooltip::tests::{TOOLTIP_GAP, TOOLTIP_HEIGHT};
 
 const WINDOW_ORIGIN_PIXELS: Pos2 = pos2(100.0, 50.0);
 
+const SCREEN_WIDTH_PIXELS: f32 = 1280.0;
+
 /// A compositor that shows popups in a test on the host. It replaces the frame
-/// loop of `egui_muffin`.
+/// loop of `egui_muffin`. The host of the overlays uses it after
+/// [`TestWindow::with_popup_overlays`]. The screen has no edges.
 #[derive(Clone, Default)]
 pub(crate) struct TestCompositor {
     popups: Arc<Mutex<Vec<TestPopup>>>,
 }
 
-struct TestPopup {
-    id: Id,
-    kind: PopupKind,
-    /// The place on the screen, in display pixels.
+pub(crate) struct TestPopup {
+    pub(crate) id: Id,
+    pub(crate) kind: PopupKind,
     pub(crate) rect: Rect,
     pub(crate) events: Vec<Event>,
     /// The shapes of the last frame. Each position is in points from the top left
@@ -130,6 +133,37 @@ impl TestCompositor {
         result
     }
 
+    pub(super) fn of(ctx: &Context) -> Option<Self> {
+        ctx.data(|data| data.get_temp(Id::NULL))
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "the compositor of muffin has the same function"
+    )]
+    pub(super) fn screen_width_pixels(&self) -> Option<f32> {
+        Some(SCREEN_WIDTH_PIXELS)
+    }
+
+    pub(super) fn show<R>(
+        &self,
+        ctx: &Context,
+        request: PopupRequest,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> Option<R> {
+        let anchor = request.anchor_in_parent_pixels;
+        let gap = request.gap_pixels as f32;
+        let min = match request.side {
+            Side::Below => anchor.left_bottom() + vec2(0.0, gap),
+            Side::Right => anchor.right_top() + vec2(gap, 0.0),
+            Side::Above | Side::Left => panic!("the host asks only for Below and Right"),
+        };
+        let parent = ctx.input(|input| input.viewport().inner_rect).unwrap();
+        let screen_rect_pixels =
+            Rect::from_min_size(parent.min + min.to_vec2(), request.size_pixels);
+        self.show_at(ctx, request.id, request.kind, screen_rect_pixels, contents)
+    }
+
     fn run_viewport(&self, ctx: &Context, mut viewport: ImmediateViewport) {
         let id = viewport.ids.this.0;
         let parent_time_secs = ctx.input(|input| input.time);
@@ -152,7 +186,11 @@ struct TestWindow {
 
 impl TestWindow {
     fn new() -> Self {
-        let ctx = context(appearance_with(""));
+        Self::with_appearance(appearance_with(""))
+    }
+
+    fn with_appearance(appearance: Appearance) -> Self {
+        let ctx = context(appearance);
         crate::runtime::prepare_input(&ctx);
         Self {
             compositor: TestCompositor::install(&ctx),
@@ -161,8 +199,6 @@ impl TestWindow {
         }
     }
 
-    /// A window in which the host of the overlays shows menus and tooltips in
-    /// popups.
     fn with_popup_overlays(appearance: Appearance) -> Self {
         let window = Self::with_appearance(appearance);
         window.compositor.use_for_overlays(&window.ctx);
@@ -450,4 +486,443 @@ fn given_popup_of_a_dialog_when_frames_run_then_dialog_keeps_focus_and_keyboard(
     window.settle(&mut show);
     assert_eq!(window.focus(), None);
     assert!(!is_open);
+}
+
+#[test]
+fn given_overlay_place_when_popup_asked_for_then_display_pixels() {
+    let anchor = Rect::from_min_max(pos2(10.0, 20.0), pos2(90.0, 48.0));
+    let request = |place| {
+        let overlay = Overlay {
+            size: vec2(100.0, 24.0),
+            ..menu("menu", place)
+        };
+        PopupRequest::from_overlay(&overlay, 1.5).unwrap()
+    };
+
+    let below = request(OverlayPlace::Below {
+        control: anchor,
+        gap: 4.0,
+    });
+    assert_eq!(
+        below,
+        PopupRequest {
+            id: Id::unique("menu"),
+            kind: PopupKind::Menu,
+            anchor_in_parent_pixels: Rect::from_min_max(pos2(15.0, 30.0), pos2(135.0, 72.0)),
+            side: Side::Below,
+            gap_pixels: 6,
+            size_pixels: vec2(150.0, 36.0),
+        }
+    );
+    let beside = request(OverlayPlace::Beside {
+        item: anchor,
+        gap: 0.0,
+    });
+    assert_eq!(
+        (beside.anchor_in_parent_pixels, beside.side),
+        (below.anchor_in_parent_pixels, Side::Right)
+    );
+    let at = request(OverlayPlace::TopLeftAt(pos2(10.0, 20.0)));
+    let at_anchor = at.anchor_in_parent_pixels;
+    assert_eq!(
+        (at_anchor.max, at.side, at.gap_pixels),
+        (pos2(15.0, 30.0), Side::Below, 0)
+    );
+    assert_eq!(at_anchor.width(), 0.0);
+    assert!(at_anchor.top() < -20_000.0, "a popup fits above the anchor");
+}
+
+pub(super) const TITLE: Rect = Rect::from_min_max(pos2(10.0, 10.0), pos2(90.0, 38.0));
+pub(super) const COVERED_BY_OVERLAY: Rect = Rect::from_min_max(pos2(10.0, 60.0), pos2(90.0, 88.0));
+pub(super) const FAR: Rect = Rect::from_min_max(pos2(400.0, 300.0), pos2(480.0, 328.0));
+const OVERLAY_SIZE: egui::Vec2 = vec2(200.0, 100.0);
+const ITEM_SIZE: egui::Vec2 = vec2(200.0, 28.0);
+
+#[derive(Default)]
+struct MenuWindow {
+    is_open: bool,
+    has_submenu: bool,
+    menu_that_requests_focus_for_far: Option<&'static str>,
+    is_closed_by_its_code: bool,
+    covered: Option<Interaction>,
+    far: Option<Interaction>,
+    item: Option<Interaction>,
+    submenu_item: Option<Interaction>,
+    /// The keys that the menu got in this frame.
+    menu_keys: Vec<Key>,
+}
+
+pub(super) fn overlay(name: &'static str, kind: OverlayKind, place: OverlayPlace) -> Overlay {
+    Overlay {
+        id: Id::unique(name),
+        name,
+        kind,
+        place,
+        size: OVERLAY_SIZE,
+    }
+}
+
+impl MenuWindow {
+    fn show(&mut self, ui: &Ui) {
+        control("title", TITLE).act_on_press(ui);
+        self.covered = Some(control("covered", COVERED_BY_OVERLAY).act_on_release(ui));
+        let far = control("far", FAR).primary().act_on_release(ui);
+        let far_response = far.response.clone();
+        let request = |from| {
+            if self.menu_that_requests_focus_for_far == Some(from) {
+                far_response.request_focus();
+            }
+        };
+        self.far = Some(far);
+        (self.item, self.submenu_item) = (None, None);
+        self.keys_pressed_in_menu.clear();
+        if !self.is_open {
+            return;
+        }
+        let place = OverlayPlace::Below {
+            control: TITLE,
+            gap: 0.0,
+        };
+        let shown = OverlayHost::show(ui, menu("menu", place), |ui| {
+            let rect = first_item_rect(ui);
+            let item = control("item", rect).act_on_release(ui);
+            if self.has_submenu {
+                let place = OverlayPlace::Beside {
+                    item: rect,
+                    gap: 0.0,
+                };
+                let shown = OverlayHost::show(ui, menu("submenu", place), |ui| {
+                    request("submenu");
+                    let rect = first_item_rect(ui);
+                    if is_released_on(ui, rect) {
+                        self.released_on.push("submenu");
+                    }
+                    control("submenu item", rect).act_on_release(ui)
+                });
+                self.has_submenu = shown.is_some();
+                self.submenu_item = shown;
+            }
+            request("menu");
+            self.item = Some(item);
+            ui.input(|input| {
+                self.keys_pressed_in_menu = Key::ALL
+                    .iter()
+                    .copied()
+                    .filter(|key| input.key_pressed(*key))
+                    .collect();
+            });
+            if self.is_closed_by_its_code {
+                OverlayHost::close(ui.ctx(), Id::unique("menu"));
+            }
+        });
+        self.is_open = shown.is_some() && !self.is_closed_by_its_code;
+    }
+
+    fn open(&mut self, window: &mut TestWindow, has_submenu: bool) {
+        window.run(vec![], |ui| self.show(ui));
+        window.run(vec![key_event(Key::Tab, true)], |ui| self.show(ui));
+        assert_eq!(window.focus(), Some(Id::unique("title")));
+        self.is_open = true;
+        self.has_submenu = has_submenu;
+        window.settle(|ui| self.show(ui));
+        assert_eq!(window.focus(), None);
+    }
+
+    fn run_with_popup_event(&mut self, window: &mut TestWindow, name: &'static str, event: Event) {
+        window.queue_popup_events(name, vec![event]);
+        window.run(vec![], |ui| self.show(ui));
+    }
+}
+
+fn reaction(control: Option<&Interaction>) -> Reaction {
+    Reaction::from(control.unwrap())
+}
+
+#[test]
+fn given_open_menu_when_drawn_then_popup_below_the_title_and_contents_in_the_popup() {
+    for scale in [Scale::Percent100, Scale::Percent200] {
+        let factor = scale.factor();
+        let mut window = TestWindow::with_popup_overlays(appearance_at(scale));
+        let mut menus = MenuWindow::default();
+        menus.open(&mut window, true);
+
+        let popups = window.compositor.popups();
+        let screen_rects_pixels: Vec<Rect> = popups
+            .iter()
+            .map(|popup| popup.screen_rect_pixels)
+            .collect();
+        let menu = WINDOW_ORIGIN_PIXELS + TITLE.left_bottom().to_vec2() * factor;
+        let submenu = menu + vec2(ITEM_SIZE.x, 0.0) * factor;
+        let size = OVERLAY_SIZE * factor;
+        assert_eq!(
+            screen_rects_pixels,
+            [menu, submenu].map(|min| Rect::from_min_size(min, size))
+        );
+        for item in [&menus.item, &menus.submenu_item] {
+            let rect = item.as_ref().unwrap().response.rect;
+            assert_eq!(rect, Rect::from_min_size(Pos2::ZERO, ITEM_SIZE));
+        }
+    }
+}
+
+#[test]
+fn given_open_menu_when_mouse_and_keys_used_in_the_window_then_its_controls_do_nothing() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, false);
+
+    for position in [COVERED_BY_OVERLAY.center(), FAR.center()] {
+        window.run(vec![Event::PointerMoved(position)], |ui| menus.show(ui));
+        window.run(vec![], |ui| menus.show(ui));
+        assert_eq!(reaction(menus.covered.as_ref()), Reaction::REST);
+        assert_eq!(reaction(menus.far.as_ref()), Reaction::REST);
+    }
+    for key in [Key::Enter, Key::Tab, Key::Space] {
+        for is_pressed in [true, false] {
+            window.run(vec![key_event(key, is_pressed)], |ui| menus.show(ui));
+            assert_eq!(reaction(menus.far.as_ref()), Reaction::REST);
+            assert_eq!(window.focus(), None);
+        }
+    }
+    assert!(menus.is_open);
+}
+
+#[test]
+fn given_menu_when_mouse_and_enter_used_in_it_then_its_item_and_its_code_get_them() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, true);
+
+    for (name, position) in [("menu", pos2(20.0, 10.0)), ("submenu", pos2(30.0, 10.0))] {
+        let steps = [
+            (Event::PointerMoved(position), Reaction::HOVER),
+            (button_event(position, true), Reaction::PRESSED),
+            (button_event(position, false), Reaction::CLICKED),
+        ];
+        for (event, expected) in steps {
+            menus.run_with_popup_event(&mut window, name, event);
+
+            let [item, other] = if name == "menu" {
+                [&menus.item, &menus.submenu_item]
+            } else {
+                [&menus.submenu_item, &menus.item]
+            };
+            assert_eq!(reaction(item.as_ref()), expected, "{name}");
+            assert_eq!(reaction(other.as_ref()), Reaction::REST, "{name}");
+        }
+        menus.run_with_popup_event(&mut window, name, Event::PointerGone);
+    }
+    menus.run_with_popup_event(&mut window, "menu", key_event(Key::Enter, true));
+    assert_eq!(menus.keys_pressed_in_menu, [Key::Enter]);
+}
+
+#[test]
+fn given_submenu_when_escape_pressed_then_one_level_closes_and_title_gets_the_focus() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, true);
+
+    menus.run_with_popup_event(&mut window, "submenu", key_event(Key::Escape, true));
+    assert_eq!((menus.is_open, menus.has_submenu), (true, false));
+    window.settle(|ui| menus.show(ui));
+    menus.run_with_popup_event(&mut window, "menu", key_event(Key::Escape, true));
+
+    assert!(!menus.is_open);
+    // The popup of the closed menu is on the screen until the next frame, so the contents
+    // of the menu ran one more time.
+    assert!(menus.item.is_some());
+    assert_eq!(menus.keys_pressed_in_menu, []);
+    assert_eq!(window.focus(), Some(Id::unique("title")));
+    assert!(window.wants_a_frame());
+    window.settle(|ui| menus.show(ui));
+    assert!(window.compositor.popups().is_empty());
+}
+
+#[test]
+fn given_menu_when_keyboard_comes_back_after_its_submenu_then_menu_stays_open() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, true);
+
+    menus.has_submenu = false;
+    for has_focus in [false, true] {
+        menus.run_with_popup_event(&mut window, "menu", Event::WindowFocused(has_focus));
+    }
+
+    assert!(menus.is_open);
+}
+
+#[test]
+fn given_open_menu_when_compositor_closes_it_then_title_gets_the_focus() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, false);
+
+    window.compositor.popups()[0].is_closed_by_press_outside = true;
+    window.run(vec![], |ui| menus.show(ui));
+
+    assert!(!menus.is_open);
+    assert_eq!(window.focus(), Some(Id::unique("title")));
+}
+
+#[test]
+fn given_request_for_the_window_from_a_menu_when_menu_closes_then_control_gets_the_focus() {
+    for from in ["menu", "submenu"] {
+        let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+        let mut menus = MenuWindow::default();
+        menus.open(&mut window, from == "submenu");
+
+        menus.menu_that_requests_focus_for_far = Some(from);
+        window.run(vec![], |ui| menus.show(ui));
+        menus.menu_that_requests_focus_for_far = None;
+        assert_eq!(window.focus(), None, "{from}");
+        menus.run_with_popup_event(&mut window, "menu", key_event(Key::Enter, true));
+        assert_eq!(menus.keys_pressed_in_menu, [Key::Enter], "{from}");
+        menus.is_open = false;
+        window.settle(|ui| menus.show(ui));
+
+        assert_eq!(window.focus(), Some(Id::unique("far")), "{from}");
+    }
+}
+
+#[test]
+fn given_command_that_closes_its_menu_when_frame_ends_then_title_has_the_focus() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, false);
+
+    menus.is_closed_by_its_code = true;
+    window.run(vec![], |ui| menus.show(ui));
+
+    assert_eq!(window.focus(), Some(Id::unique("title")));
+}
+
+#[test]
+fn given_menu_in_a_dialog_when_escape_pressed_then_menu_closes_and_dialog_stays() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let (mut has_dialog, mut has_menu) = (true, false);
+    let mut run = |window: &mut TestWindow, opens_menu: bool, events| {
+        has_menu |= opens_menu;
+        window.run(events, |ui| {
+            if !has_dialog {
+                return;
+            }
+            let place = OverlayPlace::TopLeftAt(pos2(100.0, 60.0));
+            let dialog = overlay("dialog", OverlayKind::Dialog, place);
+            let shown = OverlayHost::show(ui, dialog, |ui| {
+                let button = control("button", ui.max_rect()).act_on_release(ui);
+                let place = OverlayPlace::Below {
+                    control: button.response.rect,
+                    gap: 0.0,
+                };
+                has_menu = has_menu && OverlayHost::show(ui, menu("menu", place), |_| ()).is_some();
+            });
+            has_dialog = shown.is_some();
+        });
+        (has_dialog, has_menu)
+    };
+    let button = Some(Id::unique("button"));
+    run(&mut window, false, vec![]);
+    assert!(
+        window.compositor.popups().is_empty(),
+        "the dialog is not inside the window"
+    );
+    run(&mut window, false, vec![key_event(Key::Tab, true)]);
+    assert_eq!(window.focus(), button);
+    for _ in 0..3 {
+        assert_eq!(run(&mut window, true, vec![]), (true, true));
+        assert_eq!(window.focus(), None);
+    }
+
+    window.queue_popup_events("menu", vec![key_event(Key::Escape, true)]);
+    assert_eq!(run(&mut window, false, vec![]), (true, false));
+    assert_eq!(window.focus(), button);
+    run(&mut window, false, vec![]);
+
+    let escape = vec![key_event(Key::Escape, true)];
+    assert_eq!(run(&mut window, false, escape), (false, false));
+}
+
+#[test]
+fn given_control_with_tooltip_when_cursor_rests_then_popup_next_to_it_until_cursor_leaves() {
+    let long_text = "long ".repeat(200);
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut show = |ui: &mut Ui| {
+        let title = control("title", TITLE).act_on_press(ui);
+        Tooltip::new(&long_text).show(ui, &title.response);
+        let place = OverlayPlace::TopLeftAt(pos2(300.0, 100.0));
+        OverlayHost::show(ui, menu("menu", place), |ui| {
+            let item = control("item", first_item_rect(ui));
+            let item = item.enabled(false).act_on_release(ui).response;
+            Tooltip::new("Reason").for_menu_item(false).show(ui, &item);
+        });
+    };
+    window.run(vec![], &mut show);
+    let tooltips = |window: &TestWindow| {
+        let popups = window.compositor.popups();
+        let tooltips = popups
+            .iter()
+            .filter(|popup| popup.kind == PopupKind::Tooltip);
+        tooltips
+            .map(|popup| popup.screen_rect_pixels)
+            .collect::<Vec<_>>()
+    };
+
+    window.queue_popup_events("menu", vec![Event::PointerMoved(pos2(20.0, 10.0))]);
+    window.run(vec![], &mut show);
+    window.run(vec![], &mut show);
+    assert_eq!(tooltips(&window), []);
+    window.time_secs += 0.3;
+    for _ in 0..3 {
+        window.settle(&mut show);
+        let menu = WINDOW_ORIGIN_PIXELS + vec2(300.0, 100.0);
+        let [tooltip] = tooltips(&window)[..] else {
+            panic!("there is one tooltip");
+        };
+        let center_offset = (ITEM_SIZE.y - TOOLTIP_HEIGHT) / 2.0;
+        assert_eq!(
+            tooltip.min,
+            menu + vec2(ITEM_SIZE.x + TOOLTIP_GAP, center_offset)
+        );
+        assert_eq!(tooltip.height(), TOOLTIP_HEIGHT);
+    }
+    window.queue_popup_events("menu", vec![Event::PointerGone]);
+    window.run(vec![], &mut show);
+    assert_eq!(tooltips(&window), []);
+
+    let mut show = |ui: &mut Ui| {
+        let title = control("title", TITLE).act_on_press(ui);
+        Tooltip::new(&long_text).show(ui, &title.response);
+    };
+    window.settle(&mut show);
+    window.run(vec![key_event(Key::Tab, true)], &mut show);
+    let [tooltip] = tooltips(&window)[..] else {
+        panic!("there is one tooltip");
+    };
+    assert_eq!(
+        tooltip.min,
+        WINDOW_ORIGIN_PIXELS + TITLE.left_bottom().to_vec2() + vec2(0.0, TOOLTIP_GAP)
+    );
+    assert!((SCREEN_WIDTH_PIXELS - 20.0..=SCREEN_WIDTH_PIXELS).contains(&tooltip.width()));
+}
+
+#[test]
+fn given_long_tooltip_at_200_percent_when_shown_then_not_wider_than_the_screen() {
+    let mut window = TestWindow::with_popup_overlays(appearance_at(Scale::Percent200));
+    let text = "long ".repeat(200);
+    let mut show = |ui: &mut Ui| {
+        let title = control("title", TITLE).act_on_press(ui);
+        Tooltip::new(&text).show(ui, &title.response);
+    };
+    window.run(vec![], &mut show);
+
+    window.run(vec![key_event(Key::Tab, true)], &mut show);
+
+    let popups = window.compositor.popups();
+    assert_eq!(popups.len(), 1);
+    let width_pixels = popups[0].screen_rect_pixels.width();
+    assert!(
+        (SCREEN_WIDTH_PIXELS - 40.0..=SCREEN_WIDTH_PIXELS).contains(&width_pixels),
+        "{width_pixels}"
+    );
 }
