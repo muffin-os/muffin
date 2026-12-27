@@ -1080,7 +1080,6 @@ fn given_danger_dialog_when_confirmed_then_no_note_and_reason_for_each_command()
     window.open(View::Dialogs);
     window.click("Delete all permanently…");
     window.check_text("Delete 5 notes permanently?", TextStyle::Title, Role::Text);
-    // One of the five notes is in the bin.
     let hint = "This number includes the notes in the bin. You cannot undo this.";
     window.check_text(hint, TextStyle::Body, Role::Text);
     window.key(Key::Enter);
