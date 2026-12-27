@@ -68,49 +68,21 @@ fn check_focus_ring(ui: &mut UiSession, focused: ShownNotification) -> Result<()
     screen.check_inner_focus_ring(ring, Role::AccentBorder)
 }
 
-/// A release on the text opens the source. The program `notify-mail` does not run yet, and its
-/// window gets the key that the user presses before it opens.
-fn use_the_mouse(ui: &mut UiSession) -> Result<(), String> {
-    let line_count = click(ui, "text-1", &[HIDDEN.to_owned()])?;
-    ui.key("x")?;
-    let opened = [
-        focus_line(NOTES, false),
-        focus_line(MAIL, true),
-        format!("{MAIL}: key X"),
+fn close_and_act_with_the_keyboard(ui: &mut UiSession) -> Result<(), String> {
+    let [_, success, critical] = FIRST_NOTIFICATIONS;
+    call_newest(ui, critical.id)?;
+    check_focus_ring(ui, critical)?;
+    let first_line_index = close_with_esc(ui)?;
+    ui.wait_for_lines(first_line_index, &[count_marker(3)])?;
+
+    call_newest(ui, success.id)?;
+    let markers = [
+        LAYER_HIDDEN,
+        NOTES_FOCUSED,
+        &notes_action_marker(success.id),
+        &count_marker(2),
     ];
-    wait_for_all(ui, line_count, &opened)?;
-    check_absent(ui, line_count, &format!("{NOTES}: key X"))?;
-    // The window of the source of notification 5 exists.
-    let opened = [
-        focus_line(MAIL, false),
-        focus_line(NOTES, true),
-        HIDDEN.to_owned(),
-    ];
-    let line_count = click(ui, "text-5", &opened)?;
-    wait_for_all(ui, line_count, &[count_line(Some(1))])?;
-
-    // Notification 4 is only in the list.
-    send(ui, look(), "2", 6, 0)?;
-    let markers = [format!("{NOTES}: action 6"), HIDDEN.to_owned()];
-    click(ui, "action-6", &markers)?;
-    send(ui, look(), "4", 7, 0)?;
-    let line_count = click(ui, "close-7", &[HIDDEN.to_owned()])?;
-    wait_for_all(ui, line_count, &[count_line(Some(1))])?;
-
-    // Only the user closes a critical notification, so it stays after its source is open.
-    send(ui, look(), "7", 8, 0)?;
-    let line_count = click(ui, "text-8", &[focus_line(MAIL, true)])?;
-    ui.sleep(Duration::from_millis(500))?;
-    check_absent(ui, line_count, HIDDEN)?;
-    click(ui, "close-8", &[HIDDEN.to_owned()])?;
-    keys(ui, &["meta_l", "left"], &[focus_line(NOTES, true)])?;
-
-    // The source of this notification does not exist.
-    send(ui, look(), "1", 9, 0)?;
-    let line_count = click(ui, "text-9", &["cannot open the source".to_owned()])?;
-    check_absent(ui, line_count, HIDDEN)?;
-    click(ui, "close-9", &[HIDDEN.to_owned()])?;
-    ui.move_to(FREE_PLACE)
+    ui.act_and_wait(|ui| ui.key("ret"), &markers).map(drop)
 }
 
 fn take_the_lowest_free_position(ui: &mut UiSession) -> Result<(), String> {

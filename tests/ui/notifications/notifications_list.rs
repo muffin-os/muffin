@@ -203,15 +203,9 @@ fn hide_all_but_critical_in_the_quiet_mode(ui: &mut UiSession) -> Result<(), Str
     let first_line_index = send_to_the_list(ui, Kind::Info, 3)?;
     check_no_line_during(ui, REACTION_TIME, first_line_index, LAYER_SHOWN)?;
 
-    let called = ["widget focus-3".to_owned(), focus_line(NOTES, false)];
-    keys(ui, &["meta_l", "n"], &called)?;
-    keys(ui, &["esc"], &closed)?;
-    // Without a visible notification, the shortcut leaves the keyboard at the window.
-    let line_count = ui.transcript().len();
-    ui.chord(&["meta_l", "n"])?;
-    keys(ui, &["4"], &[count_line(Some(3))])?;
-    check_absent(ui, line_count, "layer notification shown")?;
-    check_absent(ui, line_count, "does not appear for the keys")
+    call_newest(ui, 3)?;
+    let first_line_index = close_with_esc(ui)?;
+    ui.wait_for_lines(first_line_index, &[count_marker(2)])
 }
 
 fn call_no_visible_notification(ui: &mut UiSession) -> Result<(), String> {
