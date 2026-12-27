@@ -17,7 +17,7 @@ The [light theme](light.md) and the [dark theme](dark.md) give a palette color t
 
 ## Fills of controls
 
-The three fills are steps. A state moves the fill one step. See [states](../behaviors/states.md).
+The three fills show the default state, the hover state, and the pressed state of a control. See [states](../behaviors/states.md).
 
 | Role | Job |
 |---|---|

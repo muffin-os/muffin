@@ -9,14 +9,16 @@ Each control has the same five states. A state has the same appearance on each c
 | State | When | Common look |
 |---|---|---|
 | default | The control is at rest. | The component page gives the appearance. |
-| hover | The cursor is above a control that a press can activate. | The fill moves one step. |
+| hover | The cursor is above a control that a press can activate. | The fill changes. The tables below give the color. |
 | focus | The control gets the key presses. | The control has a 2 px ring. See [focus](focus.md). |
-| pressed | The mouse button or the key is down on the control. | The fill moves two steps. |
+| pressed | The mouse button or the key is down on the control. | The fill changes again. The tables below give the color. |
 | disabled | The control is not available now. | The control has no fill. Its text is gray. It has a dashed outline or a dashed line below the label. |
 
-## Hover and press: one step and two steps
+## Hover and press
 
 ![The picture shows the fills for default, hover, and pressed. It shows three kinds of elements in the two themes.](../mocks/states.svg)
+
+The first table gives the role of each fill. The second table gives the exact colors in the two themes.
 
 | Kind of element | default | hover | pressed |
 |---|---|---|---|

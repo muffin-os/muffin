@@ -24,6 +24,6 @@ A behavior is a rule for how the interface answers the user. The rules on these 
 
 ## The three rules in short
 
-1. **Hover, focus, and press have the same appearance on each control.** A state moves the fill one step. See [states](states.md).
+1. **Hover, focus, and press have the same appearance on each control.** The color tables of the two themes give the fill of each state. See [states](states.md).
 2. **The accent shows where the input goes.** See [focus](focus.md).
 3. **Nothing waits and nothing moves.** See [response](response.md) and [motion](motion.md).
