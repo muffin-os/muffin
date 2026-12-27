@@ -39,7 +39,7 @@ For padding, margins, and gaps, use only these values: 2, 4, 8, 12, 16, 24, 32, 
 
 ## Row heights
 
-One height applies to all things that are one row.
+A normal row is 28 px high. The toolbar and a launcher result are 36 px high. The search field of the launcher is 44 px high.
 
 | Name | Height | Used for |
 |---|---|---|

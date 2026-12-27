@@ -37,7 +37,7 @@ For more detail, see [focus](behaviors/focus.md) and [color roles](theme/roles.m
 ## 4. One look for one thing
 
 Things that do the same job look the same in all places.
-A row is 28 px high in a menu, in a list, in the menu bar, and in a title bar.
+A normal row is 28 px high in a menu, in a list, in the menu bar, and in a title bar.
 A state looks the same on each control. See [states](behaviors/states.md).
 An application does not make its own controls. It uses the [components](components/README.md).
 

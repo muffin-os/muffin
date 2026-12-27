@@ -30,8 +30,8 @@ See [shapes and spacing](../shapes-and-spacing.md).
 
 | Token | Default | Used for |
 |---|---|---|
-| `size.row` | 28 px | This value is the height of a row, a control, a title bar, and the menu bar. |
-| `size.row-large` | 36 px | This value is the height of a launcher result, a toolbar, and the controls of the login screen. |
+| `size.row` | 28 px | This value is the height of a normal row, a control, a title bar, and the menu bar. |
+| `size.row-large` | 36 px | This value is the height of a launcher result, a toolbar, and the controls of the login screen and the lock screen. |
 | `size.row-input` | 44 px | This value is the height of the input of the launcher. |
 | `size.status-line` | 24 px | This value is the height of the status line of a window. |
 | `size.icon` | 16 px | This value is the size of an icon. |
