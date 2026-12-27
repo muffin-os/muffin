@@ -45,7 +45,7 @@ pub use content::{Content, empty_view, paragraph};
 use egui::text::TextWrapping;
 use egui::{Align, Context, Id, Layout, Rect, Ui, UiKind, vec2};
 use focus::{FocusKeeper, ShownParts};
-pub use menus::{ACTIONS_WITH_FRAME_COMMAND, Menus};
+pub use menus::Menus;
 use menus::{FrameCommand, FrameCommandStates, SIDEBAR_LABEL, SidebarCommandState};
 use muffin_settings::Action;
 use muffin_theme::{Length, Role, TextStyle};
@@ -605,7 +605,8 @@ impl FrameState {
     }
 
     /// Moves the focus if its control is gone, for example together with an area or with
-    /// the menu row. The first of these controls that the window shows gets it:
+    /// the menu row. The first of these controls that the window shows and that can get the
+    /// focus gets it:
     ///
     /// 1. The control that was gone the last time.
     /// 2. After a page, the first control that was gone since the page took the place of
@@ -620,8 +621,9 @@ impl FrameState {
     /// adds itself, in which the function does not act.
     ///
     /// The first control of a page also gets the focus if no control has it and no control
-    /// of the page had it since the page opened. Call this function after all areas of the
-    /// frame.
+    /// of the page had it since the page opened. If no control has the focus when the
+    /// document takes the place of a page, the cases 2, 3, and 4 apply. Call this function
+    /// after all areas of the frame.
     fn keep_focus(&mut self, ui: &Ui, shown: Shown, new_area: Rect, space: Rect) {
         let last_shown = self.shown.replace(shown);
         let is_changed = last_shown.is_some_and(|last| last != shown);
@@ -650,6 +652,8 @@ impl FrameState {
             }
             return;
         }
+        let is_shown_and_focusable =
+            |control: &Id| widget_of(*control).is_some_and(|widget| can_have_focus(&widget));
         let target = match focused {
             Some(control) => {
                 // When a menu, a dialog, or a visit to the menu row ends, the control from
@@ -678,10 +682,17 @@ impl FrameState {
                     [self.hidden_focus.replace(control), document_focus]
                         .into_iter()
                         .flatten()
-                        .find(|control| widget_of(*control).is_some())
+                        .find(is_shown_and_focusable)
                         .or_else(|| first_control(ui, new_area))
                 }
             }
+            // The program can disable the control of the page with the focus. Then no
+            // control has the focus when the document comes back.
+            None if last_page != Page::Document && shown.page == Page::Document => self
+                .document_focus
+                .take()
+                .filter(is_shown_and_focusable)
+                .or_else(|| first_control(ui, new_area)),
             None if !self.needs_page_focus => return,
             None => first_control(ui, new_area),
         }
@@ -697,19 +708,4 @@ impl FrameState {
             ctx.request_repaint();
         }
     }
-}
-
-/// The first control in `area` that can get the focus.
-fn first_control(ui: &Ui, area: Rect) -> Option<Id> {
-    ui.ctx().viewport(|viewport| {
-        viewport
-            .this_pass
-            .widgets
-            .get_layer(ui.layer_id())
-            .find(|widget| {
-                let is_visible = widget.interact_rect.intersect(area).is_positive();
-                widget.enabled && widget.sense.is_focusable() && is_visible
-            })
-            .map(|widget| widget.id)
-    })
 }

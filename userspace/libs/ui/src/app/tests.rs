@@ -1255,6 +1255,69 @@ fn given_setting_with_the_focus_when_program_disables_it_then_tab_goes_to_the_ne
 }
 
 #[test]
+fn given_disabled_setting_with_the_focus_when_user_clicks_back_then_control_from_before() {
+    for has_editor in [true, false] {
+        let mut window = Window::new(MEDIUM);
+        window.focus(editor());
+        window.tap_keys("Ctrl+,");
+        window.tap_keys("Tab");
+        window.tap_keys("Tab");
+        let disabled_setting = setting(SETTING_THAT_CAN_BE_DISABLED);
+        assert_eq!(window.focused(), Some(disabled_setting));
+        window.notes.is_setting_disabled = true;
+        window.run_idle_frames();
+        assert_eq!(window.focused(), None);
+
+        if !has_editor {
+            window.notes.note = NoteContents::Empty;
+        }
+        window.click_text("Back");
+
+        assert!(window.notes.areas.content.is_some());
+        let first_control_below_menu_row = window.notes.new_button_id();
+        let expected = if has_editor {
+            editor()
+        } else {
+            first_control_below_menu_row
+        };
+        assert_eq!(window.focused(), Some(expected));
+    }
+}
+
+#[test]
+fn given_control_from_before_a_page_that_is_disabled_when_user_goes_back_then_next_control() {
+    let mut window = Window::new(MEDIUM);
+    let new = window.notes.new_button_id();
+    window.focus(new);
+    window.tap_keys("Ctrl+,");
+    window.notes.is_new_disabled = true;
+
+    window.tap_keys("Space");
+
+    assert!(window.notes.areas.settings.is_none());
+    assert_eq!(window.focused(), Some(editor()));
+}
+
+#[test]
+fn given_disabled_setting_and_disabled_control_from_before_when_back_clicked_then_next_control() {
+    let mut window = Window::new(MEDIUM);
+    let new = window.notes.new_button_id();
+    window.focus(new);
+    window.tap_keys("Ctrl+,");
+    window.tap_keys("Tab");
+    window.tap_keys("Tab");
+    let disabled_setting = setting(SETTING_THAT_CAN_BE_DISABLED);
+    assert_eq!(window.focused(), Some(disabled_setting));
+    window.notes.is_setting_disabled = true;
+    window.notes.is_new_disabled = true;
+    window.run_idle_frames();
+
+    window.click_text("Back");
+
+    assert_eq!(window.focused(), Some(editor()));
+}
+
+#[test]
 fn given_two_pages_when_user_goes_back_then_control_from_before_the_first_one_has_the_focus() {
     let mut window = Window::new(MEDIUM);
     window.focus(places());
