@@ -42,7 +42,7 @@ use std::mem;
 use muffin_settings::{Direction, TilingLayout, WorkspaceNumber};
 pub use snapshot::{FillPosition, FocusedWindow, Snapshot, WorkspaceCell};
 
-use crate::layout::{Axis, Direction, Geometry, Layout, LayoutError, LayoutKind, Split, WindowId};
+use crate::layout::{Axis, Geometry, Layout, LayoutError, Point, Rect, SplitId, Tile, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisplayId(pub u32);
@@ -189,7 +189,7 @@ impl Workspace {
         self.focused.is_some()
     }
 
-    fn contains(&self, window: WindowId) -> bool {
+    pub(crate) fn contains(&self, window: WindowId) -> bool {
         self.layout.windows().contains(&window)
     }
 
@@ -533,10 +533,12 @@ impl Workspaces {
             .move_split(split, delta)
     }
 
-    /// [`Layout::drop_window`] gives the rules. Does nothing while one window
-    /// hides the others on the active workspace.
+    /// Moves `dragged` on its workspace. [`Layout::drop_window`] gives the
+    /// rules. Does nothing while a window fills that workspace or is in full
+    /// screen there.
     pub fn drop_window(&mut self, dragged: WindowId, point: Point) -> Result<(), LayoutError> {
-        if let Some(layout) = self.active_mut().and_then(Workspace::tiled_layout_mut) {
+        let (_, workspace) = self.workspace_of(dragged)?;
+        if let Some(layout) = workspace.tiled_layout_mut() {
             layout.drop_window(dragged, point)?;
         }
         Ok(())

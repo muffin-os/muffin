@@ -94,6 +94,9 @@ enum Mode {
         split: SplitId,
         offset_of_press_in_gap: i32,
     },
+    DragWindow {
+        dragged: WindowId,
+    },
 }
 
 /// Holds the windows of one display and decides what the screen shows.
@@ -226,11 +229,10 @@ impl Controller {
     /// Takes a key press that is not a system shortcut. `key` is `None` if the
     /// key has no [`Key`], for example `Shift`.
     ///
-    /// In the size change mode, no key goes to a window. An arrow key moves an
-    /// edge of the focused window, and `Enter` or `Esc` ends the mode. The mode
-    /// also ends when a different window gets the focus, when one window hides
-    /// the others, or when the drag of a gap starts.
-    pub fn press_key(&mut self, key: Key) -> Option<Vec<Effect>> {
+    /// The size change mode takes each key. An arrow key moves an edge of the
+    /// focused window, and `Enter` or `Esc` ends the mode. Outside the mode, the
+    /// result is `None`, and the key is for the focused window.
+    pub fn press_key(&mut self, key: Option<Key>) -> Option<Vec<Effect>> {
         let Mode::ChangeSize { .. } = self.mode else {
             return None;
         };
@@ -262,10 +264,8 @@ impl Controller {
     /// Takes a movement of the pointer above a window, a gap, or an empty
     /// workspace. During a drag, it takes each movement.
     ///
-    /// During the drag of a gap, the split moves with the pointer. During the
-    /// drag of a window, the outline shows the place for the window. At other
-    /// times, the window below the pointer gets the focus if the setting is
-    /// [`FocusMode::Pointer`].
+    /// The gap in a drag moves with the pointer. Outside a drag, the window below
+    /// the pointer gets the focus if the setting is [`FocusMode::Pointer`].
     pub fn move_pointer(&mut self, point: Point) -> Vec<Effect> {
         self.pointer = Some(point);
         let has_changed_layout_or_focus = match self.mode {
@@ -317,23 +317,21 @@ impl Controller {
         Some(self.update_pointer())
     }
 
-    /// Starts the drag of `window` by its title bar. `point` is the position of
-    /// the pointer. The window gets the focus, as in
-    /// [`Controller::focus_window`].
+    /// Starts the drag of `window` at `point` and gives it the focus, as
+    /// [`Controller::focus_window`] does.
     pub fn drag_window(
         &mut self,
         window: WindowId,
         point: Point,
     ) -> Result<Vec<Effect>, LayoutError> {
         self.workspaces.focus_window(window)?;
-        self.mode = Mode::DragWindow { window };
+        self.mode = Mode::DragWindow { dragged: window };
         self.pointer = Some(point);
         Ok(self.update())
     }
 
-    /// Takes a double press on the title bar of `window`. The window gets the
-    /// focus and fills the workspace. If it fills the workspace already, this
-    /// state ends.
+    /// Gives the focus to `window` as [`Controller::focus_window`] does, and then
+    /// acts as [`Workspaces::toggle_fill`].
     pub fn double_press_title_bar(&mut self, window: WindowId) -> Result<Vec<Effect>, LayoutError> {
         self.workspaces.focus_window(window)?;
         self.workspaces.toggle_fill();
@@ -351,8 +349,8 @@ impl Controller {
         matches!(self.mode, Mode::DragGap { .. } | Mode::DragWindow { .. })
     }
 
-    /// Takes the release of the primary button, which ends a drag. A dragged
-    /// window goes to the place that the outline shows.
+    /// Ends a drag. A dragged window goes to the place of the most recent
+    /// [`Effect::DropOutline`].
     pub fn release_pointer(&mut self) -> Vec<Effect> {
         match self.mode {
             Mode::Idle | Mode::ChangeSize { .. } => Vec::new(),
@@ -360,12 +358,12 @@ impl Controller {
                 self.mode = Mode::Idle;
                 self.update_pointer()
             }
-            Mode::DragWindow { window } => {
+            Mode::DragWindow { dragged } => {
                 self.mode = Mode::Idle;
-                if self.shown.pointer.drop_outline.is_some()
-                    && let Some(point) = self.pointer
-                {
-                    self.workspaces.drop_window(window, point);
+                if let Some(point) = self.pointer {
+                    self.workspaces
+                        .drop_window(dragged, point)
+                        .expect("the dragged window is on the active workspace");
                 }
                 self.update()
             }
@@ -421,9 +419,8 @@ impl Controller {
             Mode::ChangeSize { focused } => {
                 layout.is_some() && self.workspaces.focused_window() == Some(focused)
             }
-            Mode::DragGap { split, .. } => self
-                .tiled_layout()
-                .is_some_and(|layout| layout.gap(split).is_some()),
+            Mode::DragGap { split, .. } => layout.is_some_and(|layout| layout.gap(split).is_some()),
+            Mode::DragWindow { dragged } => self.workspaces.is_on_active_workspace(dragged),
         }
     }
 
@@ -457,17 +454,31 @@ impl Controller {
     }
 
     fn pointer_view(&self) -> PointerView {
+        let layout_and_point = self.tiled_layout().zip(self.pointer);
         let split = match self.mode {
+            Mode::DragWindow { window } => {
+                let drop_outline =
+                    layout_and_point.and_then(|(layout, point)| layout.drop_outline(window, point));
+                let cursor = match drop_outline {
+                    Some(_) => CursorShape::Move,
+                    None => CursorShape::NotAllowed,
+                };
+                return PointerView {
+                    cursor: Some(cursor),
+                    drop_outline,
+                };
+            }
             Mode::DragGap { split, .. } => Some(split),
-            Mode::Idle | Mode::ChangeSize { .. } => self
-                .pointer
-                .and_then(|point| self.tiled_layout()?.split_at(point)),
+            Mode::Idle | Mode::ChangeSize { .. } => {
+                layout_and_point.and_then(|(layout, point)| layout.split_at(point))
+            }
         };
         PointerView {
             cursor: split.map(|split| match split.axis() {
                 Axis::Horizontal => CursorShape::ResizeHorizontal,
                 Axis::Vertical => CursorShape::ResizeVertical,
             }),
+            drop_outline: None,
         }
     }
 

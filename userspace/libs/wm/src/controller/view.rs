@@ -1,5 +1,6 @@
-use super::effect::{CursorShape, Effect, Snapshot};
-use crate::layout::{Tile, WindowId};
+use super::effect::{CursorShape, Effect};
+use crate::layout::{Axis, Rect, WindowId};
+use crate::workspace::{Focus, PlacedWindow, Snapshot, Workspaces};
 
 #[derive(Debug, Clone)]
 pub(super) struct View {
@@ -10,17 +11,12 @@ pub(super) struct View {
     pub(super) snapshot: Snapshot,
 }
 
-/// The state of one window.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct WindowView {
-    pub(super) tile: Tile,
-    pub(super) is_visible: bool,
-}
-
-/// The marks that show what the pointer does.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct PointerView {
-    pub(super) cursor: Option<CursorShape>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PointerView {
+    Plain,
+    Resize(Axis),
+    DropTarget(Rect),
+    NoDropTarget,
 }
 
 impl PointerView {
@@ -43,6 +39,9 @@ impl PointerView {
 
     fn effects_to(self, next: PointerView) -> Vec<Effect> {
         let mut effects = Vec::new();
+        if self.drop_outline() != next.drop_outline() {
+            effects.push(Effect::DropOutline(next.drop_outline()));
+        }
         if self.drop_outline() != next.drop_outline() {
             effects.push(Effect::DropOutline(next.drop_outline()));
         }

@@ -1,5 +1,5 @@
-use crate::layout::{FillPosition, Tile, WindowId};
-use crate::workspace::{ApplicationId, WorkspaceCell};
+use crate::layout::{Rect, Tile, WindowId};
+use crate::workspace::Snapshot;
 
 /// The effects of one input have the order of the variants. The compositor
 /// applies all of them before it draws the next frame.
@@ -25,6 +25,8 @@ pub enum Effect {
     FullScreen(Option<WindowId>),
     /// With `None`, no window gets the keys.
     Focus(Option<WindowId>),
+    /// With `None`, the element below the pointer selects the shape.
+    Cursor(Option<CursorShape>),
     /// The place that the dragged window gets after the release. With `None`, a
     /// release does not move a window.
     DropOutline(Option<Rect>),
@@ -35,4 +37,6 @@ pub enum Effect {
 pub enum CursorShape {
     ResizeHorizontal,
     ResizeVertical,
+    Move,
+    NotAllowed,
 }

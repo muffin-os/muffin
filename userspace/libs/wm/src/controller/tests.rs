@@ -109,6 +109,10 @@ impl FakeCompositor {
                     assert_ne!(self.drop_outline, *outline);
                     self.drop_outline = *outline;
                 }
+                Effect::DropOutline(outline) => {
+                    assert_ne!(self.drop_outline, *outline);
+                    self.drop_outline = *outline;
+                }
                 Effect::Snapshot(snapshot) => {
                     assert_ne!(self.snapshot, *snapshot);
                     self.snapshot = snapshot.clone();
@@ -211,6 +215,17 @@ impl FakeCompositor {
     fn press_gap(&mut self, x: u32, y: u32) -> Option<Vec<Effect>> {
         let effects = self.controller.press_gap(Point { x, y })?;
         Some(self.apply(effects))
+    }
+
+    fn drag_window(&mut self, window: WindowId, x: u32, y: u32) -> Vec<Effect> {
+        let point = Point { x, y };
+        let effects = self.controller.drag_window(window, point).unwrap();
+        self.apply(effects)
+    }
+
+    fn double_press_title_bar(&mut self, window: WindowId) -> Vec<Effect> {
+        let effects = self.controller.double_press_title_bar(window).unwrap();
+        self.apply(effects)
     }
 
     fn release(&mut self) -> Vec<Effect> {
@@ -606,6 +621,122 @@ fn drag_of_a_gap_ends_when_its_split_goes_away() {
 }
 
 #[test]
+fn dragged_window_goes_to_the_outlined_half() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+
+    assert_eq!(compositor.drag_window(A, 100, 40), [Effect::Focus(Some(A))]);
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::NotAllowed)
+    );
+    compositor.move_pointer(1000, 500);
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::Move)
+    );
+    let outline = compositor.drop_outline.unwrap();
+    assert_eq!(compositor.visible_windows(), [A, B, C]);
+    assert_eq!(compositor.bounds(A), LEFT);
+
+    compositor.release();
+    assert_eq!(compositor.bounds(A), outline);
+    assert_eq!(compositor.drop_outline, None);
+    assert_eq!(compositor.controller.cursor_override(), None);
+    assert_eq!(compositor.focused, Some(A));
+}
+
+#[test]
+fn dragged_window_stays_after_a_release_outside_a_target() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.drag_window(A, 100, 40);
+    compositor.move_pointer(1000, 500);
+
+    let row_of_menu_bar = 10;
+    assert_eq!(
+        compositor.move_pointer(1000, row_of_menu_bar),
+        [Effect::DropOutline(None)]
+    );
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::NotAllowed)
+    );
+    assert_eq!(compositor.release(), []);
+    assert_eq!(compositor.controller.cursor_override(), None);
+    assert_eq!(compositor.bounds(A), LEFT);
+}
+
+#[test]
+fn drag_of_a_window_ends_when_the_window_leaves_the_screen() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+
+    for action in [move_to(2), go_to(3)] {
+        compositor.run(go_to(1));
+        let window = compositor.focused.unwrap();
+        compositor.drag_window(window, 100, 40);
+        compositor.run(action);
+        assert_eq!(compositor.controller.cursor_override(), None, "{action}");
+        assert_eq!(compositor.drop_outline, None, "{action}");
+    }
+}
+
+#[test]
+fn drag_of_the_focused_window_ends_the_size_change_mode() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.run(Action::ResizeWindow);
+
+    compositor.drag_window(B, 1000, 40);
+    assert_eq!(compositor.press(NamedKey::Left), None);
+    compositor.release();
+    assert_eq!(compositor.press(NamedKey::Left), None);
+}
+
+#[test]
+fn window_that_fills_the_workspace_has_no_drop_target() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.run(Action::FillWorkspace);
+
+    compositor.drag_window(B, 100, 40);
+    compositor.move_pointer(1000, 500);
+
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::NotAllowed)
+    );
+    assert_eq!(compositor.release(), []);
+    assert_eq!(compositor.controller.cursor_override(), None);
+}
+
+#[test]
+fn dragged_window_keeps_the_focus_above_a_different_window() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.set_settings(FOCUS_BY_POINTER);
+
+    compositor.drag_window(A, 100, 40);
+    compositor.move_pointer(1000, 500);
+    let bottom_half_of_b = rect(4, 416, 1272, 380);
+    assert_eq!(compositor.drop_outline, Some(bottom_half_of_b));
+    assert_eq!(compositor.focused, Some(A));
+
+    compositor.release();
+    assert_eq!(compositor.bounds(A), bottom_half_of_b);
+    assert_eq!(compositor.focused, Some(A));
+}
+
+#[test]
+fn double_press_on_a_title_bar_changes_the_fill_state() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+
+    assert_eq!(
+        compositor.double_press_title_bar(A),
+        [Effect::Hide(B), place(A, FULL), Effect::Focus(Some(A))]
+    );
+    assert_eq!(
+        compositor.double_press_title_bar(A),
+        [place(A, LEFT), Effect::Show(B)]
+    );
+}
+
+#[test]
 fn press_on_a_gap_ends_the_size_change_mode() {
     let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
     compositor.run(Action::ResizeWindow);
@@ -821,6 +952,8 @@ fn unknown_window_is_an_error() {
     assert_eq!(controller.close_window(D), error);
     assert_eq!(controller.focus_window(D), error);
     assert_eq!(controller.set_title(D, String::new()), error);
+    assert_eq!(controller.drag_window(D, Point { x: 0, y: 0 }), error);
+    assert_eq!(controller.double_press_title_bar(D), error);
 
     let window = new_window(D, "terminal", OpenedBy::User);
     controller.open_window(window.clone()).unwrap();
