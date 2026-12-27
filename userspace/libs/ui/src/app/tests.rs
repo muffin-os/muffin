@@ -1869,16 +1869,15 @@ fn given_dialog_when_command_requested_then_nothing_also_after_the_dialog() {
 #[test]
 fn given_dialog_that_the_program_ends_when_command_requested_then_it_runs() {
     let mut window = Window::new(MEDIUM);
-    window.request("restore");
-    window.run_until_wait();
-    assert!(window.notes.has_dialog);
+    window.start_from_launcher("restore");
+    window.run_until_frame_loop_waits();
+    assert!(window.notes.dialog.is_some());
 
-    // The commands arrive before the first frame without the dialog.
-    window.notes.has_dialog = false;
-    window.request("rename");
-    window.request("new");
-    window.run_until_wait();
-    assert_eq!(window.notes.commands, ["restore", "rename", "new"]);
+    window.notes.dialog = None;
+    window.start_from_launcher("rename");
+    window.start_from_launcher("new");
+    window.run_until_frame_loop_waits();
+    assert_eq!(window.notes.started_commands, ["restore", "rename", "new"]);
 }
 
 #[test]
@@ -1934,6 +1933,36 @@ fn given_each_way_to_start_a_command_when_it_opens_a_dialog_then_its_input_has_t
             }
         }
     }
+}
+
+#[test]
+fn given_open_menu_when_command_requested_then_nothing_also_after_the_menu() {
+    let mut window = Window::new(MEDIUM);
+    window.click_text("Note");
+    window.start_from_launcher("new");
+    window.run_until_frame_loop_waits();
+    window.tap_keys("Esc");
+    assert_eq!(window.text_rect("Rename"), None);
+    assert_eq!(window.notes.started_commands, [""; 0]);
+
+    window.start_from_launcher("new");
+    window.run_until_frame_loop_waits();
+    assert_eq!(window.notes.started_commands, ["new"]);
+}
+
+#[test]
+fn given_dialog_that_the_program_ends_when_command_requested_then_it_runs() {
+    let mut window = Window::new(MEDIUM);
+    window.request("restore");
+    window.run_until_wait();
+    assert!(window.notes.has_dialog);
+
+    // The commands arrive before the first frame without the dialog.
+    window.notes.has_dialog = false;
+    window.request("rename");
+    window.request("new");
+    window.run_until_wait();
+    assert_eq!(window.notes.commands, ["restore", "rename", "new"]);
 }
 
 #[test]
