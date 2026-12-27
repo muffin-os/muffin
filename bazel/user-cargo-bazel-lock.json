@@ -1,5 +1,5 @@
 {
-  "checksum": "cdba6d309265ab225dfda04f9f417f247894a44ccc0ca415f9e4a9366885b570",
+  "checksum": "16a5616cc5f1fd817aa9af974aa7b0dce6e1faa795541f7ae695d24e44722a37",
   "crates": {
     "accesskit 0.25.2": {
       "name": "accesskit",
@@ -3075,10 +3075,12 @@
           }
         },
         "extra_deps": {
-          "common": [
-            "@@//support/rust-libc:libc"
-          ],
-          "selects": {}
+          "common": [],
+          "selects": {
+            "x86_64-unknown-none": [
+              "@@//support/rust-libc:libc"
+            ]
+          }
         },
         "edition": "2021",
         "version": "0.9.12"

@@ -306,15 +306,16 @@ crate.spec(
 # triples that it knows. muffin is not one of them, so memmap2 (through
 # rust-yaml) loses its libc edge. The libc rlib of the sysroot is not in the
 # extern prelude, so memmap2 gets an explicit dependency on the same patched crate.
-crate.annotation(
+# Only the muffin triple gets the muffin libc. The host triple is unix and has
+# the crates.io libc, so rust-yaml also builds for host tests.
+crate.annotation_select(
     crate = "memmap2",
     repositories = ["user_crates"],
+    triples = ["x86_64-unknown-none"],
     deps = ["@@//support/rust-libc:libc"],
 )
 
 # parking_lot_core (through egui) has the same cfg(unix) libc gap as memmap2.
-# Only the muffin triple gets the muffin libc. The host triple is unix and has
-# the crates.io libc, so egui also builds for host tests.
 crate.annotation_select(
     crate = "parking_lot_core",
     repositories = ["user_crates"],
