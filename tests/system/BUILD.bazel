@@ -1,0 +1,34 @@
+load("@rules_rust//rust:defs.bzl", "rust_test")
+
+# This test boots the main disk of `//muffinos`, so it finds faults in the
+# system that `bazel run //muffinos` boots. The comment on the test list in
+# `//tests:BUILD.bazel` gives the reasons for the tags and the timeout.
+rust_test(
+    name = "boot",
+    srcs = ["boot.rs"],
+    data = [
+        "//muffinos:disk",
+        "//muffinos:iso",
+        "@e2fsprogs//:debugfs",
+        "@e2fsprogs//:e2fsck",
+        "@ovmf//:x64_code",
+        "@ovmf//:x64_vars",
+    ],
+    edition = "2024",
+    rustc_env = {
+        "MUFFIN_DEBUGFS": "$(rootpath @e2fsprogs//:debugfs)",
+        "MUFFIN_E2FSCK": "$(rootpath @e2fsprogs//:e2fsck)",
+        "MUFFIN_TEST_DISK": "$(rootpath //muffinos:disk)",
+        "MUFFIN_TEST_ISO": "$(rootpath //muffinos:iso)",
+        "OVMF_X86_64_CODE": "$(rootpath @ovmf//:x64_code)",
+        "OVMF_X86_64_VARS": "$(rootpath @ovmf//:x64_vars)",
+    },
+    size = "large",
+    tags = [
+        "no-sandbox",
+        "resources:cpu:4",
+        "resources:memory:4096",
+    ],
+    timeout = "moderate",
+    deps = ["//tests/support"],
+)

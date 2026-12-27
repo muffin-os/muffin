@@ -237,11 +237,18 @@ bazel run //muffinos -- --smp 4 --mem 512M
 
 # Build the images without booting
 bazel run //muffinos -- --no-run
+
+# Boot the ISO and the main disk without a window, save a screenshot, and exit
+bazel test //tests/system:boot
 ```
 
 `bazel run` boots QEMU in the foreground and does not exit on its own, since the
 kernel idles once boot completes. Stop it with Ctrl-C. It is a manual smoke test,
 not an automated one. Automated coverage lives in `//tests`.
+
+`bazel test //tests/system:boot` boots the same ISO and the same disk image, and
+it stops QEMU on its own. It saves the screen as
+`bazel-testlogs/tests/system/boot/test.outputs/boot.png`.
 
 ## Project Guidelines
 
