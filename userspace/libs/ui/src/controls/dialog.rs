@@ -329,7 +329,7 @@ impl<'a> Dialog<'a> {
         self.record(&ctx);
         if !open.has_first_focus {
             if !ctx.will_discard() {
-                self.give_first_focus(&ctx, body.first_control, &action, &cancel);
+                self.give_first_focus(ui, body.first_control, &action, &cancel);
                 OpenDialog::note_first_focus(&ctx);
             }
         } else if is_focus_cut_off(ui) {
@@ -568,23 +568,21 @@ impl<'a> Dialog<'a> {
         }
     }
 
-    fn give_first_focus(
-        &self,
-        ctx: &Context,
-        first_control: Option<Id>,
-        action: &Interaction,
-        cancel: &Interaction,
-    ) {
-        let first_button = self.first_button(action, cancel).response.id;
-        let control = match self.kind {
-            Kind::Danger => first_button,
-            // The contents requested the focus.
-            Kind::Primary if ctx.memory(|memory| memory.focused().is_some()) => return,
-            Kind::Primary => first_control.unwrap_or(first_button),
-        };
-        ctx.memory_mut(|memory| memory.request_focus(control));
-        // The control shows its focus ring in the next frame.
-        ctx.request_repaint();
+    fn give_first_focus(&self, ui: &Ui, first_focusable: Option<Id>, buttons: &DialogButtons) {
+        let ctx = ui.ctx();
+        // The contents can request the focus for a control that they add later, so egui can
+        // know no control for the focus. The command search can still have the focus in the
+        // frame in which its command opens the dialog.
+        let contents_requested_focus = ctx
+            .memory(|memory| memory.focused())
+            .map(|focus| ctx.read_response(focus))
+            .is_some_and(|control| control.is_none_or(|control| control.layer_id == ui.layer_id()));
+        let first_focus_button = self.first_focus_button(buttons);
+        match self.kind {
+            Kind::Danger => give_focus(ctx, first_focus_button),
+            Kind::Primary if contents_requested_focus => {}
+            Kind::Primary => give_focus(ctx, first_focusable.unwrap_or(first_focus_button)),
+        }
     }
 
     fn record_texts(&self, ctx: &Context) {

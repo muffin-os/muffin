@@ -12,9 +12,13 @@ use muffin_theme::{Focus, Typeface};
 
 use super::search::SearchTerm;
 use super::*;
+use crate::controls::checkbox::Checkbox;
+use crate::controls::dialog::{self, Dialog};
 use crate::controls::list::{List, ListState, Row};
 use crate::controls::menu::{Command, Entry, Submenu};
-use crate::controls::text_input::TextInputOutput;
+use crate::controls::select::{Select, SelectOption};
+use crate::controls::text_input::{TextInput, TextInputOutput};
+use crate::menu_structure::MAX_ITEMS;
 use crate::overlay::popup_tests::TestCompositor;
 use crate::overlay::{Overlay, OverlayKind, OverlayPlace};
 use crate::states::{Control, Interaction, State};
@@ -78,16 +82,27 @@ enum NoteFormat {
     PlainText,
 }
 
-/// The form of the dialog that `Rename` opens.
 #[derive(Default)]
-struct Form {
-    /// The index of the selected option.
-    format: usize,
+struct RenameForm {
+    format: NoteFormat,
     includes_pictures: bool,
-    /// The reason why the button `Rename` is disabled.
-    message: Option<&'static str>,
-    /// The text input, the select, and the checkbox.
-    controls: Vec<Id>,
+    confirm_disabled_reason: Option<&'static str>,
+    controls: Option<RenameFormControls>,
+}
+
+#[derive(Clone, Copy)]
+struct RenameFormControls {
+    name_input: Id,
+    pictures_checkbox: Id,
+}
+
+#[derive(Default)]
+struct ShownAreas {
+    toolbar: Option<Rect>,
+    tab_strip: Option<Rect>,
+    sidebar: Option<Rect>,
+    content: Option<Rect>,
+    settings: Option<Rect>,
 }
 
 struct Notes {
@@ -96,11 +111,9 @@ struct Notes {
     has_tab_strip: bool,
     has_status_line: bool,
     has_settings: bool,
-    has_dialog: bool,
-    /// `Rename` opens a dialog with a form.
-    has_rename_form: bool,
-    is_form_open: bool,
-    form: Form,
+    dialog: Option<OpenDialog>,
+    does_rename_open_form: bool,
+    form: RenameForm,
     note: NoteContents,
     should_open_place_in_next_frame: bool,
     should_go_back_in_next_frame: bool,
@@ -128,13 +141,12 @@ impl Default for Notes {
             has_tab_strip: true,
             has_status_line: true,
             has_settings: true,
-            has_dialog: false,
-            note: NoteContents::Form,
-            has_editor: true,
-            should_open_editor: false,
-            has_disabled_control: false,
-            should_open_place: false,
-            should_go_back: false,
+            dialog: None,
+            does_rename_open_form: false,
+            form: RenameForm::default(),
+            note: NoteContents::Editor,
+            should_open_place_in_next_frame: false,
+            should_go_back_in_next_frame: false,
             is_setting_disabled: false,
             has_control_below_places: false,
             has_unsaved_changes: false,
@@ -220,39 +232,26 @@ impl Notes {
             self.started_commands.push(command.as_str().to_owned());
             match command.as_str() {
                 "new" => self.status = "6 notes",
-                "restore" => self.has_dialog = true,
-                "rename" => self.is_form_open = self.has_rename_form,
+                "restore" => self.dialog = Some(OpenDialog::Empty),
+                "rename" if self.does_rename_open_form => {
+                    self.dialog = Some(OpenDialog::RenameForm);
+                }
                 _ => {}
             }
         }
-        if self.is_form_open {
-            let dialog = Dialog::primary("Rename the notes", "Rename")
-                .text("This is a sample. The program writes nothing to the disk.")
-                .action_disabled_reason(self.form.message);
-            let output = dialog.show(ui, output.content_area, |ui| {
-                let name = TextInput::new("Name", &mut self.query).show(ui);
-                let format = dialog::form_row(ui, "Format", |ui| {
-                    let options = [
-                        SelectOption::new(0, "Markdown"),
-                        SelectOption::new(1, "Plain text"),
-                    ];
-                    Select::new("Format", &options).show(ui, &mut self.form.format)
-                });
-                let pictures = Checkbox::new("Include the pictures")
-                    .show(ui, &mut self.form.includes_pictures);
-                self.form.controls = vec![name.response.id, format.id, pictures.id];
-            });
-            self.is_form_open = output.answer().is_none();
-        }
-        if self.has_dialog {
-            let dialog = Overlay {
-                id: Id::unique("dialog"),
-                name: "dialog",
-                kind: OverlayKind::Dialog,
-                place: OverlayPlace::TopLeftAt(output.content_area.min),
-                size: vec2(100.0, 100.0),
-            };
-            OverlayHost::show(ui, dialog, |_| {});
+        match self.dialog {
+            Some(OpenDialog::RenameForm) => self.show_rename_form(ui, output.area_below_menu_row),
+            Some(OpenDialog::Empty) => {
+                let dialog = Overlay {
+                    id: Id::unique("dialog"),
+                    name: "dialog",
+                    kind: OverlayKind::Dialog,
+                    place: OverlayPlace::TopLeftAt(output.area_below_menu_row.min),
+                    size: vec2(100.0, 100.0),
+                };
+                OverlayHost::show(ui, dialog, |_| {});
+            }
+            None => {}
         }
         output
     }
@@ -1986,25 +1985,25 @@ fn given_dialog_that_the_program_ends_when_command_requested_then_it_runs() {
 fn given_each_way_to_start_a_command_when_it_opens_a_dialog_then_its_input_has_the_focus() {
     type Way = (&'static str, fn(&mut Window));
     let ways: [Way; 5] = [
-        ("mouse", |window| window.start("Note", "Rename")),
+        ("mouse", |window| window.start_from_menu("Note", "Rename")),
         ("mouse after Alt", |window| {
             window.tap_alt();
             window.start("Note", "Rename");
         }),
         ("search", |window| {
-            window.keys("Ctrl+/");
+            window.tap_keys("Ctrl+/");
             window.type_text("rename");
-            window.keys("Enter");
+            window.tap_keys("Enter");
         }),
         ("menu after Alt", |window| {
             window.tap_alt();
             for keys in ["Right", "Down", "Down", "Enter"] {
-                window.keys(keys);
+                window.tap_keys(keys);
             }
         }),
         ("launcher", |window| {
-            window.request("rename");
-            window.settle();
+            window.start_from_launcher("rename");
+            window.run_idle_frames();
         }),
     ];
     for menu_row in [MenuRowMode::Always, MenuRowMode::AfterAlt] {
@@ -2065,6 +2064,44 @@ fn given_dialog_that_the_program_ends_when_command_requested_then_it_runs() {
     window.request("new");
     window.run_until_wait();
     assert_eq!(window.notes.commands, ["restore", "rename", "new"]);
+}
+
+#[test]
+fn given_each_way_to_start_a_command_when_it_opens_a_dialog_then_its_input_has_the_focus() {
+    type Way = (&'static str, fn(&mut Window));
+    let ways: [Way; 4] = [
+        ("mouse", |window| window.start("Note", "Rename")),
+        ("search", |window| {
+            window.keys("Ctrl+/");
+            window.type_text("rename");
+            window.keys("Enter");
+        }),
+        ("menu after Alt", |window| {
+            window.tap_alt();
+            for keys in ["Right", "Down", "Down", "Enter"] {
+                window.keys(keys);
+            }
+        }),
+        ("launcher", |window| {
+            window.request("rename");
+            window.settle();
+        }),
+    ];
+    for (name, start) in ways {
+        let notes = Notes {
+            has_rename_form: true,
+            ..Notes::default()
+        };
+        let mut window = Window::with(appearance_with(""), MEDIUM, notes);
+        window.focus(editor());
+        start(&mut window);
+        assert!(window.notes.is_form_open, "{name}");
+        let name_input = window.notes.form.controls[0];
+        assert_eq!(window.focused(), Some(name_input), "{name}");
+        window.keys("Esc");
+        assert!(!window.notes.is_form_open, "{name}");
+        assert_eq!(window.focused(), Some(editor()), "{name}");
+    }
 }
 
 #[test]

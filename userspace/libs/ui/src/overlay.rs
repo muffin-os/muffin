@@ -5,10 +5,6 @@
 //! so they can extend out of the window. A dialog is always inside its window. In
 //! a build for the host, all overlays are inside the window.
 //!
-//! On muffin, a menu, a list, and a tooltip are popup surfaces of the compositor,
-//! so they can extend out of the window. A dialog is always inside its window. In
-//! a build for the host, all overlays are inside the window.
-//!
 //! ```ignore
 //! if self.is_open {
 //!     let menu = Overlay {
@@ -39,7 +35,7 @@ mod popup;
 #[cfg(test)]
 pub(crate) mod popup_tests;
 
-pub(crate) use popup::PerViewport;
+pub(crate) use per_viewport::PerViewport;
 use popup::{Compositor, PopupRequest};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,7 +200,7 @@ struct ViewportOverlays {
     prev_pass: Vec<OpenOverlay>,
     closed_by_user: Vec<Id>,
     last_focus: HashMap<LayerId, Id>,
-    focus_after_pass: Option<Id>,
+    focus_after_last_pass: Option<Id>,
     screen_rect_points: Option<Rect>,
     // The window starts its pass before its menus, so it gets an event of a menu only in
     // the next frame. egui asks for that frame after each event.
@@ -583,9 +579,7 @@ impl OverlayHost {
     }
 
     pub(crate) fn keyboard_layer(ctx: &Context) -> Option<LayerId> {
-        Self::with_current_viewport(ctx, |overlays| {
-            top_overlay(overlays.prev_pass.iter()).map(|open| open.overlay.layer())
-        })
+        Self::with_current_viewport(ctx, |overlays| overlays.keyboard_layer())
     }
 
     pub(crate) fn is_top(ctx: &Context, layer: LayerId) -> bool {

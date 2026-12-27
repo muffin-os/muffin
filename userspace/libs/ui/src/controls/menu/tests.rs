@@ -121,8 +121,8 @@ struct Window {
     min_width_after_titles: f32,
     has_dialog: bool,
     dialog_of_commands: Option<DialogOfCommands>,
-    has_editor: bool,
-    has_row: bool,
+    is_editor_gone: bool,
+    is_row_hidden: bool,
     pixels_per_point: f32,
     elements_with_context_menu: Vec<Rect>,
     opener: Opener,
@@ -372,8 +372,8 @@ impl Window {
             min_width_after_titles: 0.0,
             has_dialog: false,
             dialog_of_commands: None,
-            has_editor: true,
-            has_row: true,
+            is_editor_gone: false,
+            is_row_hidden: false,
             pixels_per_point: 1.0,
             elements_with_context_menu: Vec::new(),
             opener: Opener::MenuTitle,
@@ -480,16 +480,14 @@ impl Window {
             };
             self.has_dialog = OverlayHost::show(ui, dialog, |_| ()).is_some();
         }
-        if let Some(dialog) = self.dialog_of_commands
-            && (started.is_some() || self.open_dialog.is_some())
+        if let Some(dialog) = &mut self.dialog_of_commands
+            && (started.is_some() || dialog.shown.is_some())
         {
-            let area = Rect::from_min_max(pos2(0.0, 28.0), WINDOW.to_pos2());
-            self.open_dialog = dialog.show(ui, area, |_| ()).shown;
-            if let Some(shown) = &self.open_dialog
-                && shown.cancel.is_activated
-            {
-                self.open_dialog = None;
-            }
+            let area = Rect::from_min_max(pos2(0.0, ITEM_HEIGHT), WINDOW.to_pos2());
+            let output = dialog.dialog.show(ui, area, |_| ());
+            dialog.shown = output
+                .into_shown()
+                .filter(|shown| !shown.buttons.cancel.is_activated);
         }
         for (index, rect) in self.elements_with_context_menu.iter().enumerate() {
             let response = ui.interact(*rect, element(index), egui::Sense::hover());
@@ -614,7 +612,8 @@ impl Window {
 
     fn dialog_focus(&self) -> Option<DialogFocus> {
         let shown = self.dialog_of_commands.as_ref()?.shown.as_ref()?;
-        Some(match (shown.action.has_focus, shown.cancel.has_focus) {
+        let buttons = &shown.buttons;
+        Some(match (buttons.action.has_focus, buttons.cancel.has_focus) {
             (true, false) => DialogFocus::Action,
             (false, true) => DialogFocus::Cancel,
             (false, false) => DialogFocus::Neither,
@@ -1303,6 +1302,59 @@ fn given_open_dialog_when_alt_tapped_then_focus_does_not_go_to_the_row() {
 
     assert!(!window.has_dialog);
     assert_eq!(window.focused(), Focused::Editor);
+}
+
+#[test]
+fn given_menu_row_after_alt_when_command_opens_a_dialog_then_dialog_has_the_focus() {
+    let primary = Dialog::primary("Export the note", "Export");
+    let danger = Dialog::danger("Delete the note?", "Delete");
+    let no_name = Some("Give the note a name.");
+    for (dialog, focus) in [
+        (primary, DialogFocus::Action),
+        (primary.action_disabled_reason(no_name), DialogFocus::Cancel),
+        (danger, DialogFocus::Cancel),
+    ] {
+        for host in MenuHost::ALL {
+            let mut window = Window::with_menus_in(host, menus());
+            window.set_dialog_of_commands(dialog);
+            window.focus_editor();
+            window.tap_alt();
+            window.key(Key::ArrowDown);
+            window.key(Key::Enter);
+
+            assert_eq!(window.dialog_focus(), Some(focus), "{dialog:?}, {host:?}");
+
+            window.key(Key::Escape);
+            assert_eq!(window.dialog_focus(), None);
+            assert_eq!(window.focused(), Focused::Editor, "{dialog:?}, {host:?}");
+            window.key(Key::Space);
+            assert_eq!(window.editor_activation_count, 1);
+        }
+    }
+}
+
+#[test]
+fn given_control_from_before_alt_is_gone_when_command_opens_a_dialog_then_dialog_has_the_focus() {
+    let primary = Dialog::primary("Export the note", "Export");
+    let danger = Dialog::danger("Delete the note?", "Delete");
+    for (dialog, focus) in [
+        (primary, DialogFocus::Action),
+        (danger, DialogFocus::Cancel),
+    ] {
+        for host in MenuHost::ALL {
+            let mut window = Window::with_menus_in(host, menus());
+            window.set_dialog_of_commands(dialog);
+            window.focus_editor();
+            window.tap_alt();
+            window.key(Key::ArrowDown);
+            window.has_editor = false;
+            window.settle();
+            window.key(Key::Enter);
+            window.settle();
+
+            assert_eq!(window.dialog_focus(), Some(focus), "{dialog:?}, {host:?}");
+        }
+    }
 }
 
 #[test]
