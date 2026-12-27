@@ -13,12 +13,12 @@ fn number(number: u8) -> WorkspaceNumber {
     WorkspaceNumber::new(number).unwrap()
 }
 
-fn without_windows() -> Workspaces {
+fn empty() -> Workspaces {
     Workspaces::new(DISPLAY, TilingLayout::Dwindle, GEOMETRY)
 }
 
 fn with_windows_of_user(windows: &[WindowId]) -> Workspaces {
-    let mut workspaces = without_windows();
+    let mut workspaces = empty();
     for &window in windows {
         open_by_user(&mut workspaces, window);
     }
@@ -26,7 +26,15 @@ fn with_windows_of_user(windows: &[WindowId]) -> Workspaces {
 }
 
 fn open_by_user(workspaces: &mut Workspaces, window: WindowId) {
-    workspaces.open_window(window).unwrap();
+    workspaces
+        .open_window(new_window(window, "terminal", OpenedBy::User))
+        .unwrap();
+}
+
+fn open_by_application(workspaces: &mut Workspaces, window: WindowId, application: &str) {
+    workspaces
+        .open_window(new_window(window, application, OpenedBy::Application))
+        .unwrap();
 }
 
 fn full_screen_window(workspaces: &Workspaces) -> Option<WindowId> {
@@ -54,6 +62,14 @@ fn windows_by_number(workspaces: &Workspaces) -> Vec<(u8, Vec<WindowId>)> {
     let cells = workspaces.cells().into_iter();
     cells
         .map(|cell| (cell.number.get(), cell.windows))
+        .collect()
+}
+
+fn numbers_with_attention(workspaces: &Workspaces) -> Vec<u8> {
+    let cells = workspaces.cells().into_iter();
+    cells
+        .filter(|cell| cell.needs_attention)
+        .map(|cell| cell.number.get())
         .collect()
 }
 
@@ -159,7 +175,8 @@ fn moved_window_goes_to_the_other_workspace_and_the_screen_stays() {
         windows_by_number(&workspaces),
         [(1, vec![A, C]), (10, vec![B])]
     );
-    assert_eq!(focused(&workspaces), Some(C));
+    assert_eq!(workspaces.focused_window(), Some(C));
+    assert_eq!(numbers_with_attention(&workspaces), []);
 }
 
 #[test]
@@ -202,8 +219,99 @@ fn window_of_the_user_splits_the_focused_window_and_gets_the_focus() {
 
     open_by_user(&mut workspaces, C);
 
-    assert_eq!(windows(&workspaces), [A, C, B]);
-    assert_eq!(focused(&workspaces), Some(C));
+    assert_eq!(active_windows(&workspaces), [A, C, B]);
+    assert_eq!(workspaces.focused_window(), Some(C));
+    assert_eq!(numbers_with_attention(&workspaces), []);
+}
+
+#[test]
+fn window_of_an_application_splits_a_window_of_the_same_application() {
+    let mut workspaces = with_windows_of_user(&[A]);
+    workspaces
+        .open_window(new_window(B, "gallery", OpenedBy::User))
+        .unwrap();
+    open_by_user(&mut workspaces, C);
+
+    open_by_application(&mut workspaces, D, "gallery");
+
+    assert_eq!(active_windows(&workspaces), [A, B, D, C]);
+    assert_eq!(workspaces.focused_window(), Some(C));
+    assert_eq!(numbers_with_attention(&workspaces), [1]);
+}
+
+#[test]
+fn window_of_an_application_without_a_window_here_splits_the_largest_window() {
+    let mut workspaces = without_windows();
+    workspaces
+        .open_window(new_window(D, "gallery", OpenedBy::User))
+        .unwrap();
+    workspaces.go_to(number(2));
+    for window in [A, B] {
+        open_by_user(&mut workspaces, window);
+    }
+    workspaces.focus_window(A).unwrap();
+    open_by_user(&mut workspaces, C);
+    assert_eq!(workspaces.tiled_layout().unwrap().largest_window(), B);
+
+    open_by_application(&mut workspaces, WindowId(5), "gallery");
+
+    assert_eq!(
+        windows_by_number(&workspaces),
+        [(1, vec![D]), (2, vec![A, C, B, WindowId(5)])],
+        "the window stays on the current workspace"
+    );
+    assert_eq!(workspaces.focused_window(), Some(C));
+    assert_eq!(numbers_with_attention(&workspaces), [2]);
+}
+
+#[test]
+fn window_of_an_application_gets_the_focus_on_an_empty_workspace() {
+    let mut workspaces = without_windows();
+
+    open_by_application(&mut workspaces, A, "gallery");
+
+    assert_eq!(workspaces.focused_window(), Some(A));
+    assert_eq!(numbers_with_attention(&workspaces), [1]);
+}
+
+#[test]
+fn attention_mark_goes_away_when_the_workspace_appears() {
+    let mut workspaces = with_windows_of_user(&[A]);
+    open_by_application(&mut workspaces, B, "gallery");
+
+    workspaces.go_to(number(2));
+    open_by_user(&mut workspaces, C);
+    open_by_application(&mut workspaces, D, "gallery");
+    assert_eq!(numbers_with_attention(&workspaces), [1, 2]);
+
+    workspaces.go_to(number(1));
+    assert_eq!(numbers_with_attention(&workspaces), [2]);
+    assert_eq!(workspaces.focused_window(), Some(A));
+}
+
+#[test]
+fn attention_mark_stays_until_each_marked_window_closes_or_gets_the_focus() {
+    let mut workspaces = with_windows_of_user(&[A]);
+    for window in [B, C] {
+        open_by_application(&mut workspaces, window, "gallery");
+    }
+
+    workspaces.focus_window(B).unwrap();
+    assert_eq!(numbers_with_attention(&workspaces), [1]);
+    workspaces.close_window(C).unwrap();
+    assert_eq!(numbers_with_attention(&workspaces), []);
+}
+
+#[test]
+fn moved_window_loses_its_attention_mark() {
+    let mut workspaces = without_windows();
+    open_by_application(&mut workspaces, A, "gallery");
+    assert_eq!(numbers_with_attention(&workspaces), [1]);
+
+    workspaces.move_focused_window(number(2));
+
+    assert_eq!(windows_by_number(&workspaces), [(1, vec![]), (2, vec![A])]);
+    assert_eq!(numbers_with_attention(&workspaces), []);
 }
 
 #[test]
@@ -244,7 +352,7 @@ fn focus_of_a_hidden_workspace_goes_to_the_window_that_takes_the_space() {
 fn cell_has_the_windows_in_the_order_of_the_layout() {
     let mut workspaces = with_windows_of_user(&[A, B]);
     workspaces.focus_window(A).unwrap();
-    open_by_user(&mut workspaces, C);
+    open_by_application(&mut workspaces, C, "terminal");
     workspaces.go_to(number(4));
 
     assert_eq!(
@@ -270,7 +378,7 @@ fn window_is_known_on_each_workspace() {
     workspaces.go_to(number(2));
 
     assert_eq!(
-        workspaces.open_window(A),
+        workspaces.open_window(new_window(A, "terminal", OpenedBy::User)),
         Err(LayoutError::DuplicateWindow(A))
     );
     assert_eq!(

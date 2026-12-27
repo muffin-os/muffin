@@ -3,16 +3,25 @@
 //! A workspace exists while it has a window or while it is on the screen.
 //!
 //! ```
-//! use muffin_settings::WorkspaceNumber;
-//! use muffin_wm::layout::{Geometry, LayoutKind, Rect, WindowId};
-//! use muffin_wm::workspace::{DisplayId, Workspaces};
+//! use muffin_settings::{TilingLayout, WorkspaceNumber};
+//! use muffin_wm::layout::{Geometry, Rect, Spacing, WindowId};
+//! use muffin_wm::workspace::{
+//!     ApplicationId, DisplayId, NewWindow, OpenedBy, WindowDescription, Workspaces,
+//! };
 //!
 //! let geometry = Geometry {
 //!     work_area: Rect { x: 0, y: 28, width: 1280, height: 772 },
 //!     spacing: Spacing { gap: 4, border: 2 },
 //! };
-//! let mut workspaces = Workspaces::new(DisplayId(0), LayoutKind::Dwindle, geometry);
-//! workspaces.open_window(WindowId(1))?;
+//! let mut workspaces = Workspaces::new(DisplayId(0), TilingLayout::Dwindle, geometry);
+//! workspaces.open_window(NewWindow {
+//!     id: WindowId(1),
+//!     description: WindowDescription {
+//!         application: ApplicationId("terminal".to_owned()),
+//!         title: "Terminal".to_owned(),
+//!     },
+//!     opened_by: OpenedBy::User,
+//! })?;
 //! let second = WorkspaceNumber::new(2).unwrap();
 //! workspaces.move_focused_window(second);
 //!
@@ -26,6 +35,7 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
@@ -37,14 +47,32 @@ use crate::layout::{Geometry, Layout, LayoutError, LayoutKind, WindowId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisplayId(pub u32);
 
-/// The data of one workspace for the menu bar.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ApplicationId(pub String);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceCell {
-    pub number: WorkspaceNumber,
-    /// The windows in the order of [`Layout::windows`].
-    pub windows: Vec<WindowId>,
-    /// The workspace is on the screen.
-    pub is_active: bool,
+pub struct WindowDescription {
+    pub application: ApplicationId,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewWindow {
+    pub id: WindowId,
+    pub description: WindowDescription,
+    pub opened_by: OpenedBy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenedBy {
+    User,
+    Application,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlacedWindow {
+    pub(crate) tile: Tile,
+    pub(crate) is_visible: bool,
 }
 
 /// The windows of one workspace.
@@ -54,6 +82,80 @@ pub struct Workspace {
     layout: Layout,
     /// A window of `layout`. `None` only if `layout` has no window.
     focused: Option<WindowId>,
+    /// The focused window covers the full screen. `false` if no window has the
+    /// focus.
+    is_full_screen: bool,
+}
+
+impl Focus {
+    fn on(window: WindowId) -> Focus {
+        Focus {
+            window,
+            fills_workspace: false,
+            is_full_screen: false,
+        }
+    }
+
+    pub(crate) fn window(self) -> WindowId {
+        self.window
+    }
+
+    pub(crate) fn full_screen_window(self) -> Option<WindowId> {
+        self.is_full_screen.then_some(self.window)
+    }
+
+    fn filled_window(self) -> Option<WindowId> {
+        self.fills_workspace.then_some(self.window)
+    }
+
+    fn hides_other_windows(self) -> bool {
+        self.fills_workspace || self.is_full_screen
+    }
+
+    fn hides(self, window: WindowId) -> bool {
+        window != self.window && self.hides_other_windows()
+    }
+
+    fn bounds_of(self, tile: Tile, screen_bounds: Rect, fill_bounds: Rect) -> Rect {
+        let is_focused = tile.window == self.window;
+        if is_focused && self.is_full_screen {
+            screen_bounds
+        } else if is_focused && self.fills_workspace {
+            fill_bounds
+        } else {
+            tile.bounds
+        }
+    }
+
+    fn move_to(&mut self, window: WindowId) {
+        if self.window != window {
+            *self = Focus {
+                fills_workspace: self.fills_workspace,
+                ..Focus::on(window)
+            };
+        }
+    }
+
+    fn set_full_screen(&mut self, window: WindowId, is_full_screen: bool) {
+        if self.window == window {
+            self.is_full_screen = is_full_screen;
+        }
+    }
+
+    fn toggle_fill(&mut self) {
+        if self.is_full_screen {
+            self.is_full_screen = false;
+        } else {
+            self.fills_workspace = !self.fills_workspace;
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Workspace {
+    layout: Layout,
+    focus: Focus,
+    windows_with_attention: HashSet<WindowId>,
 }
 
 impl Workspace {
@@ -61,6 +163,7 @@ impl Workspace {
         Workspace {
             layout,
             focused: None,
+            attention: HashSet::new(),
         }
     }
 
@@ -92,30 +195,91 @@ impl Workspace {
         WorkspaceCell {
             number,
             windows: self.layout.windows(),
-            is_active,
+            needs_attention: !self.windows_with_attention.is_empty(),
         }
     }
 
-    /// Adds `window` and gives it the focus. `window` splits the window that
-    /// had the focus.
-    fn insert_focused(&mut self, window: WindowId) -> Result<(), LayoutError> {
-        self.layout.insert(window, self.focused)?;
-        self.focused = Some(window);
+    fn focused_window(&self, descriptions: &HashMap<WindowId, WindowDescription>) -> FocusedWindow {
+        let filled = self.focus.filled_window();
+        FocusedWindow {
+            window: self.focus.window,
+            description: descriptions[&self.focus.window].clone(),
+            fill_position: FillPosition::find(&self.layout.windows(), |&window| {
+                filled == Some(window)
+            }),
+        }
+    }
+
+    fn placed_windows(
+        &self,
+        screen_bounds: Rect,
+        is_active: bool,
+    ) -> impl Iterator<Item = PlacedWindow> {
+        let fill_bounds = self.layout.work_area_inside_edge_gap();
+        self.layout
+            .tiles()
+            .into_iter()
+            .map(move |tile| PlacedWindow {
+                tile: Tile {
+                    bounds: self.focus.bounds_of(tile, screen_bounds, fill_bounds),
+                    ..tile
+                },
+                is_visible: is_active && !self.focus.hides(tile.window),
+            })
+    }
+
+    fn tiled_layout(&self) -> Option<&Layout> {
+        (!self.focus.hides_other_windows()).then_some(&self.layout)
+    }
+
+    fn tiled_layout_mut(&mut self) -> Option<&mut Layout> {
+        (!self.focus.hides_other_windows()).then_some(&mut self.layout)
+    }
+
+    fn insert_and_focus(&mut self, window: WindowId) -> Result<(), LayoutError> {
+        self.insert(window, self.focus.window)?;
+        self.focus_window(window);
         Ok(())
+    }
+
+    fn window_of_same_application_or_largest(
+        &self,
+        is_same_application: impl Fn(&WindowId) -> bool,
+    ) -> WindowId {
+        self.layout
+            .windows()
+            .into_iter()
+            .find(is_same_application)
+            .unwrap_or_else(|| self.layout.largest_window())
     }
 
     /// Removes `window`. If it had the focus, the window that takes its space
     /// gets the focus.
     fn remove(&mut self, window: WindowId) -> Result<(), LayoutError> {
         let successor = self.layout.remove(window)?;
+        self.attention.remove(&window);
         if self.focused == Some(window) {
-            self.focused = successor;
+            self.focused = None;
+            if let Some(successor) = successor {
+                self.focus(successor);
+            }
         }
         Ok(())
+    }
+
+    /// Gives the focus to `window`, a window of this workspace.
+    fn focus(&mut self, window: WindowId) {
+        self.focused = Some(window);
+        self.attention.remove(&window);
     }
 }
 
 /// All workspaces of one display.
+///
+/// An attention mark tells the user about a window that an application opened
+/// by itself. The mark goes away when the workspace appears on the screen. It
+/// also goes away when the window closes, or when the window gets the focus
+/// after it opened.
 #[derive(Debug, Clone)]
 pub struct Workspaces {
     display: DisplayId,
@@ -123,6 +287,8 @@ pub struct Workspaces {
     geometry: Geometry,
     active_number: WorkspaceNumber,
     previous_number: Option<WorkspaceNumber>,
+    workspaces_with_windows: BTreeMap<WorkspaceNumber, Workspace>,
+    descriptions: HashMap<WindowId, WindowDescription>,
 }
 
 impl Workspaces {
@@ -135,6 +301,8 @@ impl Workspaces {
             geometry,
             active_number: Self::FIRST_NUMBER,
             previous_number: None,
+            workspaces_with_windows: BTreeMap::new(),
+            descriptions: HashMap::new(),
         }
     }
 
@@ -208,14 +376,9 @@ impl Workspaces {
         if number == self.active_number {
             return;
         }
-        let next = self
-            .hidden
-            .remove(&number)
-            .unwrap_or_else(|| self.empty_workspace());
-        let left = mem::replace(&mut self.active, next);
-        let left_number = mem::replace(&mut self.active_number, number);
-        if left.has_windows() {
-            self.hidden.insert(left_number, left);
+        self.previous_number = Some(mem::replace(&mut self.active_number, number));
+        if let Some(workspace) = self.active_mut() {
+            workspace.windows_with_attention.clear();
         }
     }
 
@@ -227,16 +390,34 @@ impl Workspaces {
         }
     }
 
-    /// Puts a new window on the active workspace. It splits the focused window
-    /// and gets the focus.
+    /// Puts a new window on the active workspace. [`Layout::insert`] gives its
+    /// place.
     ///
-    /// The result is [`LayoutError::DuplicateWindow`] if a workspace has
-    /// `window` already.
-    pub fn open_window(&mut self, window: WindowId) -> Result<(), LayoutError> {
-        if self.hidden.values().any(|other| other.contains(window)) {
-            return Err(LayoutError::DuplicateWindow(window));
+    /// For a window that the user opens, the target is the focused window. The
+    /// new window gets the focus.
+    ///
+    /// For a window that an application opens by itself, the target is the first
+    /// window of the same application. If the workspace has no such window, the
+    /// target is the largest window. The new window gets the focus only if the
+    /// workspace has no other window.
+    ///
+    /// The result is [`LayoutError::DuplicateWindow`] if a workspace has the
+    /// window already.
+    pub fn open_window(&mut self, window: NewWindow) -> Result<(), LayoutError> {
+        let NewWindow {
+            id,
+            description,
+            opened_by,
+        } = window;
+        if self.descriptions.contains_key(&id) {
+            return Err(LayoutError::DuplicateWindow(id));
         }
-        self.active.insert_focused(window)
+        match opened_by {
+            OpenedBy::User => self.insert_and_focus(self.active_number, id)?,
+            OpenedBy::Application => self.insert_with_attention(id, &description.application)?,
+        }
+        self.descriptions.insert(id, description);
+        Ok(())
     }
 
     /// If the window had the focus of its workspace, the window that gets its
@@ -248,6 +429,7 @@ impl Workspaces {
             .ok_or(LayoutError::UnknownWindow(window))?
             .remove(window)?;
         self.hidden.retain(|_, workspace| workspace.has_windows());
+        self.applications.remove(&window);
         Ok(())
     }
 
@@ -257,7 +439,6 @@ impl Workspaces {
         let (number, workspace) = self.workspace_of(window)?;
         workspace.focus_window(window);
         self.go_to(number);
-        self.active.focused = Some(window);
         Ok(())
     }
 
