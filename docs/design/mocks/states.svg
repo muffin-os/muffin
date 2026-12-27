@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 304" width="760" height="304" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="760" height="152" fill="#F5F7F9"/>
+<text x="16" y="54.32" font-size="12" fill="#4D5864" textLength="119.8" lengthAdjust="spacingAndGlyphs">Element without a fill</text>
+<text x="284" y="55.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="36" lengthAdjust="spacingAndGlyphs">no fill</text>
+<rect x="384" y="36" width="168" height="28" fill="#DBE0E6"/>
+<text x="468" y="55.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="16.4" lengthAdjust="spacingAndGlyphs">fill</text>
+<rect x="568" y="36" width="168" height="28" fill="#C4CBD4"/>
+<text x="652" y="55.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="57.8" lengthAdjust="spacingAndGlyphs">fill-hover</text>
+<text x="16" y="90.32" font-size="12" fill="#4D5864" textLength="95.8" lengthAdjust="spacingAndGlyphs">Control with a fill</text>
+<rect x="200" y="72" width="168" height="28" fill="#DBE0E6"/>
+<rect x="200.5" y="72.5" width="167" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="284" y="91.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="16.4" lengthAdjust="spacingAndGlyphs">fill</text>
+<rect x="384" y="72" width="168" height="28" fill="#C4CBD4"/>
+<rect x="384.5" y="72.5" width="167" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="468" y="91.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="57.8" lengthAdjust="spacingAndGlyphs">fill-hover</text>
+<rect x="568" y="72" width="168" height="28" fill="#9BA6B1"/>
+<rect x="568.5" y="72.5" width="167" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="652" y="91.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="73.5" lengthAdjust="spacingAndGlyphs">fill-pressed</text>
+<text x="16" y="126.32" font-size="12" fill="#4D5864" textLength="136.9" lengthAdjust="spacingAndGlyphs">Element with the accent</text>
+<rect x="200" y="108" width="168" height="28" fill="#FAC4A0"/>
+<rect x="200.5" y="108.5" width="167" height="27" fill="none" stroke="#A95F23" stroke-width="1"/>
+<text x="284" y="127.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="44.2" lengthAdjust="spacingAndGlyphs">accent</text>
+<rect x="384" y="108" width="168" height="28" fill="#EDA97C"/>
+<rect x="384.5" y="108.5" width="167" height="27" fill="none" stroke="#A95F23" stroke-width="1"/>
+<text x="468" y="127.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="85.7" lengthAdjust="spacingAndGlyphs">accent-hover</text>
+<rect x="568" y="108" width="168" height="28" fill="#DB8C54"/>
+<rect x="568.5" y="108.5" width="167" height="27" fill="none" stroke="#A95F23" stroke-width="1"/>
+<text x="652" y="127.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="101.4" lengthAdjust="spacingAndGlyphs">accent-pressed</text>
+<text x="284" y="24.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="38.8" lengthAdjust="spacingAndGlyphs">default</text>
+<text x="468" y="24.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="31.2" lengthAdjust="spacingAndGlyphs">hover</text>
+<text x="652" y="24.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="44.6" lengthAdjust="spacingAndGlyphs">pressed</text>
+<rect x="0" y="152" width="760" height="152" fill="#1B222A"/>
+<text x="16" y="206.32" font-size="12" fill="#9BA6B1" textLength="119.8" lengthAdjust="spacingAndGlyphs">Element without a fill</text>
+<text x="284" y="207.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="36" lengthAdjust="spacingAndGlyphs">no fill</text>
+<rect x="384" y="188" width="168" height="28" fill="#3C4651"/>
+<text x="468" y="207.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="16.4" lengthAdjust="spacingAndGlyphs">fill</text>
+<rect x="568" y="188" width="168" height="28" fill="#4D5864"/>
+<text x="652" y="207.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="57.8" lengthAdjust="spacingAndGlyphs">fill-hover</text>
+<text x="16" y="242.32" font-size="12" fill="#9BA6B1" textLength="95.8" lengthAdjust="spacingAndGlyphs">Control with a fill</text>
+<rect x="200" y="224" width="168" height="28" fill="#3C4651"/>
+<rect x="200.5" y="224.5" width="167" height="27" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="284" y="243.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="16.4" lengthAdjust="spacingAndGlyphs">fill</text>
+<rect x="384" y="224" width="168" height="28" fill="#4D5864"/>
+<rect x="384.5" y="224.5" width="167" height="27" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="468" y="243.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="57.8" lengthAdjust="spacingAndGlyphs">fill-hover</text>
+<rect x="568" y="224" width="168" height="28" fill="#606C78"/>
+<rect x="568.5" y="224.5" width="167" height="27" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="652" y="243.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="73.5" lengthAdjust="spacingAndGlyphs">fill-pressed</text>
+<text x="16" y="278.32" font-size="12" fill="#9BA6B1" textLength="136.9" lengthAdjust="spacingAndGlyphs">Element with the accent</text>
+<rect x="200" y="260" width="168" height="28" fill="#FAC4A0"/>
+<rect x="200.5" y="260.5" width="167" height="27" fill="none" stroke="#FAC4A0" stroke-width="1"/>
+<text x="284" y="279.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="44.2" lengthAdjust="spacingAndGlyphs">accent</text>
+<rect x="384" y="260" width="168" height="28" fill="#FED9C1"/>
+<rect x="384.5" y="260.5" width="167" height="27" fill="none" stroke="#FAC4A0" stroke-width="1"/>
+<text x="468" y="279.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="85.7" lengthAdjust="spacingAndGlyphs">accent-hover</text>
+<rect x="568" y="260" width="168" height="28" fill="#EDA97C"/>
+<rect x="568.5" y="260.5" width="167" height="27" fill="none" stroke="#FAC4A0" stroke-width="1"/>
+<text x="652" y="279.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="101.4" lengthAdjust="spacingAndGlyphs">accent-pressed</text>
+<text x="284" y="176.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="38.8" lengthAdjust="spacingAndGlyphs">default</text>
+<text x="468" y="176.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="31.2" lengthAdjust="spacingAndGlyphs">hover</text>
+<text x="652" y="176.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="44.6" lengthAdjust="spacingAndGlyphs">pressed</text>
+</svg>

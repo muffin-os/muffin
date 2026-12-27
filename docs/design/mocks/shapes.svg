@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="760" height="300" fill="#F5F7F9"/>
+<text x="16" y="24.32" font-size="12" fill="#4D5864" font-weight="600" textLength="81.5" lengthAdjust="spacingAndGlyphs">Spacing scale</text>
+<rect x="16" y="86" width="2" height="2" fill="#9BA6B1"/>
+<text x="17" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle">2</text>
+<rect x="46" y="84" width="4" height="4" fill="#9BA6B1"/>
+<text x="48" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle">4</text>
+<rect x="78" y="80" width="8" height="8" fill="#9BA6B1"/>
+<text x="82" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle">8</text>
+<rect x="114" y="76" width="12" height="12" fill="#9BA6B1"/>
+<text x="120" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="14.9" lengthAdjust="spacingAndGlyphs">12</text>
+<rect x="154" y="72" width="16" height="16" fill="#9BA6B1"/>
+<text x="162" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="14.9" lengthAdjust="spacingAndGlyphs">16</text>
+<rect x="198" y="64" width="24" height="24" fill="#9BA6B1"/>
+<text x="210" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="14.9" lengthAdjust="spacingAndGlyphs">24</text>
+<rect x="250" y="56" width="32" height="32" fill="#9BA6B1"/>
+<text x="266" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="14.9" lengthAdjust="spacingAndGlyphs">32</text>
+<rect x="310" y="40" width="48" height="48" fill="#9BA6B1"/>
+<text x="334" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="14.9" lengthAdjust="spacingAndGlyphs">48</text>
+<text x="420" y="24.32" font-size="12" fill="#4D5864" font-weight="600" textLength="72.6" lengthAdjust="spacingAndGlyphs">Row heights</text>
+<rect x="420" y="60" width="96" height="28" fill="#DBE0E6"/>
+<rect x="420.5" y="60.5" width="95" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="468" y="79.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="37" lengthAdjust="spacingAndGlyphs">28 px</text>
+<text x="468" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="21.6" lengthAdjust="spacingAndGlyphs">row</text>
+<rect x="528" y="52" width="96" height="36" fill="#DBE0E6"/>
+<rect x="528.5" y="52.5" width="95" height="35" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="576" y="75.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="37" lengthAdjust="spacingAndGlyphs">36 px</text>
+<text x="576" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="53.6" lengthAdjust="spacingAndGlyphs">row-large</text>
+<rect x="636" y="44" width="96" height="44" fill="#DBE0E6"/>
+<rect x="636.5" y="44.5" width="95" height="43" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="684" y="71.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="37" lengthAdjust="spacingAndGlyphs">44 px</text>
+<text x="684" y="106.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="53.6" lengthAdjust="spacingAndGlyphs">row-input</text>
+<rect x="0" y="124" width="760" height="1" fill="#C4CBD4"/>
+<text x="16" y="148.32" font-size="12" fill="#4D5864" font-weight="600" textLength="32.7" lengthAdjust="spacingAndGlyphs">Lines</text>
+<rect x="16" y="168" width="120" height="44" fill="#EBEFF3"/>
+<rect x="16.5" y="168.5" width="119" height="43" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="76" y="230.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="66.4" lengthAdjust="spacingAndGlyphs">1 px, border</text>
+<rect x="160" y="168" width="120" height="44" fill="#FFFFFF"/>
+<rect x="160.5" y="168.5" width="119" height="43" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="220" y="230.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="106.2" lengthAdjust="spacingAndGlyphs">1 px, border-strong</text>
+<rect x="304" y="168" width="120" height="44" fill="#F5F7F9"/>
+<rect x="305" y="169" width="118" height="42" fill="none" stroke="#A95F23" stroke-width="2"/>
+<text x="364" y="230.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="114.2" lengthAdjust="spacingAndGlyphs">2 px, window border</text>
+<rect x="448.5" y="168.5" width="119" height="43" fill="none" stroke="#606C78" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="508" y="230.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="121.3" lengthAdjust="spacingAndGlyphs">1 px dashed, disabled</text>
+<rect x="612" y="176" width="96" height="28" fill="#DBE0E6"/>
+<rect x="612.5" y="176.5" width="95" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="660" y="195.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="43" lengthAdjust="spacingAndGlyphs">Button</text>
+<rect x="609" y="173" width="102" height="34" fill="none" stroke="#A95F23" stroke-width="2"/>
+<text x="660" y="230.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="140.8" lengthAdjust="spacingAndGlyphs">focus ring: 2 px, 2 px gap</text>
+<rect x="0" y="244" width="760" height="1" fill="#C4CBD4"/>
+<text x="16" y="268.32" font-size="12" fill="#4D5864" font-weight="600" textLength="45.3" lengthAdjust="spacingAndGlyphs">Corners</text>
+<text x="160" y="268.32" font-size="12" fill="#4D5864" textLength="451.8" lengthAdjust="spacingAndGlyphs">All corners are square. The radius is 0 px. A radio button is the one round control.</text>
+<rect x="16" y="276" width="16" height="16" fill="#FAC4A0"/>
+<rect x="16.5" y="276.5" width="15" height="15" fill="none" stroke="#A95F23" stroke-width="1"/>
+<g transform="translate(16 276)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<circle cx="52" cy="284" r="7.5" fill="#FAC4A0" stroke="#A95F23" stroke-width="1"/>
+<circle cx="52" cy="284" r="3" fill="#1B222A"/>
+<rect x="72" y="276" width="32" height="16" fill="#FAC4A0"/>
+<rect x="72.5" y="276.5" width="31" height="15" fill="none" stroke="#A95F23" stroke-width="1"/>
+<rect x="91" y="279" width="10" height="10" fill="#1B222A"/>
+</svg>

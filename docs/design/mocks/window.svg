@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 536" width="960" height="536" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<defs><pattern id="pat1" width="16" height="16" patternUnits="userSpaceOnUse"><rect x="7" y="7" width="2" height="2" fill="#C4CBD4"/></pattern><clipPath id="clip2"><rect x="6" y="6" width="442" height="28"/></clipPath><clipPath id="clip3"><rect x="6" y="34" width="470" height="28"/></clipPath><clipPath id="clip4"><rect x="6" y="62" width="470" height="200"/></clipPath><clipPath id="clip5"><rect x="484" y="6" width="442" height="28"/></clipPath><clipPath id="clip6"><rect x="484" y="34" width="470" height="28"/></clipPath><clipPath id="clip7"><rect x="484" y="62" width="470" height="200"/></clipPath><pattern id="pat8" width="16" height="16" patternUnits="userSpaceOnUse"><rect x="7" y="7" width="2" height="2" fill="#2B343D"/></pattern><clipPath id="clip9"><rect x="6" y="274" width="442" height="28"/></clipPath><clipPath id="clip10"><rect x="6" y="302" width="470" height="28"/></clipPath><clipPath id="clip11"><rect x="6" y="330" width="470" height="200"/></clipPath><clipPath id="clip12"><rect x="484" y="274" width="442" height="28"/></clipPath><clipPath id="clip13"><rect x="484" y="302" width="470" height="28"/></clipPath><clipPath id="clip14"><rect x="484" y="330" width="470" height="200"/></clipPath></defs>
+<rect x="0" y="0" width="960" height="268" fill="#DBE0E6"/>
+<rect x="0" y="0" width="960" height="268" fill="url(#pat1)"/>
+<rect x="4" y="4" width="474" height="260" fill="#F5F7F9"/>
+<rect x="6" y="6" width="470" height="28" fill="#EBEFF3"/>
+<g transform="translate(14 12)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<g clip-path="url(#clip2)">
+<text x="38" y="25.04" font-size="14" fill="#1B222A" textLength="37.4" lengthAdjust="spacingAndGlyphs">Home</text>
+</g>
+<g transform="translate(454 12)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="6" y="33" width="470" height="1" fill="#C4CBD4"/>
+<rect x="6" y="34" width="470" height="28" fill="#EBEFF3"/>
+<rect x="6" y="61" width="470" height="1" fill="#C4CBD4"/>
+<g clip-path="url(#clip3)">
+<text x="18" y="53.04" font-size="14" fill="#1B222A" font-weight="600" textLength="33.9" lengthAdjust="spacingAndGlyphs">Files</text>
+<text x="67.9248" y="53.04" font-size="14" fill="#1B222A" textLength="41.7" lengthAdjust="spacingAndGlyphs">Folder</text>
+<text x="125.645" y="53.04" font-size="14" fill="#1B222A" textLength="61.2" lengthAdjust="spacingAndGlyphs">Selection</text>
+<text x="202.825" y="53.04" font-size="14" fill="#1B222A" textLength="51.9" lengthAdjust="spacingAndGlyphs">Window</text>
+<text x="270.765" y="53.04" font-size="14" fill="#1B222A" textLength="17.2" lengthAdjust="spacingAndGlyphs">Go</text>
+<g transform="translate(454 40)" fill="none" stroke="#4D5864" stroke-width="1"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></g>
+</g>
+<g clip-path="url(#clip4)">
+<text x="42" y="80.32" font-size="12" fill="#4D5864" textLength="32" lengthAdjust="spacingAndGlyphs">Name</text>
+<text x="286" y="80.32" font-size="12" fill="#4D5864" textLength="48.2" lengthAdjust="spacingAndGlyphs">Modified</text>
+<text x="452" y="80.32" font-size="12" fill="#4D5864" text-anchor="end" textLength="24.7" lengthAdjust="spacingAndGlyphs">Size</text>
+<rect x="6" y="89" width="470" height="1" fill="#C4CBD4"/>
+<g transform="translate(18 96)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="42" y="109.04" font-size="14" fill="#1B222A" textLength="73.8" lengthAdjust="spacingAndGlyphs">Documents</text>
+<text x="286" y="109.04" font-size="14" fill="#4D5864" textLength="40.7" lengthAdjust="spacingAndGlyphs">Today</text>
+<text x="452" y="109.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="58.1" lengthAdjust="spacingAndGlyphs">12 items</text>
+<g transform="translate(18 124)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="42" y="137.04" font-size="14" fill="#1B222A" textLength="54.6" lengthAdjust="spacingAndGlyphs">Pictures</text>
+<text x="286" y="137.04" font-size="14" fill="#4D5864" textLength="66.5" lengthAdjust="spacingAndGlyphs">Yesterday</text>
+<text x="452" y="137.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="66.8" lengthAdjust="spacingAndGlyphs">148 items</text>
+<rect x="6" y="146" width="458" height="28" fill="#DBE0E6"/>
+<rect x="6" y="146" width="2" height="28" fill="#606C78"/>
+<g transform="translate(18 152)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="42" y="165.04" font-size="14" fill="#1B222A" textLength="54.6" lengthAdjust="spacingAndGlyphs">Projects</text>
+<text x="286" y="165.04" font-size="14" fill="#1B222A" textLength="46.3" lengthAdjust="spacingAndGlyphs">21 Dec</text>
+<text x="452" y="165.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="49.4" lengthAdjust="spacingAndGlyphs">6 items</text>
+<g transform="translate(18 180)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 1.5H9.5L12.5 4.5V14.5H3.5Z"/><path d="M9.5 1.5V4.5H12.5"/></g>
+<text x="42" y="193.04" font-size="14" fill="#1B222A" textLength="58.1" lengthAdjust="spacingAndGlyphs">notes.txt</text>
+<text x="286" y="193.04" font-size="14" fill="#4D5864" textLength="46.3" lengthAdjust="spacingAndGlyphs">20 Dec</text>
+<text x="452" y="193.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="31.4" lengthAdjust="spacingAndGlyphs">4 KB</text>
+<g transform="translate(18 208)" fill="none" stroke="#1B222A" stroke-width="1"><rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 11L5.5 7L8.5 10L10.5 8L14.5 12"/></g>
+<text x="42" y="221.04" font-size="14" fill="#1B222A" textLength="69.2" lengthAdjust="spacingAndGlyphs">muffin.png</text>
+<text x="286" y="221.04" font-size="14" fill="#4D5864" textLength="46.3" lengthAdjust="spacingAndGlyphs">18 Dec</text>
+<text x="452" y="221.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="48.7" lengthAdjust="spacingAndGlyphs">212 KB</text>
+<rect x="470" y="64" width="4" height="137.2" fill="#606C78"/>
+</g>
+<rect x="5" y="5" width="472" height="258" fill="none" stroke="#C4CBD4" stroke-width="2"/>
+<rect x="482" y="4" width="474" height="260" fill="#F5F7F9"/>
+<rect x="484" y="6" width="470" height="28" fill="#FAC4A0"/>
+<g transform="translate(492 12)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 1.5H9.5L12.5 4.5V14.5H3.5ZM5.5 7.5H10.5M5.5 9.5H10.5M5.5 11.5H8.5"/></g>
+<g clip-path="url(#clip5)">
+<text x="516" y="25.04" font-size="14" fill="#1B222A" font-weight="600" textLength="97.8" lengthAdjust="spacingAndGlyphs">• Shopping list</text>
+</g>
+<g transform="translate(932 12)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="484" y="33" width="470" height="1" fill="#A95F23"/>
+<rect x="484" y="34" width="470" height="28" fill="#EBEFF3"/>
+<rect x="484" y="61" width="470" height="1" fill="#C4CBD4"/>
+<g clip-path="url(#clip6)">
+<text x="496" y="53.04" font-size="14" fill="#1B222A" font-weight="600" textLength="39.5" lengthAdjust="spacingAndGlyphs">Notes</text>
+<text x="551.458" y="53.04" font-size="14" fill="#1B222A" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<text x="597.558" y="53.04" font-size="14" fill="#1B222A" textLength="61.2" lengthAdjust="spacingAndGlyphs">Selection</text>
+<text x="674.738" y="53.04" font-size="14" fill="#1B222A" textLength="51.9" lengthAdjust="spacingAndGlyphs">Window</text>
+<text x="942" y="53.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="121.4" lengthAdjust="spacingAndGlyphs">Search commands</text>
+<g transform="translate(796.62 40)" fill="none" stroke="#4D5864" stroke-width="1"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></g>
+</g>
+<g clip-path="url(#clip7)">
+<rect x="484" y="62" width="168" height="200" fill="#EBEFF3"/>
+<rect x="651" y="62" width="1" height="200" fill="#C4CBD4"/>
+<rect x="484" y="66" width="167" height="28" fill="#FAC4A0"/>
+<rect x="484" y="66" width="2" height="28" fill="#1B222A"/>
+<text x="496" y="85.04" font-size="14" fill="#1B222A" textLength="84.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="496" y="113.04" font-size="14" fill="#1B222A" textLength="122.4" lengthAdjust="spacingAndGlyphs">Meeting on 21 Dec</text>
+<text x="496" y="141.04" font-size="14" fill="#1B222A" textLength="129.8" lengthAdjust="spacingAndGlyphs">Ideas for the garden</text>
+<text x="496" y="169.04" font-size="14" fill="#1B222A" textLength="90" lengthAdjust="spacingAndGlyphs">Books to read</text>
+<text x="496" y="197.04" font-size="14" fill="#1B222A" textLength="120" lengthAdjust="spacingAndGlyphs">Recipe for muffins</text>
+<text x="676" y="106" font-size="20" fill="#1B222A" font-weight="600" textLength="125.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="676" y="128" font-size="12" fill="#4D5864" textLength="121.1" lengthAdjust="spacingAndGlyphs">Edited today at 14:30</text>
+<rect x="676" y="152" width="16" height="16" fill="#FAC4A0"/>
+<rect x="676.5" y="152.5" width="15" height="15" fill="none" stroke="#A95F23" stroke-width="1"/>
+<g transform="translate(676 152)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<text x="700" y="165.04" font-size="14" fill="#4D5864" text-decoration="line-through" textLength="33.9" lengthAdjust="spacingAndGlyphs">Flour</text>
+<rect x="676" y="180" width="16" height="16" fill="#FAC4A0"/>
+<rect x="676.5" y="180.5" width="15" height="15" fill="none" stroke="#A95F23" stroke-width="1"/>
+<g transform="translate(676 180)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<text x="700" y="193.04" font-size="14" fill="#4D5864" text-decoration="line-through" textLength="74.1" lengthAdjust="spacingAndGlyphs">Blueberries</text>
+<rect x="676" y="208" width="16" height="16" fill="#FFFFFF"/>
+<rect x="676.5" y="208.5" width="15" height="15" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="700" y="221.04" font-size="14" fill="#1B222A" textLength="40.2" lengthAdjust="spacingAndGlyphs">Butter</text>
+<rect x="676" y="236" width="16" height="16" fill="#FFFFFF"/>
+<rect x="676.5" y="236.5" width="15" height="15" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="700" y="249.04" font-size="14" fill="#1B222A" textLength="97.2" lengthAdjust="spacingAndGlyphs">Baking powder</text>
+<rect x="676" y="264" width="16" height="16" fill="#FFFFFF"/>
+<rect x="676.5" y="264.5" width="15" height="15" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="700" y="277.04" font-size="14" fill="#1B222A" textLength="27.7" lengthAdjust="spacingAndGlyphs">Milk</text>
+<text x="676" y="306" font-size="14" fill="#1B222A" textLength="267" lengthAdjust="spacingAndGlyphs">The market closes at 18:00 on Saturday.</text>
+<text x="676" y="326" font-size="14" fill="#1B222A" textLength="217.7" lengthAdjust="spacingAndGlyphs">Ask Sam for the blueberry recipe.</text>
+<rect x="895.7" y="312" width="2" height="18" fill="#A95F23"/>
+<rect x="948" y="64" width="4" height="98" fill="#606C78"/>
+</g>
+<rect x="483" y="5" width="472" height="258" fill="none" stroke="#A95F23" stroke-width="2"/>
+<rect x="0" y="268" width="960" height="268" fill="#11171D"/>
+<rect x="0" y="268" width="960" height="268" fill="url(#pat8)"/>
+<rect x="4" y="272" width="474" height="260" fill="#1B222A"/>
+<rect x="6" y="274" width="470" height="28" fill="#2B343D"/>
+<g transform="translate(14 280)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<g clip-path="url(#clip9)">
+<text x="38" y="293.04" font-size="14" fill="#EBEFF3" textLength="37.4" lengthAdjust="spacingAndGlyphs">Home</text>
+</g>
+<g transform="translate(454 280)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="6" y="301" width="470" height="1" fill="#3C4651"/>
+<rect x="6" y="302" width="470" height="28" fill="#2B343D"/>
+<rect x="6" y="329" width="470" height="1" fill="#3C4651"/>
+<g clip-path="url(#clip10)">
+<text x="18" y="321.04" font-size="14" fill="#EBEFF3" font-weight="600" textLength="33.9" lengthAdjust="spacingAndGlyphs">Files</text>
+<text x="67.9248" y="321.04" font-size="14" fill="#EBEFF3" textLength="41.7" lengthAdjust="spacingAndGlyphs">Folder</text>
+<text x="125.645" y="321.04" font-size="14" fill="#EBEFF3" textLength="61.2" lengthAdjust="spacingAndGlyphs">Selection</text>
+<text x="202.825" y="321.04" font-size="14" fill="#EBEFF3" textLength="51.9" lengthAdjust="spacingAndGlyphs">Window</text>
+<text x="270.765" y="321.04" font-size="14" fill="#EBEFF3" textLength="17.2" lengthAdjust="spacingAndGlyphs">Go</text>
+<g transform="translate(454 308)" fill="none" stroke="#9BA6B1" stroke-width="1"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></g>
+</g>
+<g clip-path="url(#clip11)">
+<text x="42" y="348.32" font-size="12" fill="#9BA6B1" textLength="32" lengthAdjust="spacingAndGlyphs">Name</text>
+<text x="286" y="348.32" font-size="12" fill="#9BA6B1" textLength="48.2" lengthAdjust="spacingAndGlyphs">Modified</text>
+<text x="452" y="348.32" font-size="12" fill="#9BA6B1" text-anchor="end" textLength="24.7" lengthAdjust="spacingAndGlyphs">Size</text>
+<rect x="6" y="357" width="470" height="1" fill="#3C4651"/>
+<g transform="translate(18 364)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="42" y="377.04" font-size="14" fill="#EBEFF3" textLength="73.8" lengthAdjust="spacingAndGlyphs">Documents</text>
+<text x="286" y="377.04" font-size="14" fill="#9BA6B1" textLength="40.7" lengthAdjust="spacingAndGlyphs">Today</text>
+<text x="452" y="377.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="58.1" lengthAdjust="spacingAndGlyphs">12 items</text>
+<g transform="translate(18 392)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="42" y="405.04" font-size="14" fill="#EBEFF3" textLength="54.6" lengthAdjust="spacingAndGlyphs">Pictures</text>
+<text x="286" y="405.04" font-size="14" fill="#9BA6B1" textLength="66.5" lengthAdjust="spacingAndGlyphs">Yesterday</text>
+<text x="452" y="405.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="66.8" lengthAdjust="spacingAndGlyphs">148 items</text>
+<rect x="6" y="414" width="458" height="28" fill="#3C4651"/>
+<rect x="6" y="414" width="2" height="28" fill="#9BA6B1"/>
+<g transform="translate(18 420)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="42" y="433.04" font-size="14" fill="#EBEFF3" textLength="54.6" lengthAdjust="spacingAndGlyphs">Projects</text>
+<text x="286" y="433.04" font-size="14" fill="#EBEFF3" textLength="46.3" lengthAdjust="spacingAndGlyphs">21 Dec</text>
+<text x="452" y="433.04" font-size="14" fill="#EBEFF3" text-anchor="end" textLength="49.4" lengthAdjust="spacingAndGlyphs">6 items</text>
+<g transform="translate(18 448)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M3.5 1.5H9.5L12.5 4.5V14.5H3.5Z"/><path d="M9.5 1.5V4.5H12.5"/></g>
+<text x="42" y="461.04" font-size="14" fill="#EBEFF3" textLength="58.1" lengthAdjust="spacingAndGlyphs">notes.txt</text>
+<text x="286" y="461.04" font-size="14" fill="#9BA6B1" textLength="46.3" lengthAdjust="spacingAndGlyphs">20 Dec</text>
+<text x="452" y="461.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="31.4" lengthAdjust="spacingAndGlyphs">4 KB</text>
+<g transform="translate(18 476)" fill="none" stroke="#EBEFF3" stroke-width="1"><rect x="1.5" y="2.5" width="13" height="11"/><path d="M1.5 11L5.5 7L8.5 10L10.5 8L14.5 12"/></g>
+<text x="42" y="489.04" font-size="14" fill="#EBEFF3" textLength="69.2" lengthAdjust="spacingAndGlyphs">muffin.png</text>
+<text x="286" y="489.04" font-size="14" fill="#9BA6B1" textLength="46.3" lengthAdjust="spacingAndGlyphs">18 Dec</text>
+<text x="452" y="489.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="48.7" lengthAdjust="spacingAndGlyphs">212 KB</text>
+<rect x="470" y="332" width="4" height="137.2" fill="#9BA6B1"/>
+</g>
+<rect x="5" y="273" width="472" height="258" fill="none" stroke="#3C4651" stroke-width="2"/>
+<rect x="482" y="272" width="474" height="260" fill="#1B222A"/>
+<rect x="484" y="274" width="470" height="28" fill="#FAC4A0"/>
+<g transform="translate(492 280)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 1.5H9.5L12.5 4.5V14.5H3.5ZM5.5 7.5H10.5M5.5 9.5H10.5M5.5 11.5H8.5"/></g>
+<g clip-path="url(#clip12)">
+<text x="516" y="293.04" font-size="14" fill="#1B222A" font-weight="600" textLength="97.8" lengthAdjust="spacingAndGlyphs">• Shopping list</text>
+</g>
+<g transform="translate(932 280)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="484" y="301" width="470" height="1" fill="#FAC4A0"/>
+<rect x="484" y="302" width="470" height="28" fill="#2B343D"/>
+<rect x="484" y="329" width="470" height="1" fill="#3C4651"/>
+<g clip-path="url(#clip13)">
+<text x="496" y="321.04" font-size="14" fill="#EBEFF3" font-weight="600" textLength="39.5" lengthAdjust="spacingAndGlyphs">Notes</text>
+<text x="551.458" y="321.04" font-size="14" fill="#EBEFF3" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<text x="597.558" y="321.04" font-size="14" fill="#EBEFF3" textLength="61.2" lengthAdjust="spacingAndGlyphs">Selection</text>
+<text x="674.738" y="321.04" font-size="14" fill="#EBEFF3" textLength="51.9" lengthAdjust="spacingAndGlyphs">Window</text>
+<text x="942" y="321.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="121.4" lengthAdjust="spacingAndGlyphs">Search commands</text>
+<g transform="translate(796.62 308)" fill="none" stroke="#9BA6B1" stroke-width="1"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></g>
+</g>
+<g clip-path="url(#clip14)">
+<rect x="484" y="330" width="168" height="200" fill="#2B343D"/>
+<rect x="651" y="330" width="1" height="200" fill="#3C4651"/>
+<rect x="484" y="334" width="167" height="28" fill="#FAC4A0"/>
+<rect x="484" y="334" width="2" height="28" fill="#1B222A"/>
+<text x="496" y="353.04" font-size="14" fill="#1B222A" textLength="84.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="496" y="381.04" font-size="14" fill="#EBEFF3" textLength="122.4" lengthAdjust="spacingAndGlyphs">Meeting on 21 Dec</text>
+<text x="496" y="409.04" font-size="14" fill="#EBEFF3" textLength="129.8" lengthAdjust="spacingAndGlyphs">Ideas for the garden</text>
+<text x="496" y="437.04" font-size="14" fill="#EBEFF3" textLength="90" lengthAdjust="spacingAndGlyphs">Books to read</text>
+<text x="496" y="465.04" font-size="14" fill="#EBEFF3" textLength="120" lengthAdjust="spacingAndGlyphs">Recipe for muffins</text>
+<text x="676" y="374" font-size="20" fill="#EBEFF3" font-weight="600" textLength="125.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="676" y="396" font-size="12" fill="#9BA6B1" textLength="121.1" lengthAdjust="spacingAndGlyphs">Edited today at 14:30</text>
+<rect x="676" y="420" width="16" height="16" fill="#FAC4A0"/>
+<rect x="676.5" y="420.5" width="15" height="15" fill="none" stroke="#FAC4A0" stroke-width="1"/>
+<g transform="translate(676 420)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<text x="700" y="433.04" font-size="14" fill="#9BA6B1" text-decoration="line-through" textLength="33.9" lengthAdjust="spacingAndGlyphs">Flour</text>
+<rect x="676" y="448" width="16" height="16" fill="#FAC4A0"/>
+<rect x="676.5" y="448.5" width="15" height="15" fill="none" stroke="#FAC4A0" stroke-width="1"/>
+<g transform="translate(676 448)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<text x="700" y="461.04" font-size="14" fill="#9BA6B1" text-decoration="line-through" textLength="74.1" lengthAdjust="spacingAndGlyphs">Blueberries</text>
+<rect x="676" y="476" width="16" height="16" fill="#11171D"/>
+<rect x="676.5" y="476.5" width="15" height="15" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="700" y="489.04" font-size="14" fill="#EBEFF3" textLength="40.2" lengthAdjust="spacingAndGlyphs">Butter</text>
+<rect x="676" y="504" width="16" height="16" fill="#11171D"/>
+<rect x="676.5" y="504.5" width="15" height="15" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="700" y="517.04" font-size="14" fill="#EBEFF3" textLength="97.2" lengthAdjust="spacingAndGlyphs">Baking powder</text>
+<rect x="676" y="532" width="16" height="16" fill="#11171D"/>
+<rect x="676.5" y="532.5" width="15" height="15" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="700" y="545.04" font-size="14" fill="#EBEFF3" textLength="27.7" lengthAdjust="spacingAndGlyphs">Milk</text>
+<text x="676" y="574" font-size="14" fill="#EBEFF3" textLength="267" lengthAdjust="spacingAndGlyphs">The market closes at 18:00 on Saturday.</text>
+<text x="676" y="594" font-size="14" fill="#EBEFF3" textLength="217.7" lengthAdjust="spacingAndGlyphs">Ask Sam for the blueberry recipe.</text>
+<rect x="895.7" y="580" width="2" height="18" fill="#FAC4A0"/>
+<rect x="948" y="332" width="4" height="98" fill="#9BA6B1"/>
+</g>
+<rect x="483" y="273" width="472" height="258" fill="none" stroke="#FAC4A0" stroke-width="2"/>
+</svg>

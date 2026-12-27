@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<defs><pattern id="pat1" width="16" height="16" patternUnits="userSpaceOnUse"><rect x="7" y="7" width="2" height="2" fill="#C4CBD4"/></pattern></defs>
+<rect x="0" y="0" width="960" height="600" fill="#DBE0E6"/>
+<rect x="0" y="0" width="960" height="600" fill="url(#pat1)"/>
+<rect x="0" y="0" width="960" height="28" fill="#EBEFF3"/>
+<rect x="0" y="27" width="960" height="1" fill="#C4CBD4"/>
+<g transform="translate(6 6)" fill="none" stroke="#1B222A" stroke-width="1"><rect x="3.5" y="7.5" width="9" height="6"/><path d="M5.5 7.5V5.5A2.5 2.5 0 0 1 10.5 5.5V7.5"/></g>
+<text x="30" y="19.04" font-size="14" fill="#1B222A" textLength="48.6" lengthAdjust="spacingAndGlyphs">Locked</text>
+<text x="952" y="19.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="128.5" lengthAdjust="spacingAndGlyphs">Wed 23 Dec   14:32</text>
+<text x="807.48" y="19.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="33.6" lengthAdjust="spacingAndGlyphs">82 %</text>
+<g transform="translate(753.88 6)" fill="none" stroke="#1B222A" stroke-width="1"><rect x="1.5" y="4.5" width="12" height="7"/><path d="M14.5 6.5V9.5"/><rect x="3" y="6" width="7" height="4" fill="#1B222A" stroke="none"/></g>
+<g transform="translate(721.88 6)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M2.5 6.5H5.5L8.5 3.5V12.5L5.5 9.5H2.5ZM11.5 6V10M13.5 4V12"/></g>
+<g transform="translate(689.88 6)" fill="none" stroke="#1B222A" stroke-width="1"><rect x="2.5" y="9.5" width="3" height="4"/><rect x="6.5" y="6.5" width="3" height="7"/><rect x="10.5" y="2.5" width="3" height="11"/></g>
+<text x="673.88" y="19.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="18.8" lengthAdjust="spacingAndGlyphs">EN</text>
+<text x="480" y="168" font-size="64" fill="#1B222A" font-weight="600" text-anchor="middle" textLength="183" lengthAdjust="spacingAndGlyphs">14:32</text>
+<text x="480" y="204" font-size="16" fill="#4D5864" text-anchor="middle" textLength="194.2" lengthAdjust="spacingAndGlyphs">Wednesday, 23 December</text>
+<rect x="320" y="240" width="320" height="212" fill="#F5F7F9"/>
+<rect x="320.5" y="240.5" width="319" height="211" fill="none" stroke="#606C78" stroke-width="1"/>
+<g transform="translate(344 266)" fill="none" stroke="#1B222A" stroke-width="1"><circle cx="8" cy="5.5" r="2.5"/><path d="M3.5 13.5V12.5A2.5 2.5 0 0 1 6 10H10A2.5 2.5 0 0 1 12.5 12.5V13.5"/></g>
+<text x="368" y="279.04" font-size="14" fill="#1B222A" font-weight="600" textLength="78.2" lengthAdjust="spacingAndGlyphs">Sam Rivera</text>
+<rect x="344" y="300" width="272" height="36" fill="#FFFFFF"/>
+<rect x="344.5" y="300.5" width="271" height="35" fill="none" stroke="#606C78" stroke-width="1"/>
+<g transform="translate(352 310)" fill="none" stroke="#4D5864" stroke-width="1"><rect x="3.5" y="7.5" width="9" height="6"/><path d="M5.5 7.5V5.5A2.5 2.5 0 0 1 10.5 5.5V7.5"/></g>
+<text x="376" y="323.04" font-size="14" fill="#1B222A" textLength="33.6" lengthAdjust="spacingAndGlyphs">••••••</text>
+<rect x="410.6" y="308.9" width="2" height="18.2" fill="#A95F23"/>
+<rect x="341" y="297" width="278" height="42" fill="none" stroke="#A95F23" stroke-width="2"/>
+<rect x="344" y="352" width="272" height="36" fill="#FAC4A0"/>
+<rect x="344.5" y="352.5" width="271" height="35" fill="none" stroke="#A95F23" stroke-width="1"/>
+<text x="480" y="375.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="44.5" lengthAdjust="spacingAndGlyphs">Unlock</text>
+<text x="480" y="419.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="78.7" lengthAdjust="spacingAndGlyphs">Switch user</text>
+</svg>

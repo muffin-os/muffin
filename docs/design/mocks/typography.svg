@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 736" width="760" height="736" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="760" height="368" fill="#F5F7F9"/>
+<text x="16" y="60.32" font-size="12" fill="#4D5864" font-weight="600" textLength="31.3" lengthAdjust="spacingAndGlyphs">clock</text>
+<text x="120" y="60.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">64 / 72, weight 600</text>
+<text x="296" y="79.04" font-size="64" fill="#1B222A" font-weight="600" textLength="183" lengthAdjust="spacingAndGlyphs">14:32</text>
+<text x="16" y="124.32" font-size="12" fill="#4D5864" font-weight="600" textLength="41.7" lengthAdjust="spacingAndGlyphs">display</text>
+<text x="120" y="124.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">32 / 40, weight 600</text>
+<text x="296" y="131.52" font-size="32" fill="#1B222A" font-weight="600" textLength="178.4" lengthAdjust="spacingAndGlyphs">Wednesday</text>
+<text x="16" y="166.32" font-size="12" fill="#4D5864" font-weight="600" textLength="45.3" lengthAdjust="spacingAndGlyphs">heading</text>
+<text x="120" y="166.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">20 / 28, weight 600</text>
+<text x="296" y="169.2" font-size="20" fill="#1B222A" font-weight="600" textLength="125.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="16" y="200.32" font-size="12" fill="#4D5864" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">input-large</text>
+<text x="120" y="200.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">18 / 24, weight 400</text>
+<text x="296" y="202.48" font-size="18" fill="#1B222A" textLength="110.5" lengthAdjust="spacingAndGlyphs">muffin recipe</text>
+<text x="16" y="232.32" font-size="12" fill="#4D5864" font-weight="600" textLength="22.7" lengthAdjust="spacingAndGlyphs">title</text>
+<text x="120" y="232.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">16 / 24, weight 600</text>
+<text x="296" y="233.76" font-size="16" fill="#1B222A" font-weight="600" textLength="119" lengthAdjust="spacingAndGlyphs">Export the note</text>
+<text x="16" y="262.32" font-size="12" fill="#4D5864" font-weight="600" textLength="28" lengthAdjust="spacingAndGlyphs">body</text>
+<text x="120" y="262.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">14 / 20, weight 400</text>
+<text x="296" y="263.04" font-size="14" fill="#1B222A" textLength="267" lengthAdjust="spacingAndGlyphs">The market closes at 18:00 on Saturday.</text>
+<text x="16" y="290.32" font-size="12" fill="#4D5864" font-weight="600" textLength="69.4" lengthAdjust="spacingAndGlyphs">body-strong</text>
+<text x="120" y="290.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">14 / 20, weight 600</text>
+<text x="296" y="291.04" font-size="14" fill="#1B222A" font-weight="600" textLength="87.9" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="16" y="318.32" font-size="12" fill="#4D5864" font-weight="600" textLength="28" lengthAdjust="spacingAndGlyphs">code</text>
+<text x="120" y="318.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">13 / 20, weight 400</text>
+<text x="296" y="318.68" font-size="13" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="218.4" lengthAdjust="spacingAndGlyphs">make test &amp;&amp; echo 0123456789</text>
+<text x="16" y="344.32" font-size="12" fill="#4D5864" font-weight="600" textLength="42.8" lengthAdjust="spacingAndGlyphs">caption</text>
+<text x="120" y="344.32" font-size="12" fill="#4D5864" textLength="111.4" lengthAdjust="spacingAndGlyphs">12 / 16, weight 400</text>
+<text x="296" y="344.32" font-size="12" fill="#1B222A" textLength="121.1" lengthAdjust="spacingAndGlyphs">Edited today at 14:30</text>
+<rect x="0" y="368" width="760" height="368" fill="#1B222A"/>
+<text x="16" y="428.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="31.3" lengthAdjust="spacingAndGlyphs">clock</text>
+<text x="120" y="428.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">64 / 72, weight 600</text>
+<text x="296" y="447.04" font-size="64" fill="#EBEFF3" font-weight="600" textLength="183" lengthAdjust="spacingAndGlyphs">14:32</text>
+<text x="16" y="492.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="41.7" lengthAdjust="spacingAndGlyphs">display</text>
+<text x="120" y="492.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">32 / 40, weight 600</text>
+<text x="296" y="499.52" font-size="32" fill="#EBEFF3" font-weight="600" textLength="178.4" lengthAdjust="spacingAndGlyphs">Wednesday</text>
+<text x="16" y="534.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="45.3" lengthAdjust="spacingAndGlyphs">heading</text>
+<text x="120" y="534.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">20 / 28, weight 600</text>
+<text x="296" y="537.2" font-size="20" fill="#EBEFF3" font-weight="600" textLength="125.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="16" y="568.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">input-large</text>
+<text x="120" y="568.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">18 / 24, weight 400</text>
+<text x="296" y="570.48" font-size="18" fill="#EBEFF3" textLength="110.5" lengthAdjust="spacingAndGlyphs">muffin recipe</text>
+<text x="16" y="600.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="22.7" lengthAdjust="spacingAndGlyphs">title</text>
+<text x="120" y="600.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">16 / 24, weight 600</text>
+<text x="296" y="601.76" font-size="16" fill="#EBEFF3" font-weight="600" textLength="119" lengthAdjust="spacingAndGlyphs">Export the note</text>
+<text x="16" y="630.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="28" lengthAdjust="spacingAndGlyphs">body</text>
+<text x="120" y="630.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">14 / 20, weight 400</text>
+<text x="296" y="631.04" font-size="14" fill="#EBEFF3" textLength="267" lengthAdjust="spacingAndGlyphs">The market closes at 18:00 on Saturday.</text>
+<text x="16" y="658.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="69.4" lengthAdjust="spacingAndGlyphs">body-strong</text>
+<text x="120" y="658.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">14 / 20, weight 600</text>
+<text x="296" y="659.04" font-size="14" fill="#EBEFF3" font-weight="600" textLength="87.9" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="16" y="686.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="28" lengthAdjust="spacingAndGlyphs">code</text>
+<text x="120" y="686.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">13 / 20, weight 400</text>
+<text x="296" y="686.68" font-size="13" fill="#EBEFF3" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="218.4" lengthAdjust="spacingAndGlyphs">make test &amp;&amp; echo 0123456789</text>
+<text x="16" y="712.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="42.8" lengthAdjust="spacingAndGlyphs">caption</text>
+<text x="120" y="712.32" font-size="12" fill="#9BA6B1" textLength="111.4" lengthAdjust="spacingAndGlyphs">12 / 16, weight 400</text>
+<text x="296" y="712.32" font-size="12" fill="#EBEFF3" textLength="121.1" lengthAdjust="spacingAndGlyphs">Edited today at 14:30</text>
+</svg>

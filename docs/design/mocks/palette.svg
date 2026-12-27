@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 500" width="760" height="500" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="760" height="500" fill="#FFFFFF"/>
+<text x="12" y="18.32" font-size="12" fill="#4D5864" font-weight="600" textLength="81" lengthAdjust="spacingAndGlyphs">Neutral colors</text>
+<rect x="12" y="28" width="119" height="48" fill="#FFFFFF"/>
+<rect x="12.5" y="28.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="20" y="48" font-size="12" fill="#1B222A" font-weight="600" textLength="32.8" lengthAdjust="spacingAndGlyphs">white</text>
+<text x="20" y="66" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#FFFFFF</text>
+<rect x="135" y="28" width="119" height="48" fill="#F5F7F9"/>
+<rect x="135.5" y="28.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="143" y="48" font-size="12" fill="#1B222A" font-weight="600" textLength="48.8" lengthAdjust="spacingAndGlyphs">slate-50</text>
+<text x="143" y="66" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#F5F7F9</text>
+<rect x="258" y="28" width="119" height="48" fill="#EBEFF3"/>
+<rect x="258.5" y="28.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="266" y="48" font-size="12" fill="#1B222A" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-100</text>
+<text x="266" y="66" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#EBEFF3</text>
+<rect x="381" y="28" width="119" height="48" fill="#DBE0E6"/>
+<rect x="381.5" y="28.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="389" y="48" font-size="12" fill="#1B222A" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-200</text>
+<text x="389" y="66" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#DBE0E6</text>
+<rect x="504" y="28" width="119" height="48" fill="#C4CBD4"/>
+<rect x="504.5" y="28.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="512" y="48" font-size="12" fill="#1B222A" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-300</text>
+<text x="512" y="66" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#C4CBD4</text>
+<rect x="627" y="28" width="119" height="48" fill="#9BA6B1"/>
+<rect x="627.5" y="28.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="635" y="48" font-size="12" fill="#1B222A" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-400</text>
+<text x="635" y="66" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#9BA6B1</text>
+<rect x="12" y="80" width="119" height="48" fill="#606C78"/>
+<rect x="12.5" y="80.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="20" y="100" font-size="12" fill="#F5F7F9" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-500</text>
+<text x="20" y="118" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#606C78</text>
+<rect x="135" y="80" width="119" height="48" fill="#4D5864"/>
+<rect x="135.5" y="80.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="143" y="100" font-size="12" fill="#F5F7F9" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-600</text>
+<text x="143" y="118" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#4D5864</text>
+<rect x="258" y="80" width="119" height="48" fill="#3C4651"/>
+<rect x="258.5" y="80.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="266" y="100" font-size="12" fill="#F5F7F9" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-700</text>
+<text x="266" y="118" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#3C4651</text>
+<rect x="381" y="80" width="119" height="48" fill="#2B343D"/>
+<rect x="381.5" y="80.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="389" y="100" font-size="12" fill="#F5F7F9" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-800</text>
+<text x="389" y="118" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#2B343D</text>
+<rect x="504" y="80" width="119" height="48" fill="#1B222A"/>
+<rect x="504.5" y="80.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="512" y="100" font-size="12" fill="#F5F7F9" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-900</text>
+<text x="512" y="118" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#1B222A</text>
+<rect x="627" y="80" width="119" height="48" fill="#11171D"/>
+<rect x="627.5" y="80.5" width="118" height="47" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<text x="635" y="100" font-size="12" fill="#F5F7F9" font-weight="600" textLength="56.5" lengthAdjust="spacingAndGlyphs">slate-950</text>
+<text x="635" y="118" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#11171D</text>
+<text x="12" y="146.32" font-size="12" fill="#4D5864" font-weight="600" textLength="68.6" lengthAdjust="spacingAndGlyphs">Pastel hues</text>
+<rect x="12" y="156" width="101.5" height="48" fill="#FFECE0"/>
+<text x="20" y="176" font-size="12" fill="#1B222A" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">peach-100</text>
+<text x="20" y="194" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#FFECE0</text>
+<rect x="117.5" y="156" width="101.5" height="48" fill="#FED9C1"/>
+<text x="125.5" y="176" font-size="12" fill="#1B222A" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">peach-200</text>
+<text x="125.5" y="194" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#FED9C1</text>
+<rect x="223" y="156" width="101.5" height="48" fill="#FAC4A0"/>
+<text x="231" y="176" font-size="12" fill="#1B222A" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">peach-300</text>
+<text x="231" y="194" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#FAC4A0</text>
+<rect x="328.5" y="156" width="101.5" height="48" fill="#EDA97C"/>
+<text x="336.5" y="176" font-size="12" fill="#1B222A" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">peach-400</text>
+<text x="336.5" y="194" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#EDA97C</text>
+<rect x="434" y="156" width="101.5" height="48" fill="#DB8C54"/>
+<text x="442" y="176" font-size="12" fill="#1B222A" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">peach-500</text>
+<text x="442" y="194" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#DB8C54</text>
+<rect x="539.5" y="156" width="101.5" height="48" fill="#A95F23"/>
+<text x="547.5" y="176" font-size="12" fill="#F5F7F9" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">peach-600</text>
+<text x="547.5" y="194" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#A95F23</text>
+<rect x="645" y="156" width="101.5" height="48" fill="#80430C"/>
+<text x="653" y="176" font-size="12" fill="#F5F7F9" font-weight="600" textLength="62.6" lengthAdjust="spacingAndGlyphs">peach-700</text>
+<text x="653" y="194" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#80430C</text>
+<rect x="12" y="208" width="101.5" height="48" fill="#FEEAED"/>
+<text x="20" y="228" font-size="12" fill="#1B222A" font-weight="600" textLength="53.2" lengthAdjust="spacingAndGlyphs">rose-100</text>
+<text x="20" y="246" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#FEEAED</text>
+<rect x="117.5" y="208" width="101.5" height="48" fill="#FED5DA"/>
+<text x="125.5" y="228" font-size="12" fill="#1B222A" font-weight="600" textLength="53.2" lengthAdjust="spacingAndGlyphs">rose-200</text>
+<text x="125.5" y="246" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#FED5DA</text>
+<rect x="223" y="208" width="101.5" height="48" fill="#FEBDC6"/>
+<text x="231" y="228" font-size="12" fill="#1B222A" font-weight="600" textLength="53.2" lengthAdjust="spacingAndGlyphs">rose-300</text>
+<text x="231" y="246" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#FEBDC6</text>
+<rect x="328.5" y="208" width="101.5" height="48" fill="#F3A0AC"/>
+<text x="336.5" y="228" font-size="12" fill="#1B222A" font-weight="600" textLength="53.2" lengthAdjust="spacingAndGlyphs">rose-400</text>
+<text x="336.5" y="246" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#F3A0AC</text>
+<rect x="434" y="208" width="101.5" height="48" fill="#E18090"/>
+<text x="442" y="228" font-size="12" fill="#1B222A" font-weight="600" textLength="53.2" lengthAdjust="spacingAndGlyphs">rose-500</text>
+<text x="442" y="246" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#E18090</text>
+<rect x="539.5" y="208" width="101.5" height="48" fill="#AE5364"/>
+<text x="547.5" y="228" font-size="12" fill="#F5F7F9" font-weight="600" textLength="53.2" lengthAdjust="spacingAndGlyphs">rose-600</text>
+<text x="547.5" y="246" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#AE5364</text>
+<rect x="645" y="208" width="101.5" height="48" fill="#853948"/>
+<text x="653" y="228" font-size="12" fill="#F5F7F9" font-weight="600" textLength="53.2" lengthAdjust="spacingAndGlyphs">rose-700</text>
+<text x="653" y="246" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#853948</text>
+<rect x="12" y="260" width="101.5" height="48" fill="#F6F0DC"/>
+<text x="20" y="280" font-size="12" fill="#1B222A" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">butter-100</text>
+<text x="20" y="298" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#F6F0DC</text>
+<rect x="117.5" y="260" width="101.5" height="48" fill="#ECE2BB"/>
+<text x="125.5" y="280" font-size="12" fill="#1B222A" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">butter-200</text>
+<text x="125.5" y="298" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#ECE2BB</text>
+<rect x="223" y="260" width="101.5" height="48" fill="#E1D196"/>
+<text x="231" y="280" font-size="12" fill="#1B222A" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">butter-300</text>
+<text x="231" y="298" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#E1D196</text>
+<rect x="328.5" y="260" width="101.5" height="48" fill="#CEBA6D"/>
+<text x="336.5" y="280" font-size="12" fill="#1B222A" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">butter-400</text>
+<text x="336.5" y="298" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#CEBA6D</text>
+<rect x="434" y="260" width="101.5" height="48" fill="#B9A03E"/>
+<text x="442" y="280" font-size="12" fill="#1B222A" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">butter-500</text>
+<text x="442" y="298" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#B9A03E</text>
+<rect x="539.5" y="260" width="101.5" height="48" fill="#8A7304"/>
+<text x="547.5" y="280" font-size="12" fill="#F5F7F9" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">butter-600</text>
+<text x="547.5" y="298" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#8A7304</text>
+<rect x="645" y="260" width="101.5" height="48" fill="#665400"/>
+<text x="653" y="280" font-size="12" fill="#F5F7F9" font-weight="600" textLength="62.2" lengthAdjust="spacingAndGlyphs">butter-700</text>
+<text x="653" y="298" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#665400</text>
+<rect x="12" y="312" width="101.5" height="48" fill="#E4F6E6"/>
+<text x="20" y="332" font-size="12" fill="#1B222A" font-weight="600" textLength="55.7" lengthAdjust="spacingAndGlyphs">sage-100</text>
+<text x="20" y="350" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#E4F6E6</text>
+<rect x="117.5" y="312" width="101.5" height="48" fill="#CAECCF"/>
+<text x="125.5" y="332" font-size="12" fill="#1B222A" font-weight="600" textLength="55.7" lengthAdjust="spacingAndGlyphs">sage-200</text>
+<text x="125.5" y="350" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#CAECCF</text>
+<rect x="223" y="312" width="101.5" height="48" fill="#ADE0B6"/>
+<text x="231" y="332" font-size="12" fill="#1B222A" font-weight="600" textLength="55.7" lengthAdjust="spacingAndGlyphs">sage-300</text>
+<text x="231" y="350" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#ADE0B6</text>
+<rect x="328.5" y="312" width="101.5" height="48" fill="#8BCD99"/>
+<text x="336.5" y="332" font-size="12" fill="#1B222A" font-weight="600" textLength="55.7" lengthAdjust="spacingAndGlyphs">sage-400</text>
+<text x="336.5" y="350" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#8BCD99</text>
+<rect x="434" y="312" width="101.5" height="48" fill="#66B679"/>
+<text x="442" y="332" font-size="12" fill="#1B222A" font-weight="600" textLength="55.7" lengthAdjust="spacingAndGlyphs">sage-500</text>
+<text x="442" y="350" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#66B679</text>
+<rect x="539.5" y="312" width="101.5" height="48" fill="#36884D"/>
+<text x="547.5" y="332" font-size="12" fill="#F5F7F9" font-weight="600" textLength="55.7" lengthAdjust="spacingAndGlyphs">sage-600</text>
+<text x="547.5" y="350" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#36884D</text>
+<rect x="645" y="312" width="101.5" height="48" fill="#1E6534"/>
+<text x="653" y="332" font-size="12" fill="#F5F7F9" font-weight="600" textLength="55.7" lengthAdjust="spacingAndGlyphs">sage-700</text>
+<text x="653" y="350" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#1E6534</text>
+<rect x="12" y="364" width="101.5" height="48" fill="#E2F3FF"/>
+<text x="20" y="384" font-size="12" fill="#1B222A" font-weight="600" textLength="48.7" lengthAdjust="spacingAndGlyphs">sky-100</text>
+<text x="20" y="402" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#E2F3FF</text>
+<rect x="117.5" y="364" width="101.5" height="48" fill="#C5E6FF"/>
+<text x="125.5" y="384" font-size="12" fill="#1B222A" font-weight="600" textLength="48.7" lengthAdjust="spacingAndGlyphs">sky-200</text>
+<text x="125.5" y="402" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#C5E6FF</text>
+<rect x="223" y="364" width="101.5" height="48" fill="#A4D8FE"/>
+<text x="231" y="384" font-size="12" fill="#1B222A" font-weight="600" textLength="48.7" lengthAdjust="spacingAndGlyphs">sky-300</text>
+<text x="231" y="402" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#A4D8FE</text>
+<rect x="328.5" y="364" width="101.5" height="48" fill="#7DC3F4"/>
+<text x="336.5" y="384" font-size="12" fill="#1B222A" font-weight="600" textLength="48.7" lengthAdjust="spacingAndGlyphs">sky-400</text>
+<text x="336.5" y="402" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#7DC3F4</text>
+<rect x="434" y="364" width="101.5" height="48" fill="#52ABE5"/>
+<text x="442" y="384" font-size="12" fill="#1B222A" font-weight="600" textLength="48.7" lengthAdjust="spacingAndGlyphs">sky-500</text>
+<text x="442" y="402" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#52ABE5</text>
+<rect x="539.5" y="364" width="101.5" height="48" fill="#197CB3"/>
+<text x="547.5" y="384" font-size="12" fill="#F5F7F9" font-weight="600" textLength="48.7" lengthAdjust="spacingAndGlyphs">sky-600</text>
+<text x="547.5" y="402" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#197CB3</text>
+<rect x="645" y="364" width="101.5" height="48" fill="#005B88"/>
+<text x="653" y="384" font-size="12" fill="#F5F7F9" font-weight="600" textLength="48.7" lengthAdjust="spacingAndGlyphs">sky-700</text>
+<text x="653" y="402" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#005B88</text>
+<rect x="12" y="416" width="101.5" height="48" fill="#F1EEFE"/>
+<text x="20" y="436" font-size="12" fill="#1B222A" font-weight="600" textLength="77.5" lengthAdjust="spacingAndGlyphs">lavender-100</text>
+<text x="20" y="454" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#F1EEFE</text>
+<rect x="117.5" y="416" width="101.5" height="48" fill="#E3DCFF"/>
+<text x="125.5" y="436" font-size="12" fill="#1B222A" font-weight="600" textLength="77.5" lengthAdjust="spacingAndGlyphs">lavender-200</text>
+<text x="125.5" y="454" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#E3DCFF</text>
+<rect x="223" y="416" width="101.5" height="48" fill="#D4C8FE"/>
+<text x="231" y="436" font-size="12" fill="#1B222A" font-weight="600" textLength="77.5" lengthAdjust="spacingAndGlyphs">lavender-300</text>
+<text x="231" y="454" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#D4C8FE</text>
+<rect x="328.5" y="416" width="101.5" height="48" fill="#BFAEF4"/>
+<text x="336.5" y="436" font-size="12" fill="#1B222A" font-weight="600" textLength="77.5" lengthAdjust="spacingAndGlyphs">lavender-400</text>
+<text x="336.5" y="454" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#BFAEF4</text>
+<rect x="434" y="416" width="101.5" height="48" fill="#A792E4"/>
+<text x="442" y="436" font-size="12" fill="#1B222A" font-weight="600" textLength="77.5" lengthAdjust="spacingAndGlyphs">lavender-500</text>
+<text x="442" y="454" font-size="12" fill="#1B222A" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#A792E4</text>
+<rect x="539.5" y="416" width="101.5" height="48" fill="#7A64B3"/>
+<text x="547.5" y="436" font-size="12" fill="#F5F7F9" font-weight="600" textLength="77.5" lengthAdjust="spacingAndGlyphs">lavender-600</text>
+<text x="547.5" y="454" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#7A64B3</text>
+<rect x="645" y="416" width="101.5" height="48" fill="#5A4789"/>
+<text x="653" y="436" font-size="12" fill="#F5F7F9" font-weight="600" textLength="77.5" lengthAdjust="spacingAndGlyphs">lavender-700</text>
+<text x="653" y="454" font-size="12" fill="#F5F7F9" font-family="'JetBrains Mono', 'DejaVu Sans Mono', Menlo, Consolas, monospace" textLength="50.4" lengthAdjust="spacingAndGlyphs">#5A4789</text>
+</svg>

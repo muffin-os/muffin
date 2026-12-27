@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 280" width="760" height="280" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<defs><pattern id="pat1" width="16" height="16" patternUnits="userSpaceOnUse"><rect x="7" y="7" width="2" height="2" fill="#C4CBD4"/></pattern><pattern id="pat2" width="16" height="16" patternUnits="userSpaceOnUse"><rect x="7" y="7" width="2" height="2" fill="#2B343D"/></pattern></defs>
+<rect x="0" y="0" width="380" height="280" fill="#DBE0E6"/>
+<rect x="0" y="0" width="380" height="280" fill="url(#pat1)"/>
+<rect x="12" y="12" width="356" height="80" fill="#EBEFF3"/>
+<rect x="13" y="13" width="354" height="78" fill="none" stroke="#AE5364" stroke-width="2"/>
+<g transform="translate(24 26)" fill="none" stroke="#853948" stroke-width="1"><path d="M5.5 1.5H10.5L14.5 5.5V10.5L10.5 14.5H5.5L1.5 10.5V5.5ZM5.5 5.5L10.5 10.5M10.5 5.5L5.5 10.5"/></g>
+<text x="48" y="39" font-size="14" fill="#1B222A" font-weight="600" textLength="142.1" lengthAdjust="spacingAndGlyphs">The battery is at 5 %</text>
+<text x="48" y="59" font-size="14" fill="#1B222A" textLength="167.2" lengthAdjust="spacingAndGlyphs">Connect the charger now.</text>
+<text x="48" y="77" font-size="12" fill="#4D5864" textLength="146.9" lengthAdjust="spacingAndGlyphs">Power · stays until closed</text>
+<g transform="translate(340 24)" fill="none" stroke="#4D5864" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="12" y="100" width="356" height="80" fill="#EBEFF3"/>
+<rect x="12.5" y="100.5" width="355" height="79" fill="none" stroke="#606C78" stroke-width="1"/>
+<g transform="translate(24 114)" fill="none" stroke="#1E6534" stroke-width="1"><circle cx="8" cy="8" r="6"/><path d="M5 8.5L7 10.5L11 5.5"/></g>
+<text x="48" y="127" font-size="14" fill="#1B222A" font-weight="600" textLength="142.1" lengthAdjust="spacingAndGlyphs">The note is in the bin</text>
+<text x="48" y="147" font-size="14" fill="#1B222A" textLength="84.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="48" y="165" font-size="12" fill="#4D5864" textLength="98.9" lengthAdjust="spacingAndGlyphs">Notes · 1 min ago</text>
+<g transform="translate(340 112)" fill="none" stroke="#4D5864" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="284" y="140" width="72" height="28" fill="#DBE0E6"/>
+<rect x="284.5" y="140.5" width="71" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="320" y="159.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="32.9" lengthAdjust="spacingAndGlyphs">Undo</text>
+<rect x="12" y="188" width="356" height="80" fill="#EBEFF3"/>
+<rect x="12.5" y="188.5" width="355" height="79" fill="none" stroke="#606C78" stroke-width="1"/>
+<g transform="translate(24 202)" fill="none" stroke="#1B222A" stroke-width="1"><rect x="1.5" y="3.5" width="13" height="9"/><path d="M1.5 4L8 9L14.5 4"/></g>
+<text x="48" y="215" font-size="14" fill="#1B222A" font-weight="600" textLength="78.2" lengthAdjust="spacingAndGlyphs">Sam Rivera</text>
+<text x="48" y="235" font-size="14" fill="#1B222A" textLength="202.3" lengthAdjust="spacingAndGlyphs">Do you have the muffin recipe?</text>
+<text x="48" y="253" font-size="12" fill="#4D5864" textLength="59.3" lengthAdjust="spacingAndGlyphs">Mail · now</text>
+<g transform="translate(340 200)" fill="none" stroke="#4D5864" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="284" y="228" width="72" height="28" fill="#DBE0E6"/>
+<rect x="284.5" y="228.5" width="71" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="320" y="247.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="36.7" lengthAdjust="spacingAndGlyphs">Reply</text>
+<rect x="380" y="0" width="380" height="280" fill="#11171D"/>
+<rect x="380" y="0" width="380" height="280" fill="url(#pat2)"/>
+<rect x="392" y="12" width="356" height="80" fill="#2B343D"/>
+<rect x="393" y="13" width="354" height="78" fill="none" stroke="#FEBDC6" stroke-width="2"/>
+<g transform="translate(404 26)" fill="none" stroke="#FEBDC6" stroke-width="1"><path d="M5.5 1.5H10.5L14.5 5.5V10.5L10.5 14.5H5.5L1.5 10.5V5.5ZM5.5 5.5L10.5 10.5M10.5 5.5L5.5 10.5"/></g>
+<text x="428" y="39" font-size="14" fill="#EBEFF3" font-weight="600" textLength="142.1" lengthAdjust="spacingAndGlyphs">The battery is at 5 %</text>
+<text x="428" y="59" font-size="14" fill="#EBEFF3" textLength="167.2" lengthAdjust="spacingAndGlyphs">Connect the charger now.</text>
+<text x="428" y="77" font-size="12" fill="#9BA6B1" textLength="146.9" lengthAdjust="spacingAndGlyphs">Power · stays until closed</text>
+<g transform="translate(720 24)" fill="none" stroke="#9BA6B1" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="392" y="100" width="356" height="80" fill="#2B343D"/>
+<rect x="392.5" y="100.5" width="355" height="79" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<g transform="translate(404 114)" fill="none" stroke="#ADE0B6" stroke-width="1"><circle cx="8" cy="8" r="6"/><path d="M5 8.5L7 10.5L11 5.5"/></g>
+<text x="428" y="127" font-size="14" fill="#EBEFF3" font-weight="600" textLength="142.1" lengthAdjust="spacingAndGlyphs">The note is in the bin</text>
+<text x="428" y="147" font-size="14" fill="#EBEFF3" textLength="84.6" lengthAdjust="spacingAndGlyphs">Shopping list</text>
+<text x="428" y="165" font-size="12" fill="#9BA6B1" textLength="98.9" lengthAdjust="spacingAndGlyphs">Notes · 1 min ago</text>
+<g transform="translate(720 112)" fill="none" stroke="#9BA6B1" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="664" y="140" width="72" height="28" fill="#3C4651"/>
+<rect x="664.5" y="140.5" width="71" height="27" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="700" y="159.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="32.9" lengthAdjust="spacingAndGlyphs">Undo</text>
+<rect x="392" y="188" width="356" height="80" fill="#2B343D"/>
+<rect x="392.5" y="188.5" width="355" height="79" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<g transform="translate(404 202)" fill="none" stroke="#EBEFF3" stroke-width="1"><rect x="1.5" y="3.5" width="13" height="9"/><path d="M1.5 4L8 9L14.5 4"/></g>
+<text x="428" y="215" font-size="14" fill="#EBEFF3" font-weight="600" textLength="78.2" lengthAdjust="spacingAndGlyphs">Sam Rivera</text>
+<text x="428" y="235" font-size="14" fill="#EBEFF3" textLength="202.3" lengthAdjust="spacingAndGlyphs">Do you have the muffin recipe?</text>
+<text x="428" y="253" font-size="12" fill="#9BA6B1" textLength="59.3" lengthAdjust="spacingAndGlyphs">Mail · now</text>
+<g transform="translate(720 200)" fill="none" stroke="#9BA6B1" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<rect x="664" y="228" width="72" height="28" fill="#3C4651"/>
+<rect x="664.5" y="228.5" width="71" height="27" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="700" y="247.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="36.7" lengthAdjust="spacingAndGlyphs">Reply</text>
+</svg>

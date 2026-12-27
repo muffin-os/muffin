@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 256" width="760" height="256" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="760" height="128" fill="#F5F7F9"/>
+<rect x="40" y="28" width="96" height="28" fill="#FAC4A0"/>
+<rect x="40.5" y="28.5" width="95" height="27" fill="none" stroke="#A95F23" stroke-width="1"/>
+<text x="88" y="47.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="43" lengthAdjust="spacingAndGlyphs">Export</text>
+<rect x="37" y="25" width="102" height="34" fill="none" stroke="#A95F23" stroke-width="2"/>
+<text x="88" y="94.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="121.4" lengthAdjust="spacingAndGlyphs">Ring outside a control</text>
+<rect x="212" y="12" width="136" height="86" fill="#FFFFFF"/>
+<rect x="212.5" y="12.5" width="135" height="85" fill="none" stroke="#C4CBD4" stroke-width="1"/>
+<g transform="translate(225 19)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="249" y="32.04" font-size="14" fill="#1B222A" textLength="73.8" lengthAdjust="spacingAndGlyphs">Documents</text>
+<g transform="translate(225 47)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="249" y="60.04" font-size="14" fill="#1B222A" textLength="54.6" lengthAdjust="spacingAndGlyphs">Pictures</text>
+<rect x="214" y="42" width="132" height="26" fill="none" stroke="#A95F23" stroke-width="2"/>
+<g transform="translate(225 75)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="249" y="88.04" font-size="14" fill="#1B222A" textLength="54.6" lengthAdjust="spacingAndGlyphs">Projects</text>
+<text x="280" y="114.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="96.5" lengthAdjust="spacingAndGlyphs">Ring inside a row</text>
+<rect x="424" y="12" width="152" height="80" fill="#F5F7F9"/>
+<rect x="425" y="13" width="150" height="78" fill="none" stroke="#A95F23" stroke-width="2"/>
+<rect x="426" y="14" width="148" height="28" fill="#FAC4A0"/>
+<rect x="426" y="41" width="148" height="1" fill="#A95F23"/>
+<text x="436" y="33.04" font-size="14" fill="#1B222A" font-weight="600" textLength="39.5" lengthAdjust="spacingAndGlyphs">Notes</text>
+<g transform="translate(552 20)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<text x="500" y="114.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="96.2" lengthAdjust="spacingAndGlyphs">Focused window</text>
+<rect x="592" y="12" width="152" height="80" fill="#F5F7F9"/>
+<rect x="593" y="13" width="150" height="78" fill="none" stroke="#C4CBD4" stroke-width="2"/>
+<rect x="594" y="14" width="148" height="28" fill="#EBEFF3"/>
+<rect x="594" y="41" width="148" height="1" fill="#C4CBD4"/>
+<text x="604" y="33.04" font-size="14" fill="#1B222A" textLength="32.6" lengthAdjust="spacingAndGlyphs">Files</text>
+<g transform="translate(720 20)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<text x="668" y="114.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="78" lengthAdjust="spacingAndGlyphs">Other window</text>
+<rect x="0" y="128" width="760" height="128" fill="#1B222A"/>
+<rect x="40" y="156" width="96" height="28" fill="#FAC4A0"/>
+<rect x="40.5" y="156.5" width="95" height="27" fill="none" stroke="#FAC4A0" stroke-width="1"/>
+<text x="88" y="175.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="43" lengthAdjust="spacingAndGlyphs">Export</text>
+<rect x="37" y="153" width="102" height="34" fill="none" stroke="#FAC4A0" stroke-width="2"/>
+<text x="88" y="222.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="121.4" lengthAdjust="spacingAndGlyphs">Ring outside a control</text>
+<rect x="212" y="140" width="136" height="86" fill="#11171D"/>
+<rect x="212.5" y="140.5" width="135" height="85" fill="none" stroke="#3C4651" stroke-width="1"/>
+<g transform="translate(225 147)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="249" y="160.04" font-size="14" fill="#EBEFF3" textLength="73.8" lengthAdjust="spacingAndGlyphs">Documents</text>
+<g transform="translate(225 175)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="249" y="188.04" font-size="14" fill="#EBEFF3" textLength="54.6" lengthAdjust="spacingAndGlyphs">Pictures</text>
+<rect x="214" y="170" width="132" height="26" fill="none" stroke="#FAC4A0" stroke-width="2"/>
+<g transform="translate(225 203)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M1.5 12.5V3.5H6L7.5 5.5H14.5V12.5Z"/></g>
+<text x="249" y="216.04" font-size="14" fill="#EBEFF3" textLength="54.6" lengthAdjust="spacingAndGlyphs">Projects</text>
+<text x="280" y="242.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="96.5" lengthAdjust="spacingAndGlyphs">Ring inside a row</text>
+<rect x="424" y="140" width="152" height="80" fill="#1B222A"/>
+<rect x="425" y="141" width="150" height="78" fill="none" stroke="#FAC4A0" stroke-width="2"/>
+<rect x="426" y="142" width="148" height="28" fill="#FAC4A0"/>
+<rect x="426" y="169" width="148" height="1" fill="#FAC4A0"/>
+<text x="436" y="161.04" font-size="14" fill="#1B222A" font-weight="600" textLength="39.5" lengthAdjust="spacingAndGlyphs">Notes</text>
+<g transform="translate(552 148)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<text x="500" y="242.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="96.2" lengthAdjust="spacingAndGlyphs">Focused window</text>
+<rect x="592" y="140" width="152" height="80" fill="#1B222A"/>
+<rect x="593" y="141" width="150" height="78" fill="none" stroke="#3C4651" stroke-width="2"/>
+<rect x="594" y="142" width="148" height="28" fill="#2B343D"/>
+<rect x="594" y="169" width="148" height="1" fill="#3C4651"/>
+<text x="604" y="161.04" font-size="14" fill="#EBEFF3" textLength="32.6" lengthAdjust="spacingAndGlyphs">Files</text>
+<g transform="translate(720 148)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"/></g>
+<text x="668" y="242.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="78" lengthAdjust="spacingAndGlyphs">Other window</text>
+</svg>

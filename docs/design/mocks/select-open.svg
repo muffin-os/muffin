@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 264" width="760" height="264" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="380" height="264" fill="#F5F7F9"/>
+<text x="24" y="32" font-size="12" fill="#4D5864" textLength="70.3" lengthAdjust="spacingAndGlyphs">Accent color</text>
+<rect x="24" y="40" width="160" height="28" fill="#9BA6B1"/>
+<rect x="24.5" y="40.5" width="159" height="27" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="32" y="59.04" font-size="14" fill="#1B222A" textLength="40.7" lengthAdjust="spacingAndGlyphs">Peach</text>
+<g transform="translate(160 46)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M4.5 6.5L8 10L11.5 6.5"/></g>
+<rect x="24" y="68" width="160" height="176" fill="#EBEFF3"/>
+<rect x="24.5" y="68.5" width="159" height="175" fill="none" stroke="#606C78" stroke-width="1"/>
+<g transform="translate(37 78)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<text x="61" y="91.04" font-size="14" fill="#1B222A" textLength="40.7" lengthAdjust="spacingAndGlyphs">Peach</text>
+<text x="61" y="119.04" font-size="14" fill="#1B222A" textLength="32.9" lengthAdjust="spacingAndGlyphs">Rose</text>
+<text x="61" y="147.04" font-size="14" fill="#1B222A" textLength="40.2" lengthAdjust="spacingAndGlyphs">Butter</text>
+<rect x="25" y="156" width="158" height="28" fill="#FAC4A0"/>
+<rect x="25" y="156" width="2" height="28" fill="#1B222A"/>
+<text x="61" y="175.04" font-size="14" fill="#1B222A" textLength="32.9" lengthAdjust="spacingAndGlyphs">Sage</text>
+<text x="61" y="203.04" font-size="14" fill="#1B222A" textLength="25.1" lengthAdjust="spacingAndGlyphs">Sky</text>
+<text x="61" y="231.04" font-size="14" fill="#1B222A" textLength="61.5" lengthAdjust="spacingAndGlyphs">Lavender</text>
+<path transform="translate(130 168)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="380" y="0" width="380" height="264" fill="#1B222A"/>
+<text x="404" y="32" font-size="12" fill="#9BA6B1" textLength="70.3" lengthAdjust="spacingAndGlyphs">Accent color</text>
+<rect x="404" y="40" width="160" height="28" fill="#606C78"/>
+<rect x="404.5" y="40.5" width="159" height="27" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<text x="412" y="59.04" font-size="14" fill="#EBEFF3" textLength="40.7" lengthAdjust="spacingAndGlyphs">Peach</text>
+<g transform="translate(540 46)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M4.5 6.5L8 10L11.5 6.5"/></g>
+<rect x="404" y="68" width="160" height="176" fill="#2B343D"/>
+<rect x="404.5" y="68.5" width="159" height="175" fill="none" stroke="#9BA6B1" stroke-width="1"/>
+<g transform="translate(417 78)" fill="none" stroke="#EBEFF3" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<text x="441" y="91.04" font-size="14" fill="#EBEFF3" textLength="40.7" lengthAdjust="spacingAndGlyphs">Peach</text>
+<text x="441" y="119.04" font-size="14" fill="#EBEFF3" textLength="32.9" lengthAdjust="spacingAndGlyphs">Rose</text>
+<text x="441" y="147.04" font-size="14" fill="#EBEFF3" textLength="40.2" lengthAdjust="spacingAndGlyphs">Butter</text>
+<rect x="405" y="156" width="158" height="28" fill="#FAC4A0"/>
+<rect x="405" y="156" width="2" height="28" fill="#1B222A"/>
+<text x="441" y="175.04" font-size="14" fill="#1B222A" textLength="32.9" lengthAdjust="spacingAndGlyphs">Sage</text>
+<text x="441" y="203.04" font-size="14" fill="#EBEFF3" textLength="25.1" lengthAdjust="spacingAndGlyphs">Sky</text>
+<text x="441" y="231.04" font-size="14" fill="#EBEFF3" textLength="61.5" lengthAdjust="spacingAndGlyphs">Lavender</text>
+<path transform="translate(510 168)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+</svg>

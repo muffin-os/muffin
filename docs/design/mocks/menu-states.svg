@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 272" width="760" height="272" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="760" height="136" fill="#F5F7F9"/>
+<text x="12" y="20.32" font-size="12" fill="#4D5864" font-weight="600" textLength="70.1" lengthAdjust="spacingAndGlyphs">Light theme</text>
+<text x="176" y="20.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="38.8" lengthAdjust="spacingAndGlyphs">default</text>
+<text x="304" y="20.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="31.2" lengthAdjust="spacingAndGlyphs">hover</text>
+<text x="432" y="20.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="31.2" lengthAdjust="spacingAndGlyphs">focus</text>
+<text x="560" y="20.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="44.6" lengthAdjust="spacingAndGlyphs">pressed</text>
+<text x="688" y="20.32" font-size="12" fill="#4D5864" text-anchor="middle" textLength="46.8" lengthAdjust="spacingAndGlyphs">disabled</text>
+<rect x="0" y="31" width="760" height="1" fill="#C4CBD4"/>
+<text x="12" y="60.32" font-size="12" fill="#4D5864" textLength="55.9" lengthAdjust="spacingAndGlyphs">Menu title</text>
+<rect x="116" y="38" width="120" height="36" fill="#EBEFF3"/>
+<text x="176" y="61.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<rect x="244" y="38" width="120" height="36" fill="#EBEFF3"/>
+<rect x="268" y="42" width="72" height="28" fill="#DBE0E6"/>
+<text x="304" y="61.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<path transform="translate(330 58)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="372" y="38" width="120" height="36" fill="#EBEFF3"/>
+<text x="432" y="61.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<rect x="397" y="43" width="70" height="26" fill="none" stroke="#A95F23" stroke-width="2"/>
+<rect x="500" y="38" width="120" height="36" fill="#EBEFF3"/>
+<rect x="524" y="42" width="72" height="28" fill="#FAC4A0"/>
+<rect x="524" y="68" width="72" height="2" fill="#1B222A"/>
+<text x="560" y="61.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<path transform="translate(586 58)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="628" y="38" width="120" height="36" fill="#EBEFF3"/>
+<text x="688" y="61.04" font-size="14" fill="#9BA6B1" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<path d="M672.95 65.5L703.05 65.5" fill="none" stroke="#606C78" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="12" y="108.32" font-size="12" fill="#4D5864" textLength="58.9" lengthAdjust="spacingAndGlyphs">Menu item</text>
+<rect x="116" y="86" width="120" height="36" fill="#EBEFF3"/>
+<text x="128" y="109.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="224" y="109.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<rect x="244" y="86" width="120" height="36" fill="#EBEFF3"/>
+<rect x="244" y="90" width="120" height="28" fill="#FAC4A0"/>
+<rect x="244" y="90" width="2" height="28" fill="#1B222A"/>
+<text x="256" y="109.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="352" y="109.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<path transform="translate(330 106)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="372" y="86" width="120" height="36" fill="#EBEFF3"/>
+<rect x="372" y="90" width="120" height="28" fill="#FAC4A0"/>
+<rect x="372" y="90" width="2" height="28" fill="#1B222A"/>
+<text x="384" y="109.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="480" y="109.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<rect x="500" y="86" width="120" height="36" fill="#EBEFF3"/>
+<rect x="500" y="90" width="120" height="28" fill="#DB8C54"/>
+<rect x="500" y="90" width="2" height="28" fill="#1B222A"/>
+<text x="512" y="109.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="608" y="109.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<path transform="translate(586 106)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="628" y="86" width="120" height="36" fill="#EBEFF3"/>
+<text x="640" y="109.04" font-size="14" fill="#9BA6B1" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<path d="M640 113.5L693.06 113.5" fill="none" stroke="#606C78" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="736" y="109.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<rect x="0" y="136" width="760" height="136" fill="#1B222A"/>
+<text x="12" y="156.32" font-size="12" fill="#9BA6B1" font-weight="600" textLength="66.8" lengthAdjust="spacingAndGlyphs">Dark theme</text>
+<text x="176" y="156.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="38.8" lengthAdjust="spacingAndGlyphs">default</text>
+<text x="304" y="156.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="31.2" lengthAdjust="spacingAndGlyphs">hover</text>
+<text x="432" y="156.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="31.2" lengthAdjust="spacingAndGlyphs">focus</text>
+<text x="560" y="156.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="44.6" lengthAdjust="spacingAndGlyphs">pressed</text>
+<text x="688" y="156.32" font-size="12" fill="#9BA6B1" text-anchor="middle" textLength="46.8" lengthAdjust="spacingAndGlyphs">disabled</text>
+<rect x="0" y="167" width="760" height="1" fill="#3C4651"/>
+<text x="12" y="196.32" font-size="12" fill="#9BA6B1" textLength="55.9" lengthAdjust="spacingAndGlyphs">Menu title</text>
+<rect x="116" y="174" width="120" height="36" fill="#2B343D"/>
+<text x="176" y="197.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<rect x="244" y="174" width="120" height="36" fill="#2B343D"/>
+<rect x="268" y="178" width="72" height="28" fill="#3C4651"/>
+<text x="304" y="197.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<path transform="translate(330 194)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="372" y="174" width="120" height="36" fill="#2B343D"/>
+<text x="432" y="197.04" font-size="14" fill="#EBEFF3" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<rect x="397" y="179" width="70" height="26" fill="none" stroke="#FAC4A0" stroke-width="2"/>
+<rect x="500" y="174" width="120" height="36" fill="#2B343D"/>
+<rect x="524" y="178" width="72" height="28" fill="#FAC4A0"/>
+<rect x="524" y="204" width="72" height="2" fill="#1B222A"/>
+<text x="560" y="197.04" font-size="14" fill="#1B222A" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<path transform="translate(586 194)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="628" y="174" width="120" height="36" fill="#2B343D"/>
+<text x="688" y="197.04" font-size="14" fill="#4D5864" text-anchor="middle" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<path d="M672.95 201.5L703.05 201.5" fill="none" stroke="#9BA6B1" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="12" y="244.32" font-size="12" fill="#9BA6B1" textLength="58.9" lengthAdjust="spacingAndGlyphs">Menu item</text>
+<rect x="116" y="222" width="120" height="36" fill="#2B343D"/>
+<text x="128" y="245.04" font-size="14" fill="#EBEFF3" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="224" y="245.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<rect x="244" y="222" width="120" height="36" fill="#2B343D"/>
+<rect x="244" y="226" width="120" height="28" fill="#FAC4A0"/>
+<rect x="244" y="226" width="2" height="28" fill="#1B222A"/>
+<text x="256" y="245.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="352" y="245.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<path transform="translate(330 242)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="372" y="222" width="120" height="36" fill="#2B343D"/>
+<rect x="372" y="226" width="120" height="28" fill="#FAC4A0"/>
+<rect x="372" y="226" width="2" height="28" fill="#1B222A"/>
+<text x="384" y="245.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="480" y="245.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<rect x="500" y="222" width="120" height="36" fill="#2B343D"/>
+<rect x="500" y="226" width="120" height="28" fill="#EDA97C"/>
+<rect x="500" y="226" width="2" height="28" fill="#1B222A"/>
+<text x="512" y="245.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="608" y="245.04" font-size="14" fill="#1B222A" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<path transform="translate(586 242)" d="M0.5 0.5V16.5L4.5 12.5L7.5 19L10 18L7 11.5H12.5Z" fill="#1B222A" stroke="#FFFFFF" stroke-width="1"/>
+<rect x="628" y="222" width="120" height="36" fill="#2B343D"/>
+<text x="640" y="245.04" font-size="14" fill="#4D5864" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<path d="M640 249.5L693.06 249.5" fill="none" stroke="#9BA6B1" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="736" y="245.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+</svg>

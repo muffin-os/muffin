@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 236" width="960" height="236" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="960" height="236" fill="#F5F7F9"/>
+<rect x="0" y="36" width="960" height="28" fill="#EBEFF3"/>
+<rect x="0" y="63" width="960" height="1" fill="#C4CBD4"/>
+<text x="20" y="24.32" font-size="12" fill="#4D5864" textLength="85.9" lengthAdjust="spacingAndGlyphs">The application</text>
+<rect x="12" y="36" width="55.4576" height="28" fill="#DBE0E6"/>
+<text x="20" y="55.04" font-size="14" fill="#1B222A" font-weight="600" textLength="39.5" lengthAdjust="spacingAndGlyphs">Notes</text>
+<rect x="12" y="64" width="224" height="129" fill="#EBEFF3"/>
+<rect x="12.5" y="64.5" width="223" height="128" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="25" y="87.04" font-size="14" fill="#1B222A" textLength="62.4" lengthAdjust="spacingAndGlyphs">Settings…</text>
+<text x="223" y="87.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="35.7" lengthAdjust="spacingAndGlyphs">Ctrl+,</text>
+<text x="25" y="115.04" font-size="14" fill="#1B222A" textLength="127.5" lengthAdjust="spacingAndGlyphs">Keyboard shortcuts</text>
+<text x="223" y="115.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="51.7" lengthAdjust="spacingAndGlyphs">Super+/</text>
+<text x="25" y="143.04" font-size="14" fill="#1B222A" textLength="79.8" lengthAdjust="spacingAndGlyphs">About Notes</text>
+<rect x="13" y="156" width="222" height="1" fill="#C4CBD4"/>
+<text x="25" y="180.04" font-size="14" fill="#1B222A" textLength="26" lengthAdjust="spacingAndGlyphs">Quit</text>
+<text x="223" y="180.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+Q</text>
+<text x="256" y="24.32" font-size="12" fill="#4D5864" textLength="80" lengthAdjust="spacingAndGlyphs">The document</text>
+<rect x="248" y="36" width="46.1" height="28" fill="#DBE0E6"/>
+<text x="256" y="55.04" font-size="14" fill="#1B222A" textLength="30.1" lengthAdjust="spacingAndGlyphs">Note</text>
+<rect x="248" y="64" width="224" height="157" fill="#EBEFF3"/>
+<rect x="248.5" y="64.5" width="223" height="156" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="261" y="87.04" font-size="14" fill="#1B222A" textLength="29.5" lengthAdjust="spacingAndGlyphs">New</text>
+<text x="459" y="87.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+N</text>
+<text x="261" y="115.04" font-size="14" fill="#1B222A" textLength="53.1" lengthAdjust="spacingAndGlyphs">Rename</text>
+<text x="459" y="115.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="18.1" lengthAdjust="spacingAndGlyphs">F2</text>
+<text x="261" y="143.04" font-size="14" fill="#1B222A" textLength="50.8" lengthAdjust="spacingAndGlyphs">Export…</text>
+<text x="459" y="143.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+E</text>
+<rect x="249" y="156" width="222" height="1" fill="#C4CBD4"/>
+<text x="261" y="180.04" font-size="14" fill="#1B222A" textLength="77" lengthAdjust="spacingAndGlyphs">Undo typing</text>
+<text x="459" y="180.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+Z</text>
+<text x="261" y="208.04" font-size="14" fill="#9BA6B1" textLength="32.9" lengthAdjust="spacingAndGlyphs">Redo</text>
+<path d="M261 212.5L293.9 212.5" fill="none" stroke="#606C78" stroke-width="1" stroke-dasharray="2 2"/>
+<text x="459" y="208.04" font-size="14" fill="#9BA6B1" text-anchor="end" textLength="81.1" lengthAdjust="spacingAndGlyphs">Ctrl+Shift+Z</text>
+<text x="492" y="24.32" font-size="12" fill="#4D5864" textLength="98.2" lengthAdjust="spacingAndGlyphs">The selected part</text>
+<rect x="484" y="36" width="77.18" height="28" fill="#DBE0E6"/>
+<text x="492" y="55.04" font-size="14" fill="#1B222A" textLength="61.2" lengthAdjust="spacingAndGlyphs">Selection</text>
+<rect x="484" y="64" width="224" height="157" fill="#EBEFF3"/>
+<rect x="484.5" y="64.5" width="223" height="156" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="497" y="87.04" font-size="14" fill="#1B222A" textLength="22.3" lengthAdjust="spacingAndGlyphs">Cut</text>
+<text x="695" y="87.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+X</text>
+<text x="497" y="115.04" font-size="14" fill="#1B222A" textLength="32.9" lengthAdjust="spacingAndGlyphs">Copy</text>
+<text x="695" y="115.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+C</text>
+<text x="497" y="143.04" font-size="14" fill="#1B222A" textLength="37.9" lengthAdjust="spacingAndGlyphs">Paste</text>
+<text x="695" y="143.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+V</text>
+<rect x="485" y="156" width="222" height="1" fill="#C4CBD4"/>
+<text x="497" y="180.04" font-size="14" fill="#1B222A" textLength="61" lengthAdjust="spacingAndGlyphs">Select all</text>
+<text x="695" y="180.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+A</text>
+<text x="497" y="208.04" font-size="14" fill="#1B222A" textLength="36.7" lengthAdjust="spacingAndGlyphs">Find…</text>
+<text x="695" y="208.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+F</text>
+<text x="728" y="24.32" font-size="12" fill="#4D5864" textLength="234.6" lengthAdjust="spacingAndGlyphs">This window: how it shows the document</text>
+<rect x="720" y="36" width="67.94" height="28" fill="#DBE0E6"/>
+<text x="728" y="55.04" font-size="14" fill="#1B222A" textLength="51.9" lengthAdjust="spacingAndGlyphs">Window</text>
+<rect x="720" y="64" width="224" height="129" fill="#EBEFF3"/>
+<rect x="720.5" y="64.5" width="223" height="128" fill="none" stroke="#606C78" stroke-width="1"/>
+<text x="757" y="87.04" font-size="14" fill="#1B222A" textLength="52.9" lengthAdjust="spacingAndGlyphs">Zoom in</text>
+<text x="931" y="87.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="40.6" lengthAdjust="spacingAndGlyphs">Ctrl++</text>
+<text x="757" y="115.04" font-size="14" fill="#1B222A" textLength="62" lengthAdjust="spacingAndGlyphs">Zoom out</text>
+<text x="931" y="115.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="37" lengthAdjust="spacingAndGlyphs">Ctrl+-</text>
+<rect x="721" y="128" width="222" height="1" fill="#C4CBD4"/>
+<g transform="translate(733 139)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M3.5 8.5L6.5 11.5L12.5 4.5"/></g>
+<text x="757" y="152.04" font-size="14" fill="#1B222A" textLength="49.6" lengthAdjust="spacingAndGlyphs">Sidebar</text>
+<text x="931" y="152.04" font-size="14" fill="#4D5864" text-anchor="end" textLength="41.3" lengthAdjust="spacingAndGlyphs">Ctrl+B</text>
+<text x="757" y="180.04" font-size="14" fill="#1B222A" textLength="46.9" lengthAdjust="spacingAndGlyphs">Sort by</text>
+<g transform="translate(919 167)" fill="none" stroke="#1B222A" stroke-width="1"><path d="M6.5 4.5L10 8L6.5 11.5"/></g>
+</svg>
