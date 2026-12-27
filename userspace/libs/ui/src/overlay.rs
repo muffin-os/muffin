@@ -236,12 +236,27 @@ impl OverlayHost {
             let sense = Sense::CLICK | Sense::DRAG;
             ui.interact(mouse_area, id.with("background"), sense);
         }
-        probe::widget(ctx, name, rect);
-        let result = contents(&mut ui);
-        // We note the focus only if it is in this overlay. If `contents` requests
-        // the focus for a control below the overlay, the user did not move it.
-        if focused_control(ctx).is_some_and(|(_, focus_layer)| focus_layer == layer) {
-            Self::note_focus(ctx);
+        ui
+    }
+
+    /// The width that a tooltip can have, in points. It is the width of the
+    /// screen, or of the window if the tooltip is inside the window.
+    pub(crate) fn largest_tooltip_width(ctx: &Context) -> f32 {
+        Compositor::of(ctx)
+            .and_then(|compositor| compositor.screen_width_pixels())
+            .map_or(ctx.content_rect().width(), |width| {
+                width / ctx.pixels_per_point()
+            })
+    }
+
+    /// Call this function after [`Self::show`] when a command closes the overlay, and do
+    /// not show the overlay in the next frame. Without this call, no control gets the keys
+    /// of the next frame, because the host learns only in that frame that the overlay is
+    /// closed.
+    pub fn close(ctx: &Context, id: Id) {
+        let host = ctx.plugin_or_default::<Self>();
+        for overlays in host.lock().viewports.values_mut() {
+            overlays.remove(id);
         }
         Some(result)
     }
@@ -1090,6 +1105,41 @@ mod tests {
         }
 
         assert_eq!([window_text, dialog_text], ["ac", "b"]);
+    }
+
+    #[test]
+    fn given_command_that_closes_its_dialog_when_text_typed_in_the_next_frame_then_window_gets_it()
+    {
+        let ctx = context(appearance_with(""));
+        let mut window_text = String::new();
+        let mut is_open = false;
+        for events in [
+            vec![],
+            vec![key_event(Key::Tab, true)],
+            vec![key_event(Key::F1, true)],
+            vec![key_event(Key::Enter, true)],
+            vec![key_event(Key::Enter, false)],
+            vec![key_event(Key::A, true), Event::Text("a".to_owned())],
+        ] {
+            is_open |= events == [key_event(Key::F1, true)];
+            frame_with_events(&ctx, events, |ui| {
+                let response = ui.add(TextEdit::singleline(&mut window_text));
+                add_stop(ui, &response, OwnKeys::default());
+                if !is_open {
+                    return;
+                }
+                let save = OverlayHost::show(ui, dialog(), |ui| {
+                    control("save", FAR).primary().act_on_release(ui)
+                });
+                if save.unwrap().is_activated {
+                    is_open = false;
+                    OverlayHost::close(&ctx, dialog().id);
+                }
+            });
+        }
+
+        assert!(!is_open);
+        assert_eq!(window_text, "a");
     }
 
     #[test]
