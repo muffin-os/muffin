@@ -1,0 +1,22 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "ui",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "muffin_ui",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+        "@user_crates//egui",
+    ],
+)
+
+rust_test(
+    name = "test",
+    crate = ":ui",
+    size = "small",
+)
