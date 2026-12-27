@@ -141,15 +141,9 @@ impl<'a, K> Row<'a, K> {
 
     fn paint_cells(&self, painter: &Painter, rect: Rect, columns: &ColumnPlaces, look: RowLook) {
         for cell_place in &columns.cells {
-            let Some(cell) = self.cells.get(cell_place.column_index) else {
-                continue;
-            };
-            let mut job = text::tabular_numbers(ctx, &cell.text, TextStyle::Body, look.cell_role());
-            // egui permits 0.5 points more than this width.
-            job.wrap = TextWrapping::truncate_at_width(cell_place.x.span() - 0.5);
-            let text = ctx.fonts_mut(|fonts| fonts.layout_job(job));
-            let place = Rect::from_x_y_ranges(cell_place.x, rect.y_range());
-            paint_line(painter, place, cell_place.column.align(), text, look.state);
+            if let Some(cell) = self.cells.get(cell_place.column_index) {
+                cell_place.paint(painter, cell, rect.y_range(), look);
+            }
         }
     }
 
@@ -955,14 +949,7 @@ impl<'a, K: RowKey> List<'a, K> {
         match activation {
             Activation::MousePress { place, modifiers } => {
                 output.response.request_focus();
-                // The user presses on a row of the last frame. In this frame, the
-                // rows can have different places.
-                let pressed = state
-                    .visible_rows
-                    .iter()
-                    .find(|(_, rect)| contains(*rect, position))
-                    .and_then(|(key, _)| items.position_of(key));
-                let Some(pressed) = pressed else {
+                let Some(position) = state.position_at(rows, &output.response.ctx, place) else {
                     return;
                 };
                 if !rows.is_enabled(position) {
@@ -1099,7 +1086,7 @@ impl<'a, K: RowKey> List<'a, K> {
             text: self.empty_message.to_owned(),
         });
         let painter = ui.painter().with_clip_rect(area.uncovered_body);
-        painter.galley(place, message, style::color(ctx, Role::TextMuted));
+        message.paint(&painter, area.body_text_min());
     }
 }
 
@@ -1395,7 +1382,7 @@ impl<'a> ColumnPlaces<'a> {
 impl CellPlace<'_> {
     fn paint(&self, painter: &Painter, cell: &Cell, row_y: Rangef, look: RowLook) {
         let ctx = painter.ctx();
-        let mut job = text::numbers(ctx, &cell.text, TextStyle::Body, look.cell_role());
+        let mut job = text::tabular_numbers(ctx, &cell.text, TextStyle::Body, look.cell_role());
         // egui permits 0.5 points more than this width.
         job.wrap = TextWrapping::truncate_at_width(self.x.span() - 0.5);
         let text = ctx.fonts_mut(|fonts| fonts.layout_job(job));
@@ -2151,6 +2138,81 @@ mod tests {
             window.run(vec![button(position, Modifiers::NONE, false)]);
 
             assert_eq!(window.selected(), [expected], "press at {position}");
+        }
+    }
+
+    #[test]
+    fn given_each_scale_when_first_or_last_pixel_of_a_row_used_then_that_row_reacts() {
+        let list_id = Id::unique("list");
+        let rows = notes(60);
+        let size_for_30_rows = vec2(400.0, 845.0);
+        // The places of the rows have rounding errors that depend on the space above them.
+        let spaces = (0u8..5).map(f32::from);
+        for (&scale, space_above) in Scale::ALL
+            .iter()
+            .flat_map(|scale| spaces.clone().map(move |pixels| (scale, pixels)))
+        {
+            let factor = scale.factor();
+            let mut appearance = appearance_with("");
+            appearance.settings.scale = scale;
+            let hover = appearance.color(Role::Fill, Focus::Focused);
+            let ctx = context(appearance);
+            let show = |list: &mut ListState<usize>, events| {
+                let input = RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size_for_30_rows * factor)),
+                    ..window_input()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.allocate_space(vec2(50.0, space_above / factor));
+                    let view = ScrollView::vertical("rows").part_of(list_id);
+                    view.show(ui, |ui| List::new(list_id, &rows, EMPTY).show(ui, list));
+                });
+                let shapes = mem::take(&mut output.shapes);
+                output.drop_without_applying_deltas();
+                shapes
+            };
+            let mut list = ListState::new();
+            let [first, last, between] = [0, 59, 21];
+            for selected_row in [first, last, between] {
+                list.select(selected_row);
+                show(&mut list, vec![]);
+                show(&mut list, vec![]);
+                let visible_rows = list.visible_rows().to_vec();
+                assert!(visible_rows.len() >= 30, "{scale:?}, {space_above}");
+                let first_row = visible_rows[0].0;
+                for (row, place) in visible_rows {
+                    let first_pixel = (place.top() * factor).round();
+                    let last_pixel = (place.bottom() * factor).round() - 1.0;
+                    for y in [first_pixel, last_pixel] {
+                        if row == first_row && y == first_pixel {
+                            // This pixel is at the edge of the view, and egui does not always
+                            // give the mouse to the list there. Then no row reacts.
+                            continue;
+                        }
+                        let case = format!("{scale:?}, {space_above}, row {row}, {y}");
+                        let position = pos2(30.0, y);
+                        list.clear_selection();
+                        let shapes = show(&mut list, vec![Event::PointerMoved(position)]);
+                        let hovered: Vec<_> = shapes
+                            .iter()
+                            .filter_map(|shape| match &shape.shape {
+                                Shape::Rect(fill) if fill.fill == hover => {
+                                    Some(fill.rect.intersect(shape.clip_rect))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        assert_eq!(hovered, [place], "{case}");
+
+                        show(&mut list, vec![button(position, Modifiers::NONE, true)]);
+                        let selected: Vec<_> = list.selected(&rows).copied().collect();
+                        assert_eq!(selected, [row], "{case}");
+                        show(&mut list, vec![button(position, Modifiers::NONE, false)]);
+                    }
+                }
+            }
         }
     }
 
