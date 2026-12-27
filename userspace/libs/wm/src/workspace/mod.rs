@@ -42,7 +42,7 @@ use std::mem;
 use muffin_settings::{Direction, TilingLayout, WorkspaceNumber};
 pub use snapshot::{FillPosition, FocusedWindow, Snapshot, WorkspaceCell};
 
-use crate::layout::{Geometry, Layout, LayoutError, LayoutKind, WindowId};
+use crate::layout::{Direction, Geometry, Layout, LayoutError, LayoutKind, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisplayId(pub u32);
@@ -79,6 +79,8 @@ pub(crate) struct PlacedWindow {
 #[derive(Debug, Clone)]
 pub struct Workspace {
     display: DisplayId,
+    /// Only the focused window can fill the workspace. Thus a hidden window
+    /// never gets the keys.
     layout: Layout,
     /// A window of `layout`. `None` only if `layout` has no window.
     focused: Option<WindowId>,
@@ -274,10 +276,44 @@ impl Workspace {
         Ok(successor)
     }
 
-    /// Gives the focus to `window`, a window of this workspace.
+    /// Gives the focus to `window`, a window of this workspace. In the fill
+    /// state, `window` then fills the workspace.
     fn focus(&mut self, window: WindowId) {
-        self.focused = Some(window);
-        self.attention.remove(&window);
+        if self.focused != Some(window) {
+            self.is_full_screen = false;
+        }
+        self.windows_with_attention.remove(&window);
+    }
+
+    fn neighbor_of_focused(&self, direction: Direction) -> Option<WindowId> {
+        let neighbor = match self.focus.filled_window() {
+            Some(filled) => self.layout.neighbor_in_order(filled, direction),
+            None => self.layout.neighbor(self.focus.window, direction),
+        };
+        neighbor.expect("the focused window is in the layout")
+    }
+
+    fn focus_neighbor(&mut self, direction: Direction) {
+        if let Some(neighbor) = self.neighbor_of_focused(direction) {
+            self.focus_window(neighbor);
+        }
+    }
+
+    fn exchange_focused_with_neighbor(&mut self, direction: Direction) {
+        if let Some(neighbor) = self.neighbor_of_focused(direction) {
+            self.layout
+                .exchange(self.focus.window, neighbor)
+                .expect("the two windows are in the layout");
+        }
+    }
+
+    fn move_edge_of_focused(&mut self, axis: Axis, delta: i32) {
+        let focused = self.focus.window;
+        if let Some(layout) = self.tiled_layout_mut() {
+            layout
+                .move_edge(focused, axis, delta)
+                .expect("the focused window is in the layout");
+        }
     }
 }
 
@@ -462,9 +498,10 @@ impl Workspaces {
         Ok(())
     }
 
-    /// Gives the focus to the neighbor of the focused window in `direction`. If
-    /// the focused window fills the workspace, the neighbor is the next window
-    /// in the order of the windows, and it then fills the workspace.
+    /// Gives the focus to the neighbor of the focused window in `direction`,
+    /// which [`Layout::neighbor`] selects. If the focused window fills the
+    /// workspace, [`Layout::neighbor_in_order`] selects the neighbor, which then
+    /// fills the workspace.
     pub fn focus_neighbor(&mut self, direction: Direction) {
         if let Some(workspace) = self.active_mut() {
             workspace.focus_neighbor(direction);

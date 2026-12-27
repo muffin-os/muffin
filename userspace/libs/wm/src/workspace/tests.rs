@@ -426,44 +426,154 @@ fn window_is_known_on_each_workspace() {
 
 #[test]
 fn neighbor_gets_the_focus() {
-    let mut workspaces = with_windows(&[A, B, C]);
+    let mut workspaces = with_windows_of_user(&[A, B, C]);
 
     workspaces.focus_neighbor(Direction::Up);
-    assert_eq!(focused(&workspaces), Some(B));
+    assert_eq!(workspaces.focused_window(), Some(B));
     workspaces.focus_neighbor(Direction::Left);
-    assert_eq!(focused(&workspaces), Some(A));
+    assert_eq!(workspaces.focused_window(), Some(A));
     workspaces.focus_neighbor(Direction::Left);
-    assert_eq!(focused(&workspaces), Some(A), "A is at the left edge");
+    assert_eq!(
+        workspaces.focused_window(),
+        Some(A),
+        "A is at the left edge"
+    );
 }
 
 #[test]
 fn window_that_changes_its_place_with_its_neighbor_keeps_the_focus() {
-    let mut workspaces = with_windows(&[A, B, C]);
+    let mut workspaces = with_windows_of_user(&[A, B, C]);
 
-    workspaces.exchange_with_neighbor(Direction::Left);
-    assert_eq!(windows(&workspaces), [C, B, A]);
-    assert_eq!(focused(&workspaces), Some(C));
+    workspaces.exchange_focused_with_neighbor(Direction::Left);
+    assert_eq!(active_windows(&workspaces), [C, B, A]);
+    assert_eq!(workspaces.focused_window(), Some(C));
 
-    workspaces.exchange_with_neighbor(Direction::Up);
-    assert_eq!(windows(&workspaces), [C, B, A], "C is at the top edge");
+    workspaces.exchange_focused_with_neighbor(Direction::Up);
+    assert_eq!(
+        active_windows(&workspaces),
+        [C, B, A],
+        "C is at the top edge"
+    );
 }
 
 #[test]
-fn window_that_gets_the_focus_fills_the_workspace_in_the_fill_state() {
-    let mut workspaces = with_windows(&[A, B, C]);
-    let filled = |workspaces: &Workspaces| workspaces.active().layout().filled_window();
-
-    workspaces.toggle_fill();
-    assert_eq!(filled(&workspaces), Some(C));
-    workspaces.focus_neighbor(Direction::Right);
-    assert_eq!(filled(&workspaces), Some(A));
+fn window_that_fills_the_workspace_hides_the_others_and_gets_its_place_back() {
+    let mut workspaces = with_windows_of_user(&[A, B, C]);
+    workspaces.focus_window(A).unwrap();
+    workspaces.move_edge_of_focused(Axis::Horizontal, 48);
     workspaces.focus_window(B).unwrap();
-    assert_eq!(filled(&workspaces), Some(B));
-    assert_eq!(focused(&workspaces), Some(B));
+    let before = visible_tiles(&workspaces);
+    let split = workspaces
+        .tiled_layout()
+        .unwrap()
+        .split_at(Point { x: 688, y: 100 });
 
     workspaces.toggle_fill();
-    assert_eq!(filled(&workspaces), None);
-    assert_eq!(focused(&workspaces), Some(B));
+
+    let bounds = rect(4, 32, 1272, 764);
+    assert_eq!(visible_tiles(&workspaces), [Tile { window: B, bounds }]);
+    assert_eq!(fill_position(&workspaces).as_deref(), Some("2 of 3"));
+    assert!(workspaces.tiled_layout().is_none());
+    workspaces.move_edge_of_focused(Axis::Horizontal, 16);
+    assert_eq!(workspaces.move_split(split.unwrap(), 16), None);
+    workspaces.drop_window(A, Point { x: 700, y: 100 }).unwrap();
+
+    workspaces.toggle_fill();
+
+    assert_eq!(visible_tiles(&workspaces), before);
+    assert_eq!(fill_position(&workspaces), None);
+    assert_eq!(workspaces.focused_window(), Some(B));
+}
+
+#[test]
+fn hidden_tiles_do_not_change_in_full_screen() {
+    let mut workspaces = with_windows_of_user(&[A, B]);
+    let before = visible_tiles(&workspaces);
+    let on_gap = Point { x: 640, y: 100 };
+    let split = workspaces.tiled_layout().unwrap().split_at(on_gap).unwrap();
+    let top_of_a = Point { x: 100, y: 100 };
+
+    workspaces.set_full_screen(B, true).unwrap();
+    workspaces.move_edge_of_focused(Axis::Horizontal, 16);
+    assert_eq!(workspaces.move_split(split, 16), None);
+    workspaces.drop_window(B, top_of_a).unwrap();
+    workspaces.set_full_screen(B, false).unwrap();
+
+    assert_eq!(visible_tiles(&workspaces), before);
+}
+
+#[test]
+fn dropped_window_moves_on_its_own_workspace() {
+    let mut workspaces = with_windows_of_user(&[A, B]);
+    let top_of_a = Point { x: 100, y: 100 };
+    workspaces.go_to(number(2));
+    assert_eq!(
+        workspaces.drop_window(C, top_of_a),
+        Err(LayoutError::UnknownWindow(C))
+    );
+
+    workspaces.drop_window(B, top_of_a).unwrap();
+
+    assert_eq!(
+        windows_by_number(&workspaces),
+        [(1, vec![B, A]), (2, vec![])]
+    );
+}
+
+#[test]
+fn window_that_gets_the_focus_fills_the_workspace_in_place_of_the_window_before() {
+    let mut workspaces = with_windows_of_user(&[A, B, C]);
+    workspaces.toggle_fill();
+    assert_eq!(fill_position(&workspaces).as_deref(), Some("3 of 3"));
+
+    workspaces.focus_neighbor(Direction::Right);
+    assert_eq!(workspaces.focused_window(), Some(A));
+    assert_eq!(fill_position(&workspaces).as_deref(), Some("1 of 3"));
+
+    workspaces.focus_window(B).unwrap();
+    assert_eq!(fill_position(&workspaces).as_deref(), Some("2 of 3"));
+}
+
+#[test]
+fn new_window_ends_the_fill_state() {
+    let mut workspaces = with_windows_of_user(&[A, B]);
+    workspaces.toggle_fill();
+
+    open_by_user(&mut workspaces, C);
+
+    assert_eq!(fill_position(&workspaces), None);
+    assert_eq!(
+        visible_tiles(&workspaces),
+        visible_tiles(&with_windows_of_user(&[A, B, C]))
+    );
+}
+
+#[test]
+fn only_the_close_of_the_window_that_fills_the_workspace_ends_the_fill_state() {
+    let mut workspaces = with_windows_of_user(&[A, B, C]);
+    workspaces.focus_window(B).unwrap();
+    workspaces.toggle_fill();
+
+    workspaces.close_window(A).unwrap();
+    assert_eq!(fill_position(&workspaces).as_deref(), Some("1 of 2"));
+
+    workspaces.close_window(B).unwrap();
+    assert_eq!(fill_position(&workspaces), None);
+    assert_eq!(
+        visible_tiles(&workspaces),
+        visible_tiles(&with_windows_of_user(&[C]))
+    );
+}
+
+#[test]
+fn change_of_the_tiling_keeps_the_fill_state() {
+    let mut workspaces = with_windows_of_user(&[A, B, C, D]);
+    workspaces.focus_window(C).unwrap();
+    workspaces.toggle_fill();
+
+    workspaces.set_tiling(TilingLayout::Column);
+
+    assert_eq!(fill_position(&workspaces).as_deref(), Some("3 of 4"));
 }
 
 #[test]
@@ -576,6 +686,9 @@ fn assert_invariants_hold(workspaces: &Workspaces, open_windows: &[WindowId], de
                 assert_eq!(windows, [], "{workspace:?}");
                 assert!(!workspace.is_full_screen, "{workspace:?}");
             }
+        }
+        if let Some(filled) = workspace.layout.filled_window() {
+            assert_eq!(workspace.focused, Some(filled), "{workspace:?}");
         }
         if let Some(filled) = workspace.layout.filled_window() {
             assert_eq!(workspace.focused, Some(filled), "{workspace:?}");
