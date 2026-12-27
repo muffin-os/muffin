@@ -121,8 +121,8 @@ struct Window {
     min_width_after_titles: f32,
     has_dialog: bool,
     dialog_of_commands: Option<DialogOfCommands>,
-    is_editor_gone: bool,
-    is_row_hidden: bool,
+    has_editor: bool,
+    has_row: bool,
     pixels_per_point: f32,
     elements_with_context_menu: Vec<Rect>,
     opener: Opener,
@@ -159,12 +159,13 @@ struct InputRouter {
     cursor_in_window_px: Option<Pos2>,
     mouse_surface: Surface,
     is_button_down: bool,
-    /// The popup that has the keyboard. With `None`, the window has it.
-    keyboard_popup: Option<Id>,
-    /// The keys that went down on the surface with the keyboard.
-    held_keys: Vec<Key>,
-    /// The keys of popups that closed. The window gets them in the next frame.
-    late_keys: Vec<Event>,
+    keyboard_surface: Surface,
+    keys_down_on_keyboard_surface: Vec<Key>,
+    // When `Up` or `Down` goes down on a popup, each popup that gets the keyboard also gets
+    // the repeats of this key. A press of a different key ends this, and the window ends it
+    // too when it gets the keyboard.
+    arrow_held_across_popups: Option<Key>,
+    keys_of_closed_popups: Vec<Event>,
 }
 
 impl InputRouter {
@@ -212,14 +213,10 @@ impl InputRouter {
                     repeat,
                     ..
                 } => {
-                    let is_held = self.held_keys.contains(&key);
-                    self.held_keys.retain(|held| *held != key);
-                    if pressed && (is_held || !is_repeat) {
-                        self.held_keys.push(key);
-                    }
-                    // A surface gets a repeat and a release only after the press.
-                    if is_held || pressed && !is_repeat {
-                        self.send_to(self.keyboard_popup, event, &mut window_events);
+                    let change = KeyChange::of_event(pressed, repeat);
+                    if self.accepts_key(key, change) {
+                        self.update_keys_down(key, change);
+                        self.send_to(self.keyboard_surface, event, &mut window_events);
                     }
                     self.update_arrow_held_across_popups(key, change);
                 }
@@ -301,7 +298,10 @@ impl InputRouter {
             for key in mem::take(&mut self.keys_down_on_keyboard_surface) {
                 self.send_to(self.keyboard_surface, key_release(key), window_events);
             }
-            self.keyboard_popup = menu;
+            self.keyboard_surface = surface;
+            if surface == Surface::Window {
+                self.arrow_held_across_popups = None;
+            }
         }
     }
 
@@ -372,8 +372,8 @@ impl Window {
             min_width_after_titles: 0.0,
             has_dialog: false,
             dialog_of_commands: None,
-            is_editor_gone: false,
-            is_row_hidden: false,
+            has_editor: true,
+            has_row: true,
             pixels_per_point: 1.0,
             elements_with_context_menu: Vec::new(),
             opener: Opener::MenuTitle,
@@ -394,15 +394,7 @@ impl Window {
         let mut window = Self::with(appearance, menus, row_width);
         let compositor = TestCompositor::install(&window.ctx);
         compositor.use_for_overlays(&window.ctx);
-        window.screen = Some(Screen {
-            compositor,
-            cursor: None,
-            mouse_popup: None,
-            is_button_down: false,
-            keyboard_popup: None,
-            held_keys: Vec::new(),
-            late_keys: Vec::new(),
-        });
+        window.popup_router = Some(InputRouter::new(compositor));
         window.settle();
         window
     }
@@ -2725,16 +2717,16 @@ fn given_arrow_key_when_held_then_it_goes_past_the_item_with_the_submenu() {
         window.open_note_with_keys();
         for (key, end) in [(Key::ArrowDown, "Restore"), (Key::ArrowUp, "New")] {
             window.key_down(key);
-            let mut items = vec![window.current()];
+            let mut items = vec![window.current_labels()];
             for _ in 0..8 {
-                window.run(vec![key_event(key, true, true)]);
+                window.run(vec![key_repeat(key)]);
                 window.settle();
-                items.push(window.current());
+                items.push(window.current_labels());
             }
             assert!(items.contains(&vec!["Move to".to_owned()]), "{items:?}");
             assert_eq!(items[8], [end], "{items:?}");
             window.key_up(key);
-            assert_eq!(window.current(), [end]);
+            assert_eq!(window.current_labels(), [end]);
         }
         assert_eq!(window.commands, [""; 0]);
     }
