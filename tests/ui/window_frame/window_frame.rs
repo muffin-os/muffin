@@ -560,9 +560,9 @@ fn check_silent_client(ui: &mut UiSession) -> Result<(), String> {
 
 fn check_close_button_closes_window(ui: &mut UiSession) -> Result<(), String> {
     move_to_close_button(ui, HOME)?;
-    after(
-        ui,
-        |ui| ui.click(MouseButton::Left),
+    ui.act_and_wait(|ui| ui.press(MouseButton::Left), &[focus_line(NOTE, false)])?;
+    ui.act_and_wait(
+        |ui| ui.release(MouseButton::Left),
         &[format!("{HOME}: closes"), focus_line(NOTE, true)],
     )?;
     check_frames(ui, "window-frame-last", &light(), &[(NOTE, Focus::Focused)])

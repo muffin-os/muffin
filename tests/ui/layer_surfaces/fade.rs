@@ -54,10 +54,9 @@ fn a_notification_fades_in_and_does_not_take_the_keyboard() {
                 &["window: focus=true", "notification: focus=false"],
             )?;
 
-            press_key(ui, "f10", &["notification: focus=true"])?;
-            let line_count = press_key(
-                ui,
-                "f12",
+            ui.act_and_wait(|ui| ui.key("f10"), &NOTIFICATION_GETS_KEYBOARD)?;
+            let first_line_index = ui.act_and_wait(
+                |ui| ui.key("f12"),
                 &[
                     "compositor: layer notification hidden",
                     "window: focus=true",

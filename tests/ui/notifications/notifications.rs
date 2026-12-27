@@ -73,7 +73,11 @@ fn check_focus_ring(ui: &mut UiSession, focused: ShownNotification) -> Result<()
 fn use_the_mouse(ui: &mut UiSession) -> Result<(), String> {
     let line_count = click(ui, "text-1", &[HIDDEN.to_owned()])?;
     ui.key("x")?;
-    let opened = [focus_line(MAIL, true), format!("{MAIL}: key X")];
+    let opened = [
+        focus_line(NOTES, false),
+        focus_line(MAIL, true),
+        format!("{MAIL}: key X"),
+    ];
     wait_for_all(ui, line_count, &opened)?;
     check_absent(ui, line_count, &format!("{NOTES}: key X"))?;
     // The window of the source of notification 5 exists.

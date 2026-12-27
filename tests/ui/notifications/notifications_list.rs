@@ -123,22 +123,26 @@ fn close_with_a_press_in_a_window(ui: &mut UiSession) -> Result<(), String> {
     ui.wait_for_lines(first_line_index, &[LAYER_HIDDEN])
 }
 
-/// The bar has the keyboard again after the list that it opened.
-fn open_from_the_bar(ui: &mut UiSession) -> Result<(), String> {
-    let bar_focus = [focus_line(BAR, true)];
-    keys(ui, &["meta_l", "b"], &bar_focus)?;
-    let opened = [
-        "layer notification shown".to_owned(),
-        focus_line(BAR, false),
-        "widget row-focus-5".to_owned(),
+fn add_a_row_at_the_end_of_the_open_list(ui: &mut UiSession) -> Result<(), String> {
+    let first_line_index = ui.transcript().len();
+    ui.key(Kind::DelayedInfo.key())?;
+    let ids_from_newest = [3, 1];
+    open_list(ui, &ids_from_newest)?;
+    let new_id = 5;
+    let new_row_widget = row_widget("notification", new_id);
+    let markers = [
+        format!(
+            "notifications: widget {}",
+            toast_widget("notification", new_id)
+        ),
+        format!("notifications: widget {new_row_widget}"),
+        list_marker(ui, 3)?,
     ];
-    let line_count = keys(ui, &["ret"], &opened)?;
-    check_absent(ui, line_count, &focus_line(NOTES, true))?;
-    let mut closed = vec![HIDDEN.to_owned()];
-    closed.extend(bar_focus);
-    keys(ui, &["esc"], &closed)?;
-    let released = [focus_line(BAR, false), focus_line(NOTES, true)];
-    keys(ui, &["esc"], &released).map(drop)
+    ui.wait_for_lines(first_line_index, &markers)?;
+    let [.., oldest_id] = ids_from_newest;
+    let new_row = ui.widget(&new_row_widget)?;
+    let row_above = ui.widget(&row_widget("notification", oldest_id))?;
+    check_eq("top edge of the new row", new_row.y, row_above.y_end())
 }
 
 fn keep_the_list_closed_after_a_press_on_the_bell(ui: &mut UiSession) -> Result<(), String> {
@@ -164,13 +168,21 @@ fn return_to_the_bar(ui: &mut UiSession) -> Result<(), String> {
     .map(drop)
 }
 
-/// The shortcut for the newest notification closes the list.
-fn call_the_newest_notification(ui: &mut UiSession) -> Result<(), String> {
-    open_list(ui, 3, Some(5))?;
-    let called = [HIDDEN.to_owned(), "widget focus-5".to_owned()];
-    keys(ui, &["meta_l", "n"], &called)?;
-    let closed = [HIDDEN.to_owned(), focus_line(NOTES, true)];
-    keys(ui, &["esc"], &closed).map(drop)
+fn press_esc_before_the_list_has_the_keyboard(ui: &mut UiSession) -> Result<(), String> {
+    ui.act_and_wait(|ui| ui.chord(&FOCUS_BAR), &[BAR_FOCUSED])?;
+    let call_list_and_press_esc = |ui: &mut UiSession| {
+        ui.key("ret")?;
+        ui.key("esc")
+    };
+    let first_line_index = ui.act_and_wait(call_list_and_press_esc, &[LAYER_SHOWN])?;
+    check_no_line_during(ui, 2 * REACTION_TIME, first_line_index, NEW_COUNT)?;
+
+    // `Esc` can close the list or come too early for it. In each case, the press in the window
+    // closes the list and takes the keyboard from the bar.
+    press_the_window(ui)?;
+    // A press on the bell in the frame in which the list closes opens no list, so the next step
+    // can only start when the list is closed.
+    ui.wait_for_lines(first_line_index, &[LAYER_HIDDEN])
 }
 
 fn go_from_the_list_to_the_newest_notification(ui: &mut UiSession) -> Result<(), String> {

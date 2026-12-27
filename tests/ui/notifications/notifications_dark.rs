@@ -33,8 +33,8 @@ fn refuse_to_open_a_source_without_a_program(
 }
 
 fn close_newest(ui: &mut UiSession, id: u64) -> Result<(), String> {
-    keys(ui, &["meta_l", "n"], &[format!("widget focus-{id}")])?;
-    keys(ui, &["esc"], &[HIDDEN.to_owned(), focus_line(NOTES, true)]).map(drop)
+    call_newest(ui, id)?;
+    close_with_esc(ui).map(drop)
 }
 
 fn cover_a_new_notification_with_the_list(

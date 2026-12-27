@@ -33,11 +33,7 @@ fn check_icon(screen: &Screen, icon: Rect, role: Role) -> Result<(), String> {
 }
 
 fn check_gap_below(screen: &Screen, part_of_bar: Rect) -> Result<(), String> {
-    let gap = Rect {
-        y: bar.y_end(),
-        height: screen.look.length(Length::GapWindow),
-        ..bar
-    };
+    let gap = part_of_bar.rows_below(0..screen.look.length(Length::GapWindow));
     screen
         .check_fill(gap, Role::Desktop)
         .map_err(|e| format!("a window covers the gap below the bar: {e}"))
@@ -146,10 +142,10 @@ fn open_a_window_on_each_workspace(ui: &mut UiSession) -> Result<(), String> {
         "test-launcher: ready",
         "test-notifications: ready",
     ];
-    wait_for_all(ui, 0, &markers)?;
-    let two_icons = [
-        "notes: focus=false",
-        "files: focus=true",
+    ui.wait_for_lines(0, &markers)?;
+    let markers = [
+        NOTES_UNFOCUSED,
+        FILES_FOCUSED,
         "bar: widget workspace-1-icon-1",
     ];
     ui.act_and_wait(|ui| ui.key("f5"), &markers)?;
@@ -183,13 +179,20 @@ fn go_to_a_workspace_with_the_mouse(ui: &mut UiSession) -> Result<(), String> {
     go_to_workspace_1(ui)
 }
 
-/// Opens the menu `menu` with a press on `item`, and checks its place.
-fn open_menu(ui: &mut UiSession, item: &str, menu: &str, last_part: &str) -> Result<(), String> {
-    let place = ui.widget(item)?;
-    ui.move_to(place.center())?;
+fn go_to_workspace_1(ui: &mut UiSession) -> Result<(), String> {
+    ui.act_and_wait(
+        |ui| ui.chord(&["meta_l", "1"]),
+        &[NOTES_FOCUSED, NEW_TITLE_PLACE],
+    )
+    .map(drop)
+}
+
+fn open_menu(ui: &mut UiSession, item: &str, last_part: &str) -> Result<(), String> {
+    let menu = format!("{item}-menu");
     let markers = [
         format!("bar: widget {menu}"),
         format!("bar: widget {last_part} x="),
+        NOTES_UNFOCUSED.to_owned(),
     ];
     ui.act_and_wait(|ui| ui.click_widget(item), &markers)?;
     let item = ui.widget(item)?;
@@ -239,28 +242,26 @@ fn select_a_layout_with_the_keyboard(ui: &mut UiSession) -> Result<(), String> {
     press_key_s(ui, "sos")
 }
 
-fn call_the_system_clients(ui: &mut UiSession) -> Result<(), String> {
-    for (item, client, action) in [
-        ("launcher", "test-launcher", "none"),
-        ("notifications", "test-notifications", "list"),
-    ] {
-        let place = ui.widget(item)?;
-        let activation = format!(
-            "{client}: activated action={action} x={} y={} w={} h={} end",
-            place.x, place.y, place.width, place.height
-        );
-        let keyboard = format!("{client}: has the keyboard");
-        ui.move_to(place.center())?;
-        after(
-            ui,
-            |ui| ui.click(MouseButton::Left),
-            &[&activation, &keyboard],
-        )?;
-        let hidden = format!("{client}: hidden");
-        key(ui, "esc", &[&hidden, "files: focus=true"])?;
-    }
-    let accent_pixel_count = probe.count(slider, look.color(Role::AccentBorder));
-    check_eq("accent pixels of the slider", accent_pixel_count, 0)?;
+fn leave_the_bar(ui: &mut UiSession, window_focused: &str) -> Result<(), String> {
+    ui.act_and_wait(|ui| ui.key("esc"), &[window_focused])
+        .map(drop)
+}
+
+fn look_at_the_disabled_volume(ui: &mut UiSession) -> Result<(), String> {
+    open_menu(ui, "sound", "volume")?;
+    check_shot(
+        ui,
+        "menu-bar-sound-menu",
+        &light(),
+        ["volume"],
+        |screen, [slider]| {
+            if screen.pixel_count(slider, Role::BorderStrong) == 0 {
+                return Err(format!("the slider at {slider} has no dashed track"));
+            }
+            let accent_pixel_count = screen.pixel_count(slider, Role::AccentBorder);
+            check_eq("accent pixels of the slider", accent_pixel_count, 0)
+        },
+    )?;
     close_menu(ui)?;
     move_pointer_away_from_the_bar(ui)
 }

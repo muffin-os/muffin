@@ -257,15 +257,22 @@ fn launcher_marker(name: &str, place: Rect) -> String {
     line.to_string()
 }
 
-/// Opens the launcher and immediately types `text`. `marker` is a widget that the launcher
-/// then shows.
-fn search(ui: &mut UiSession, text: &str, marker: &str) -> Result<usize, String> {
-    let marker = format!("launcher: widget {marker} ");
-    let steps = |ui: &mut UiSession| {
+fn search(
+    ui: &mut UiSession,
+    focused_program: &str,
+    text: &str,
+    expected_part: &str,
+) -> Result<usize, String> {
+    let open_and_type = |ui: &mut UiSession| {
         ui.chord(&["meta_l", "spc"])?;
         ui.type_text(text)
     };
-    after(ui, steps, &["launcher: widget launcher ", &marker])
+    let markers = [
+        "launcher: widget launcher ".to_owned(),
+        format!("launcher: widget {expected_part} "),
+        format!("{focused_program}: focus=false"),
+    ];
+    ui.act_and_wait(open_and_type, &markers)
         .map_err(|e| format!("search {text:?}: {e}"))
 }
 
@@ -333,15 +340,12 @@ fn check_each_frame_has_space_for_its_results(ui: &mut UiSession) -> Result<(), 
     Ok(())
 }
 
-/// The frame that shows a typed character also shows all commands for it, when the launcher
-/// must get larger for them.
-fn get_larger_with_the_letter(ui: &mut UiSession, look: &Look) -> Result<(), String> {
-    let line_count = search(ui, "", "Setting:Global_scale")?;
-    wait_for_all(ui, line_count, &["launcher: widget input-caret "])?;
-    let launcher = ui.widget("launcher")?;
-    check_place("empty launcher", launcher, look.launcher(1))?;
-    let caret = ui.widget("input-caret")?;
-    let mut hints = ui.widget("hints")?;
+fn get_larger_in_the_frame_of_the_letter(ui: &mut UiSession, look: &Look) -> Result<(), String> {
+    let first_line_index = search(ui, "notes", "", GLOBAL_SCALE)?;
+    ui.wait_for_lines(first_line_index, &["launcher: widget input-caret "])?;
+    check_launcher_place(ui, look, 1)?;
+    let old_caret = ui.widget("input-caret")?;
+    let old_hints = ui.widget("hints")?;
 
     let first_line_index =
         ui.act_and_wait(|ui| ui.type_text(">"), &["launcher: widget result-1 "])?;
@@ -364,19 +368,10 @@ fn get_larger_with_the_letter(ui: &mut UiSession, look: &Look) -> Result<(), Str
     close(ui)
 }
 
-/// The user types without a wait, so the launcher gets the text that comes before it is on
-/// the screen.
-fn show_the_results(ui: &mut UiSession, look: &Look) -> Result<(), String> {
-    let line_count = search(ui, "mu", "File:/home/muffin.png")?;
-    let names = [
-        "Application:Music",
-        "Command:Mute_the_sound",
-        "Command:Mute_the_list",
-        "File:/home/Muffin-recipe.txt",
-        "File:/home/muffin.png",
-    ];
-    for (index, name) in names.into_iter().enumerate() {
-        let row = ui.widget(&format!("result-{index}"))?;
+fn show_the_results_for_mu(ui: &mut UiSession, look: &Look) -> Result<(), String> {
+    let first_line_index = search(ui, "notes", "mu", MUFFIN_PICTURE)?;
+    for (index, (name, _)) in (0..).zip(RESULTS_FOR_MU) {
+        let row = ui.widget(&result_widget(index))?;
         check_eq(name, ui.widget(name)?, row)?;
     }
     ui.check_no_line(first_line_index, "notes: text=")?;
@@ -400,7 +395,7 @@ fn open_a_result_with_the_mouse(ui: &mut UiSession) -> Result<(), String> {
 }
 
 fn show_the_recent_items(ui: &mut UiSession, look: &Look) -> Result<(), String> {
-    search(ui, "notes", "", "Setting:Global_scale")?;
+    search(ui, "notes", "", GLOBAL_SCALE)?;
     let first = ui.widget(&result_widget(0))?;
     check_eq("newest item", ui.widget(MUTE_THE_SOUND)?, first)?;
     check_launcher_place(ui, look, 2)?;
@@ -443,45 +438,48 @@ fn keep_the_current_result_below_a_menu(ui: &mut UiSession) -> Result<(), String
 }
 
 fn leave_with_a_workspace_shortcut(ui: &mut UiSession) -> Result<(), String> {
-    search(ui, "notes", "mu", "Application:Music")?;
+    search(ui, "notes", "mu", MUSIC)?;
     ui.chord(&["meta_l", "2"])?;
-    let steps = |ui: &mut UiSession| ui.chord(&["meta_l", "1"]);
-    after(ui, steps, &["notes: focus=true"])?;
-    search(ui, "", "key-=")?;
-    key(ui, "esc", &["notes: focus=true"])?;
-    Ok(())
+    ui.act_and_wait(|ui| ui.chord(&["meta_l", "1"]), &[NOTES_FOCUSED])?;
+    let part_of_an_empty_launcher = "key-=";
+    search(ui, "notes", "", part_of_an_empty_launcher)?;
+    close(ui)
 }
 
 fn start_an_application(ui: &mut UiSession) -> Result<(), String> {
-    search(ui, "notes", "tune", "Application:Music")?;
+    search(ui, "notes", "tune", MUSIC)?;
     let first_line_index =
         ui.act_and_wait(|ui| ui.key("ret"), &["compositor: layer launcher hidden"])?;
     // `songs` opens its window later. The window must get this text.
     ui.type_text("hi")?;
-    let opened = ["songs: arguments=[]", "songs: focus=true", "songs: text=hi"];
-    wait_for_all(ui, line_count, &opened)?;
-    check_absent(ui, line_count, "notes: text=")?;
-    search(ui, "songs", "scale", "Setting:Global_scale")?;
-    key(
-        ui,
-        "ret",
-        &[
-            "settings: arguments=[\"--setting\", \"scale\"]",
-            "settings: focus=true",
-        ],
+    ui.wait_for_lines(
+        first_line_index,
+        &["songs: arguments=[]", "songs: focus=true", "songs: text=hi"],
     )?;
+    ui.check_no_line(first_line_index, "notes: text=")
+}
+
+fn open_a_setting(ui: &mut UiSession) -> Result<(), String> {
+    search(ui, "songs", "scale", GLOBAL_SCALE)?;
+    let opened = [
+        "settings: arguments=[\"--setting\", \"scale\"]",
+        "settings: focus=true",
+    ];
+    ui.act_and_wait(|ui| ui.key("ret"), &opened).map(drop)
+}
+
+fn go_to_a_window(ui: &mut UiSession) -> Result<(), String> {
     search(ui, "settings", "shop", "Window:Shopping_list")?;
     ui.act_and_wait(|ui| ui.key("ret"), &[NOTES_FOCUSED])
         .map(drop)
 }
 
 fn run_a_command_above_the_bar(ui: &mut UiSession) -> Result<(), String> {
-    after(
-        ui,
+    ui.act_and_wait(
         |ui| ui.chord(&["meta_l", "b"]),
         &["notes: focus=false", "bar: focus=true"],
     )?;
-    search(ui, "bar", ">sound", "Command:Mute_the_sound")?;
+    search(ui, "bar", ">sound", MUTE_THE_SOUND)?;
     let first_line_index = ui.act_and_wait(
         |ui| ui.key("ret"),
         &[NOTES_FOCUSED, "notes: command mute-sound"],
@@ -497,9 +495,8 @@ fn copy_a_calculation(ui: &mut UiSession) -> Result<(), String> {
         .map(drop)
 }
 
-/// A file result has no action, so the launcher stays open and takes the next text.
-fn use_a_file(ui: &mut UiSession) -> Result<(), String> {
-    search(ui, "/muffin.p", "File:/home/muffin.png")?;
+fn use_a_file_without_an_action(ui: &mut UiSession) -> Result<(), String> {
+    search(ui, "notes", "/muffin.p", MUFFIN_PICTURE)?;
     ui.key("ret")?;
     ui.key("tab")?;
     let only_result = result_widget(0);
@@ -536,16 +533,8 @@ fn close_a_window_with_the_actions(ui: &mut UiSession, look: &Look) -> Result<()
     ui.key("esc")?;
     open_actions(ui)?;
     ui.key("down")?;
-    key(ui, "ret", &["songs: closes", "notes: focus=true"])?;
-    Ok(())
-}
-
-/// The launcher finds an application whose file is new.
-fn find_a_new_application(ui: &mut UiSession) -> Result<(), String> {
-    key(ui, "f8", &["notes: new application"])?;
-    search(ui, "calendar", "Application:Calendar")?;
-    key(ui, "esc", &["notes: focus=true"])?;
-    Ok(())
+    ui.act_and_wait(|ui| ui.key("ret"), &["songs: closes", NOTES_FOCUSED])
+        .map(drop)
 }
 
 fn check_the_stored_items(ui: &mut UiSession) -> Result<(), String> {
@@ -572,17 +561,11 @@ fn change_the_look(ui: &mut UiSession) -> Result<(), String> {
         ("f6", "launcher-results-large", large),
     ] {
         ui.key(function_key)?;
-        let line_count = search(ui, "mu", "File:/home/muffin.png")?;
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = look.launcher(5);
-        let place = format!("launcher: widget launcher x={x} y={y} w={width} h={height}");
-        wait_for_all(ui, line_count, &[&place])?;
-        check_results(ui, shot, &look)?;
-        key(ui, "esc", &["notes: focus=true"])?;
+        let first_line_index = search(ui, "notes", "mu", MUFFIN_PICTURE)?;
+        let place = launcher_place(&look, RESULTS_FOR_MU.len() as u32);
+        ui.wait_for_lines(first_line_index, &[launcher_marker("launcher", place)])?;
+        check_launcher_for_mu(ui, shot, &look)?;
+        close(ui)?;
     }
     Ok(())
 }

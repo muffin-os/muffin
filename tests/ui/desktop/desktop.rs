@@ -277,8 +277,7 @@ fn new_window_place_markers() -> [String; 2] {
 }
 
 fn open_two_windows(ui: &mut UiSession) -> Result<(), String> {
-    let [one, two] = WINDOWS.map(|name| format!("{name}: widget {name} "));
-    after(ui, |ui| ui.key("f6"), &[&one])?;
+    let [new_place_of_one, new_place_of_two] = new_window_place_markers();
     give_bar_the_keyboard(ui)?;
     ui.act_and_wait(
         |ui| ui.key("f6"),

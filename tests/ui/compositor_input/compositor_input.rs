@@ -1,22 +1,15 @@
-//! This test has two windows side by side. The second window is newer, so it has the
-//! focus at the start. The test types text and presses mouse buttons. The lines of the
-//! windows show which window gets each event, and the screenshots show which window has
-//! the focus.
-
-use muffin_theme::{Base, Focus, Rgb, Role, Theme};
-use test_support::host_env;
+use muffin_theme::{Base, Focus, Role};
+use test_look::Look;
 use test_support::screen::{Rect, ScreenProbe};
 use test_support::ui::{MouseButton, UiRun, UiSession};
 use test_support::{check_eq, host_env};
 
-/// The pointer is outside the two windows for the screenshots.
-const PARKED_POINTER: (i32, i32) = (
-    DEFAULT_SCREEN_SIZE.0 as i32 - 1,
-    DEFAULT_SCREEN_SIZE.1 as i32 - 1,
-);
-/// Each window has a square with this side in its top-left corner that has no text.
-const FREE_CORNER_SIDE_PIXELS: u32 = 16;
-/// The test drags the pointer this far out of the second window into the first window.
+type Point = (i32, i32);
+
+const FIRST: &str = "input-first";
+const SECOND: &str = "input-second";
+
+const TEXT_FREE_CORNER_SIDE_PIXELS: u32 = 16;
 const DRAG_DISTANCE_PIXELS: i32 = 30;
 const PRESS_IN_FIRST: Point = (20, 40);
 
@@ -27,14 +20,7 @@ struct Places {
     second: Rect,
 }
 
-/// This function returns the line that the first window prints for its one press.
-fn first_press_line() -> String {
-    let (x, y) = FIRST_PRESS_PIXELS;
-    format!("input-first: press={x},{y}")
-}
-
-/// This function checks that only one window has the accent color.
-fn check_colors(
+fn check_accents(
     ui: &mut UiSession,
     shot: &str,
     top_left_of_focused: Point,
@@ -88,18 +74,24 @@ fn wait_for_both_windows(ui: &mut UiSession) -> Result<Places, String> {
     Ok(Places {
         first_top_left: ui.widget(FIRST)?.top_left(),
         second: ui.widget(SECOND)?,
-    })
-}
-
-fn focus_first_window_with_press(ui: &mut UiSession, (left, top): Point) -> Result<(), String> {
+    };
     let (x, y) = PRESS_IN_FIRST;
-    ui.move_to((first.x + x, first.y + y))?;
+    ui.move_to((left + x, top + y))?;
     ui.act_and_wait(
         |ui| ui.click(MouseButton::Left),
         &[
             format!("{FIRST}: focus=true"),
             format!("{FIRST}: press={x},{y}"),
         ],
+    )?;
+    ui.type_text("one")?;
+    ui.wait_for(&format!("{FIRST}: text=one"))?;
+    let second_top_left = (places.second.x, places.second.y);
+    check_accents(
+        ui,
+        "input-focus-first",
+        places.first_top_left,
+        second_top_left,
     )?;
     Ok(())
 }

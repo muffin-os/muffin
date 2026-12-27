@@ -33,12 +33,8 @@ fn open_two_windows(ui: &mut UiSession) -> Result<(), String> {
     let [lost, got] = focus_moves(ONE, TWO);
     key_and_wait(
         ui,
-        "f5",
-        &[
-            place_line(ONE, left),
-            place_line(TWO, right),
-            focus_line(TWO, true),
-        ],
+        tile_key::START_NEXT_PROGRAM,
+        &[tile_line(ONE, left), tile_line(TWO, right), lost, got],
     )?;
     Ok(())
 }
@@ -171,8 +167,8 @@ fn check_rows_of_the_bar(ui: &mut UiSession, shot: &str, fill: Role) -> Result<(
 fn a_full_screen_window_covers_the_bar(ui: &mut UiSession) -> Result<(), String> {
     key_and_wait(
         ui,
-        &["left"],
-        &[place_line(TWO, right), focus_line(ONE, true)],
+        tile_key::TOGGLE_FULL_SCREEN,
+        &[surface_line(TWO, DEFAULT_SCREEN)],
     )?;
     check_rows_of_the_bar(ui, "wm-full-screen", window_fill(Focus::Focused))?;
     let covered = "compositor: a window covers the layer surface bar".to_owned();
