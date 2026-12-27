@@ -253,6 +253,44 @@ impl OverlayHost {
         }
     }
 
+    /// Keeps the focus in the top menu or dialog. The program can request the
+    /// focus for a control below between two frames. Call this function before
+    /// the events of a frame, so that this control gets no key.
+    pub(crate) fn hold_focus(ctx: &Context) {
+        let host = ctx.plugin_or_default::<Self>();
+        let mut host = host.lock();
+        host.finish_first_pass();
+        let top = top_layer(&host.shown);
+        host.hold_focus_in(ctx, top);
+    }
+
+    pub(crate) fn keyboard_layer(ctx: &Context) -> Option<LayerId> {
+        let host = ctx.plugin_or_default::<Self>();
+        let host = host.lock();
+        top_overlay(host.shown.iter()).map(|overlay| overlay.layer)
+    }
+
+    pub(crate) fn is_shown(ctx: &Context, layer: LayerId) -> bool {
+        let host = ctx.plugin_or_default::<Self>();
+        let host = host.lock();
+        host.shown.iter().any(|overlay| overlay.layer == layer)
+    }
+
+    pub(crate) fn takes_mouse_from(ctx: &Context, layer: LayerId) -> bool {
+        let host = ctx.plugin_or_default::<Self>();
+        let host = host.lock();
+        let is_top_level = |overlay: &&OpenOverlay| !host.is_submenu(overlay);
+        top_overlay(host.shown.iter().filter(is_top_level))
+            .is_some_and(|top| !host.has_layer(top, layer))
+    }
+
+    fn is_in_menu_tree(&self, menu: &OpenOverlay, layer: LayerId) -> bool {
+        menu.overlay.layer() == layer
+            || self
+                .submenus(menu)
+                .any(|submenu| self.is_in_menu_tree(submenu, layer))
+    }
+
     fn open(&mut self, ctx: &Context, overlay: &Overlay, rect: Rect, parent: LayerId) {
         let Overlay { id, kind, .. } = *overlay;
         let layer = overlay.layer();
@@ -494,12 +532,16 @@ impl egui::Plugin for OverlayHost {
 
 #[cfg(test)]
 mod tests {
-    use egui::{MouseWheelSource, MouseWheelUnit, RawInput, ScrollArea, TouchPhase, vec2};
+    use egui::{
+        MouseWheelSource, MouseWheelUnit, RawInput, ScrollArea, TextEdit, TouchPhase, vec2,
+    };
 
     use super::popup_tests::{
         COVERED_BY_OVERLAY, FAR, TITLE, button_event, control, first_item_rect, key_event, overlay,
     };
     use super::*;
+    use crate::keys::{OwnKeys, add_stop};
+    use crate::states::{Interaction, State};
     use crate::style::tests::{WINDOW, appearance_with, context, frame, window_input};
 
     fn rect(x: f32, y: f32, size: Vec2) -> Rect {
@@ -554,14 +596,154 @@ mod tests {
         assert_eq!(place(300.0), rect(100.0, 50.0, size));
     }
 
-    fn overlay(name: &'static str, kind: OverlayKind, place: OverlayPlace) -> Overlay {
-        Overlay {
-            id: Id::unique(name),
-            name,
-            kind,
-            place,
-            size: vec2(200.0, 100.0),
+    struct TestWindow {
+        ctx: Context,
+        kind: OverlayKind,
+        is_open: bool,
+        has_inner_menu: bool,
+        item: Option<Interaction>,
+        covered: Option<Interaction>,
+        far: Option<Interaction>,
+    }
+
+    impl TestWindow {
+        fn new(kind: OverlayKind) -> Self {
+            let mut window = Self {
+                ctx: context(appearance_with("")),
+                kind,
+                is_open: false,
+                has_inner_menu: false,
+                item: None,
+                covered: None,
+                far: None,
+            };
+            window.run(vec![]);
+            window.focus("title");
+            window.run(vec![]);
+            window
         }
+
+        fn focus(&self, name: &'static str) {
+            self.ctx
+                .memory_mut(|memory| memory.request_focus(Id::unique(name)));
+        }
+
+        fn has_focus(&self, name: &'static str) -> bool {
+            self.ctx
+                .memory(|memory| memory.focused() == Some(Id::unique(name)))
+        }
+
+        fn run(&mut self, events: Vec<Event>) {
+            let ctx = self.ctx.clone();
+            frame_with_events(&ctx, events, |ui| self.show(ui));
+        }
+
+        fn show(&mut self, ui: &Ui) {
+            control("title", TITLE).act_on_press(ui);
+            self.covered = Some(control("covered", COVERED_BY_OVERLAY).act_on_release(ui));
+            self.far = Some(control("far", FAR).act_on_release(ui));
+            self.item = None;
+            if !self.is_open {
+                return;
+            }
+            let place = OverlayPlace::Below {
+                control: TITLE,
+                gap: 0.0,
+            };
+            let item = OverlayHost::show(ui, overlay("overlay", self.kind, place), |ui| {
+                let item = first_item_rect(ui);
+                if self.has_inner_menu {
+                    let place = OverlayPlace::Beside { item, gap: 0.0 };
+                    let inner_menu = overlay("inner-menu", OverlayKind::Menu, place);
+                    self.has_inner_menu = OverlayHost::show(ui, inner_menu, |_| ()).is_some();
+                }
+                control("item", item).act_on_release(ui)
+            });
+            self.is_open = item.is_some();
+            self.item = item;
+        }
+
+        fn open(&mut self) {
+            self.is_open = true;
+            self.run(vec![]);
+            self.run(vec![]);
+        }
+
+        fn click(&mut self, position: Pos2) {
+            self.run(vec![Event::PointerMoved(position)]);
+            for pressed in [true, false] {
+                self.run(vec![button_event(position, pressed)]);
+            }
+        }
+
+        fn press_key(&mut self, key: Key) {
+            for pressed in [true, false] {
+                self.run(vec![key_event(key, pressed)]);
+            }
+        }
+    }
+
+    fn frame_with_events<T>(
+        ctx: &Context,
+        events: Vec<Event>,
+        run_ui: impl FnMut(&mut Ui) -> T,
+    ) -> T {
+        let input = RawInput {
+            events,
+            ..window_input()
+        };
+        frame(ctx, input, run_ui)
+    }
+
+    fn dialog() -> Overlay {
+        let place = OverlayPlace::TopLeftAt(pos2(100.0, 60.0));
+        overlay("dialog", OverlayKind::Dialog, place)
+    }
+
+    #[test]
+    fn given_open_menu_when_pressed_outside_then_it_closes_without_other_effect() {
+        let mut window = TestWindow::new(OverlayKind::Menu);
+        window.open();
+        assert!(!window.has_focus("title"));
+
+        window.run(vec![Event::PointerMoved(FAR.center())]);
+        assert_eq!(window.far.as_ref().unwrap().state, State::Default);
+        window.run(vec![button_event(FAR.center(), true)]);
+
+        assert!(!window.is_open);
+        assert_eq!(window.far.as_ref().unwrap().state, State::Default);
+        assert!(window.has_focus("title"));
+        window.run(vec![button_event(FAR.center(), false)]);
+        let far = window.far.as_ref().unwrap();
+        assert_eq!((far.state, far.is_activated), (State::Hover, false));
+    }
+
+    #[test]
+    fn given_overlay_above_a_control_when_cursor_on_it_then_only_the_overlay_reacts() {
+        for (kind, item, covered) in [
+            (OverlayKind::Menu, State::Hover, State::Default),
+            (OverlayKind::Dialog, State::Hover, State::Default),
+            (OverlayKind::Tooltip, State::Default, State::Hover),
+        ] {
+            let mut window = TestWindow::new(kind);
+            window.open();
+            window.run(vec![Event::PointerMoved(COVERED_BY_OVERLAY.left_top())]);
+
+            assert_eq!(window.item.as_ref().unwrap().state, item, "{kind:?}");
+            let state = window.covered.as_ref().unwrap().state;
+            assert_eq!(state, covered, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn given_dialog_when_pressed_outside_then_it_stays_and_the_window_gets_nothing() {
+        let mut window = TestWindow::new(OverlayKind::Dialog);
+        window.open();
+
+        window.click(FAR.center());
+
+        assert!(window.is_open);
+        assert_eq!(window.far.as_ref().unwrap().state, State::Default);
     }
 
     #[test]
@@ -596,5 +778,477 @@ mod tests {
 
             assert_eq!(run(vec![]) > 0.0, is_scrolled, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn given_dialog_when_keys_pressed_then_focus_stays_in_it_until_escape() {
+        let mut window = TestWindow::new(OverlayKind::Dialog);
+        window.open();
+
+        for _ in 0..2 {
+            window.press_key(Key::Tab);
+            assert!(window.has_focus("item"));
+        }
+        window.press_key(Key::Escape);
+
+        assert!(!window.is_open);
+        assert!(window.has_focus("title"));
+    }
+
+    #[test]
+    fn given_space_down_when_dialog_opens_then_release_does_nothing_below_it() {
+        let mut window = TestWindow::new(OverlayKind::Dialog);
+        window.focus("covered");
+        window.run(vec![]);
+        window.run(vec![key_event(Key::Space, true)]);
+        assert_eq!(window.covered.as_ref().unwrap().state, State::Pressed);
+        window.open();
+
+        window.run(vec![key_event(Key::Space, false)]);
+
+        assert!(!window.covered.as_ref().unwrap().is_activated);
+    }
+
+    #[test]
+    fn given_escape_when_it_closes_an_overlay_then_no_control_gets_it() {
+        let mut window = TestWindow::new(OverlayKind::Dialog);
+        window.open();
+
+        for (was_open, is_visible) in [(true, false), (false, true)] {
+            assert_eq!(window.is_open, was_open);
+            window.run(vec![key_event(Key::Escape, true)]);
+
+            let ctx = &window.ctx;
+            assert_eq!(
+                ctx.input(|input| input.key_pressed(Key::Escape)),
+                is_visible
+            );
+        }
+    }
+
+    #[test]
+    fn given_mouse_button_down_when_overlay_opens_then_release_does_nothing_below_it() {
+        for (kind, is_activated) in [
+            (OverlayKind::Menu, false),
+            (OverlayKind::Dialog, false),
+            (OverlayKind::Tooltip, true),
+        ] {
+            let mut window = TestWindow::new(kind);
+            let button = |pressed| button_event(FAR.center(), pressed);
+            window.run(vec![Event::PointerMoved(FAR.center())]);
+            window.run(vec![button(true)]);
+            assert_eq!(window.far.as_ref().unwrap().state, State::Pressed);
+            window.open();
+
+            window.run(vec![button(false)]);
+
+            let far = window.far.as_ref().unwrap();
+            assert_eq!(far.is_activated, is_activated, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn given_open_dialog_when_program_focuses_a_control_below_it_then_focus_after_the_dialog() {
+        let mut window = TestWindow::new(OverlayKind::Dialog);
+        window.open();
+
+        window.focus("far");
+        window.run(vec![]);
+        assert!(!window.has_focus("far"));
+        window.press_key(Key::Space);
+        assert!(!window.far.as_ref().unwrap().is_activated);
+        window.press_key(Key::Escape);
+
+        assert!(!window.is_open);
+        assert!(window.has_focus("far"));
+    }
+
+    #[test]
+    fn given_focus_in_dialog_when_program_focuses_a_control_below_it_then_focus_stays() {
+        let mut window = TestWindow::new(OverlayKind::Dialog);
+        window.open();
+        window.focus("item");
+        window.run(vec![]);
+
+        window.focus("far");
+        window.run(vec![key_event(Key::Space, true)]);
+
+        assert!(window.has_focus("item"));
+        assert_eq!(window.item.as_ref().unwrap().state, State::Pressed);
+        assert_eq!(window.far.as_ref().unwrap().state, State::Default);
+        window.run(vec![key_event(Key::Space, false)]);
+        assert!(window.item.as_ref().unwrap().is_activated);
+        window.press_key(Key::Escape);
+        assert!(window.has_focus("far"));
+    }
+
+    #[test]
+    fn given_menu_above_dialog_when_program_focuses_a_control_below_both_then_focus_goes_down() {
+        let mut window = TestWindow::new(OverlayKind::Dialog);
+        window.open();
+        window.focus("item");
+        window.run(vec![]);
+        window.has_inner_menu = true;
+        window.run(vec![]);
+        window.run(vec![]);
+        assert!(!window.has_focus("item"));
+
+        window.focus("far");
+        window.run(vec![]);
+        assert!(!window.has_focus("far"));
+
+        window.press_key(Key::Escape);
+        assert_eq!((window.is_open, window.has_inner_menu), (true, false));
+        assert!(window.has_focus("item"));
+        window.press_key(Key::Escape);
+        assert!(!window.is_open);
+        assert!(window.has_focus("far"));
+    }
+
+    #[test]
+    fn given_request_below_from_the_contents_when_dialog_loses_its_ring_then_new_frame() {
+        let ctx = context(appearance_with(""));
+        let run = |has_request: bool, events| {
+            let has_ring = frame_with_events(&ctx, events, |ui| {
+                let title = control("title", TITLE).act_on_release(ui).response;
+                OverlayHost::show(ui, dialog(), |ui| {
+                    if has_request {
+                        title.request_focus();
+                    }
+                    control("item", ui.max_rect()).act_on_release(ui).has_focus
+                })
+            });
+            (has_ring, ctx.has_requested_repaint())
+        };
+        run(false, vec![]);
+        run(false, vec![key_event(Key::Tab, true)]);
+        for _ in 0..5 {
+            run(false, vec![]);
+        }
+        assert_eq!(run(false, vec![]), (Some(true), false));
+
+        assert_eq!(run(true, vec![]), (Some(false), true));
+
+        assert_eq!(run(false, vec![]).0, Some(true));
+    }
+
+    #[test]
+    fn given_only_control_of_dialog_that_was_disabled_when_tab_pressed_then_it_gets_the_focus() {
+        let ctx = context(appearance_with(""));
+        let run = |is_enabled: bool, events| {
+            frame_with_events(&ctx, events, |ui| {
+                control("title", TITLE).act_on_release(ui);
+                OverlayHost::show(ui, dialog(), |ui| {
+                    control("item", ui.max_rect())
+                        .enabled(is_enabled)
+                        .act_on_release(ui);
+                });
+            });
+            ctx.memory(|memory| memory.focused())
+        };
+        let item = Some(Id::unique("item"));
+        run(true, vec![]);
+        run(true, vec![]);
+        assert_eq!(run(true, vec![key_event(Key::Tab, true)]), item);
+        run(false, vec![]);
+        assert_eq!(run(true, vec![]), None);
+
+        assert_eq!(run(true, vec![key_event(Key::Tab, true)]), item);
+    }
+
+    #[test]
+    fn given_request_for_a_control_of_the_next_frame_when_dialog_closes_then_it_gets_the_focus() {
+        let ctx = context(appearance_with(""));
+        let run = |is_open: bool, has_editor: bool, focus: Option<&'static str>| {
+            frame(&ctx, window_input(), |ui| {
+                control("opener", TITLE).act_on_release(ui);
+                if has_editor {
+                    control("editor", FAR).act_on_release(ui);
+                }
+                if is_open {
+                    OverlayHost::show(ui, dialog(), |ui| {
+                        control("item", ui.max_rect()).act_on_release(ui);
+                    });
+                }
+                if let Some(focus) = focus {
+                    ui.memory_mut(|memory| memory.request_focus(Id::unique(focus)));
+                }
+            });
+            ctx.memory(|memory| memory.focused())
+        };
+        run(false, false, Some("opener"));
+        run(true, false, None);
+        assert_eq!(run(true, false, Some("item")), Some(Id::unique("item")));
+
+        run(false, false, Some("editor"));
+
+        for _ in 0..2 {
+            assert_eq!(run(false, true, None), Some(Id::unique("editor")));
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum RequestMoment {
+        BetweenFrames,
+        BeforeDialog,
+        AfterDialog,
+    }
+
+    const REQUEST_MOMENTS: [RequestMoment; 3] = [
+        RequestMoment::BetweenFrames,
+        RequestMoment::BeforeDialog,
+        RequestMoment::AfterDialog,
+    ];
+
+    struct FormWindow {
+        ctx: Context,
+        is_open: bool,
+        text: String,
+    }
+
+    impl FormWindow {
+        const POINT_ON_INPUT: Pos2 = pos2(110.0, 70.0);
+
+        fn new() -> Self {
+            let mut window = Self {
+                ctx: context(appearance_with("")),
+                is_open: true,
+                text: String::new(),
+            };
+            window.run(None, vec![]);
+            window.run(None, vec![]);
+            window
+        }
+
+        fn run(&mut self, request_moment: Option<RequestMoment>, events: Vec<Event>) {
+            let ctx = self.ctx.clone();
+            let request_at = |moment| {
+                if request_moment == Some(moment) {
+                    ctx.memory_mut(|memory| memory.request_focus(Id::unique("far")));
+                }
+            };
+            request_at(RequestMoment::BetweenFrames);
+            frame_with_events(&ctx, events, |ui| {
+                control("far", FAR).act_on_release(ui);
+                request_at(RequestMoment::BeforeDialog);
+                if self.is_open {
+                    let shown = OverlayHost::show(ui, dialog(), |ui| {
+                        let text_edit =
+                            TextEdit::singleline(&mut self.text).id(Id::unique("input"));
+                        let response = ui.add(text_edit);
+                        add_stop(ui, &response, OwnKeys::default());
+                        control("button", rect(110.0, 120.0, vec2(80.0, 28.0))).act_on_release(ui);
+                    });
+                    self.is_open = shown.is_some();
+                }
+                request_at(RequestMoment::AfterDialog);
+            });
+        }
+
+        fn focus(&self) -> Option<Id> {
+            self.ctx.memory(|memory| memory.focused())
+        }
+    }
+
+    #[test]
+    fn given_text_after_the_key_that_opens_or_closes_a_dialog_when_typed_then_new_focus_gets_it() {
+        let ctx = context(appearance_with(""));
+        let [mut window_text, mut dialog_text] = [String::new(), String::new()];
+        let mut is_open = false;
+        let typed = |key, text: &str| vec![key_event(key, true), Event::Text(text.to_owned())];
+        // `egui_muffin` makes each press and each release the first event of a
+        // frame.
+        for events in [
+            vec![],
+            vec![key_event(Key::Tab, true)],
+            typed(Key::A, "a"),
+            vec![key_event(Key::Enter, true)],
+            vec![key_event(Key::Enter, false)],
+            typed(Key::B, "b"),
+            vec![key_event(Key::Escape, true)],
+            typed(Key::C, "c"),
+        ] {
+            frame_with_events(&ctx, events, |ui| {
+                let response = ui.add(TextEdit::singleline(&mut window_text));
+                add_stop(ui, &response, OwnKeys::default());
+                let open = control("open", FAR).primary().act_on_release(ui);
+                if !is_open && !open.is_activated {
+                    return;
+                }
+                let shown = OverlayHost::show(ui, dialog(), |ui| {
+                    let response = ui.add(TextEdit::singleline(&mut dialog_text));
+                    add_stop(ui, &response, OwnKeys::default());
+                    if open.is_activated {
+                        response.request_focus();
+                    }
+                });
+                is_open = shown.is_some();
+            });
+        }
+
+        assert_eq!([window_text, dialog_text], ["ac", "b"]);
+    }
+
+    #[test]
+    fn given_input_in_dialog_when_program_focuses_a_control_below_it_then_input_gets_the_text() {
+        for moment in REQUEST_MOMENTS {
+            let mut window = FormWindow::new();
+            window.run(None, vec![key_event(Key::Tab, true)]);
+            let typed = |text: &str| vec![Event::Text(text.to_owned())];
+
+            window.run(None, typed("a"));
+            window.run(Some(moment), typed("b"));
+            window.run(None, typed("c"));
+
+            assert_eq!(window.text, "abc", "{moment:?}");
+            window.run(None, vec![key_event(Key::Escape, true)]);
+            assert_eq!(window.focus(), Some(Id::unique("far")), "{moment:?}");
+        }
+    }
+
+    #[test]
+    fn given_move_of_the_focus_in_dialog_when_program_focuses_a_control_below_then_move_stays() {
+        for moment in REQUEST_MOMENTS {
+            let mut window = FormWindow::new();
+            window.run(None, vec![key_event(Key::Tab, true)]);
+            assert_eq!(window.focus(), Some(Id::unique("input")));
+
+            window.run(Some(moment), vec![key_event(Key::Tab, true)]);
+            assert_eq!(window.focus(), Some(Id::unique("button")), "{moment:?}");
+
+            let press = button_event(FormWindow::POINT_ON_INPUT, true);
+            window.run(None, vec![Event::PointerMoved(FormWindow::POINT_ON_INPUT)]);
+            window.run(Some(moment), vec![press]);
+            assert_eq!(window.focus(), Some(Id::unique("input")), "{moment:?}");
+        }
+    }
+
+    #[test]
+    fn given_dialog_that_opens_again_when_tab_pressed_then_first_control() {
+        let mut window = FormWindow::new();
+        window.run(None, vec![key_event(Key::Tab, true)]);
+        assert_eq!(window.focus(), Some(Id::unique("input")));
+        window.run(None, vec![key_event(Key::Escape, true)]);
+        window.run(None, vec![]);
+        assert!(!window.is_open);
+        assert_eq!(window.focus(), None);
+        window.is_open = true;
+        window.run(None, vec![]);
+        window.run(None, vec![]);
+
+        window.run(None, vec![key_event(Key::Tab, true)]);
+
+        assert_eq!(window.focus(), Some(Id::unique("input")));
+    }
+
+    #[test]
+    fn given_disabled_opener_when_dialog_closes_then_tab_continues_from_its_place() {
+        let ctx = context(appearance_with(""));
+        let run = |is_open: bool, is_opener_enabled: bool, events| {
+            frame_with_events(&ctx, events, |ui| {
+                for (name, x) in [("first", 10.0), ("opener", 110.0), ("last", 210.0)] {
+                    let place = rect(x, 10.0, vec2(80.0, 28.0));
+                    control(name, place)
+                        .enabled(name != "opener" || is_opener_enabled)
+                        .act_on_release(ui);
+                }
+                if is_open {
+                    OverlayHost::show(ui, dialog(), |ui| {
+                        control("item", ui.max_rect()).act_on_release(ui);
+                    });
+                }
+            });
+            ctx.memory(|memory| memory.focused())
+        };
+        let tab = || vec![key_event(Key::Tab, true)];
+        ctx.memory_mut(|memory| memory.request_focus(Id::unique("opener")));
+        run(false, true, vec![]);
+        run(false, true, vec![]);
+        run(true, true, vec![]);
+        run(true, true, vec![]);
+        assert_eq!(run(true, true, tab()), Some(Id::unique("item")));
+
+        run(false, false, vec![]);
+        assert_eq!(run(false, false, vec![]), None);
+
+        assert_eq!(run(false, false, tab()), Some(Id::unique("last")));
+    }
+
+    #[test]
+    fn given_submenu_when_escape_pressed_then_one_level_closes() {
+        let mut window = TestWindow::new(OverlayKind::Menu);
+        window.has_inner_menu = true;
+        window.open();
+
+        window.press_key(Key::Escape);
+        assert_eq!((window.is_open, window.has_inner_menu), (true, false));
+        window.press_key(Key::Escape);
+
+        assert!(!window.is_open);
+        assert!(window.has_focus("title"));
+    }
+
+    #[test]
+    fn given_submenu_when_pressed_then_only_a_press_outside_the_two_closes() {
+        let mut window = TestWindow::new(OverlayKind::Menu);
+        window.has_inner_menu = true;
+        window.open();
+
+        let on_submenu = pos2(300.0, 50.0);
+        let on_item = pos2(50.0, 50.0);
+        window.click(on_submenu);
+        assert!(window.is_open && window.has_inner_menu);
+        window.run(vec![Event::PointerMoved(on_item)]);
+        assert_eq!(window.item.as_ref().unwrap().state, State::Hover);
+        window.click(on_item);
+        assert!(window.is_open && window.has_inner_menu);
+
+        window.click(FAR.center());
+        assert!(!window.is_open);
+    }
+
+    #[test]
+    fn given_open_menu_when_window_loses_focus_then_it_closes() {
+        for (kind, stays_open) in [(OverlayKind::Menu, false), (OverlayKind::Dialog, true)] {
+            let mut window = TestWindow::new(kind);
+            window.open();
+
+            window.run(vec![Event::WindowFocused(false)]);
+
+            assert_eq!(window.is_open, stays_open, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn given_menu_command_that_opens_a_dialog_when_dialog_closes_then_first_focus() {
+        let mut window = TestWindow::new(OverlayKind::Menu);
+        window.open();
+        let ctx = window.ctx.clone();
+        let show_dialog = |events| {
+            frame_with_events(&ctx, events, |ui| {
+                control("title", TITLE).act_on_press(ui);
+                OverlayHost::show(ui, dialog(), |_| ()).is_some()
+            })
+        };
+
+        assert!(show_dialog(vec![]));
+        assert!(!window.has_focus("title"));
+        assert!(show_dialog(vec![]));
+        window.is_open = false;
+        window.run(vec![]);
+
+        assert!(window.has_focus("title"));
+    }
+
+    #[test]
+    fn given_owner_that_moves_the_focus_when_menu_closes_then_host_keeps_it() {
+        let mut window = TestWindow::new(OverlayKind::Menu);
+        window.open();
+
+        window.is_open = false;
+        window.focus("far");
+        window.run(vec![]);
+
+        assert!(window.has_focus("far"));
     }
 }
