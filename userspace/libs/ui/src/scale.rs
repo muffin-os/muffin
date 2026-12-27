@@ -1,7 +1,7 @@
 use std::ops::Mul;
 
 use egui::emath::GuiRounding;
-use egui::{Event, MouseWheelUnit, RawInput, Rect};
+use egui::{Event, MouseWheelUnit, Pos2, RawInput, Rect, Vec2};
 
 /// The number of display pixels for each egui point. One egui point is one pixel of the design, so
 /// a larger scale makes all things larger: text, icons, controls, lines, and gaps.
@@ -50,10 +50,22 @@ impl GlobalScale {
         1.0 / self.0
     }
 
-    /// The center of the display pixel at `position`, which is the position of an
-    /// event. Use the center to find out if the pixel is in a rectangle:
-    /// `Rect::contains` includes the right and the bottom edge, but the first pixel
-    /// after them is not a part of the rectangle.
+    #[must_use]
+    pub const fn half_pixel(self) -> f32 {
+        self.points_per_pixel() / 2.0
+    }
+
+    /// `length` also fits if it is longer than `available` by [`Self::half_pixel`]
+    /// or less, because that difference is an error of the rounding.
+    #[must_use]
+    pub const fn fits(self, length: f32, available: f32) -> bool {
+        length <= available + self.half_pixel()
+    }
+
+    /// Gives the center of the display pixel that has its top left corner at `position`, for
+    /// example the position of an event. `Rect::contains` includes the right and the bottom edge of
+    /// a rectangle. Thus it accepts the corner of the first pixel after the rectangle, but not the
+    /// center of that pixel.
     #[must_use]
     pub fn pixel_center(self, position: Pos2) -> Pos2 {
         position + Vec2::splat(self.half_pixel())

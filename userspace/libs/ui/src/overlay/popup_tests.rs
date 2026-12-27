@@ -8,8 +8,9 @@ use egui::{
     ViewportId, ViewportIdPair, pos2, vec2,
 };
 use egui_muffin::{PopupKind, Side};
+use muffin_settings::{Choice, Scale};
 
-use super::popup::{PerViewport, PopupRequest};
+use super::popup::PopupRequest;
 use super::{Overlay, OverlayHost, OverlayKind, OverlayPlace};
 use crate::states::{Control, Interaction, State};
 use crate::style::Appearance;
@@ -1042,6 +1043,67 @@ fn given_press_in_the_submenu_when_released_on_the_menu_or_the_window_then_it_ge
         // The compositor sends this event when the cursor leaves the menu.
         menus.run_with_popup_event(&mut window, "menu", Event::PointerGone);
         window.settle(|ui| menus.show(ui));
+    }
+}
+
+#[test]
+fn given_press_on_the_title_when_released_at_the_edge_of_a_menu_then_only_pixels_in_it_count() {
+    for scale in Scale::ALL {
+        let appearance = appearance_at(*scale);
+        let factor = scale.factor();
+        let pixel_aligned_origin = pos2(40.0, 40.0);
+        let first_pixel_after_menu = (pixel_aligned_origin + OVERLAY_SIZE) * factor;
+        let middle = (pixel_aligned_origin + vec2(100.0, 50.0)) * factor;
+        for (pixel, is_in_menu) in [
+            (pos2(first_pixel_after_menu.x - 1.0, middle.y), true),
+            (pos2(first_pixel_after_menu.x, middle.y), false),
+            (pos2(middle.x, first_pixel_after_menu.y - 1.0), true),
+            (pos2(middle.x, first_pixel_after_menu.y), false),
+        ] {
+            let mut window = TestWindow::with_popup_overlays(appearance.clone());
+            let mut is_released = false;
+            let mut run = |event: Event, is_open: bool| {
+                window.run(vec![event], |ui| {
+                    if !is_open {
+                        return;
+                    }
+                    let place = OverlayPlace::TopLeftAt(pixel_aligned_origin);
+                    OverlayHost::show(ui, menu("menu", place), |ui| {
+                        is_released |= is_released_on(ui, Rect::EVERYTHING);
+                    });
+                });
+            };
+            let title = TITLE.center() * factor;
+            run(button_event(title, true), false);
+            run(Event::PointerMoved(title), true);
+            run(Event::PointerMoved(pixel), true);
+            run(button_event(pixel, false), true);
+
+            assert_eq!(is_released, is_in_menu, "{scale:?} {pixel}");
+        }
+    }
+}
+
+#[test]
+fn given_menu_in_the_window_when_pressed_at_its_edge_then_it_closes_only_after_the_edge() {
+    let origin = pos2(40.0, 40.0);
+    let end = origin + OVERLAY_SIZE;
+    for (pixel, is_open) in [
+        (pos2(end.x - 1.0, 60.0), true),
+        (pos2(end.x, 60.0), false),
+        (pos2(60.0, end.y - 1.0), true),
+        (pos2(60.0, end.y), false),
+    ] {
+        let mut window = TestWindow::new();
+        let mut run = |events| {
+            window.run(events, |ui| {
+                let menu = menu("menu", OverlayPlace::TopLeftAt(origin));
+                OverlayHost::show(ui, menu, |_| {}).is_some()
+            })
+        };
+        assert!(run(vec![Event::PointerMoved(pixel)]));
+
+        assert_eq!(run(vec![button_event(pixel, true)]), is_open, "{pixel}");
     }
 }
 
