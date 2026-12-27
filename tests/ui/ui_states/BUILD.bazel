@@ -1,0 +1,46 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "demo",
+    srcs = ["demo/main.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":pictures",
+        "//tests/support/guest",
+        "//tests/support/pictured_state",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+rust_library(
+    name = "pictures",
+    srcs = ["pictures.rs"],
+    edition = "2024",
+    visibility = ["//tests/ui:__subpackages__"],
+    deps = [
+        "//tests/support/pictured_state",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+ui_test(
+    name = "ui_states",
+    contents = {"etc/muffin/settings.yaml": "theme: light\n"},
+    files = {
+        "bin/focus-taker": "//tests/support/guest:focus_taker",
+        "bin/ui-states": ":demo",
+    },
+    services = ["ui-states"],
+    deps = [
+        ":pictures",
+        "//tests/support/look",
+        "//tests/support/pictured_state",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+    ],
+)
