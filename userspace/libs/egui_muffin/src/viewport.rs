@@ -108,34 +108,27 @@ impl ViewportInput {
                 _ => {}
             }
         }
-        let origin = earlier_origin.unwrap_or(surface.rect().to_screen(Pos2::ZERO));
+        let frame_rect = Rect::from_min_size(screen_origin, current_rect.size());
         Ok(RawInput {
             events,
-            ..self.input_at(origin, ids, surface, seconds)
+            ..self.input_at(frame_rect, ids, since_start)
         })
     }
 
-    /// This function returns the input of a pass of a frame of `surface`, without the events.
-    /// The events that no frame got stay for the next frame. `seconds` is the time since the
-    /// start of the app.
     pub(crate) fn frame_without_events(
         &self,
         ids: ViewportIdPair,
         surface: &Surface,
-        seconds: f64,
+        since_start: Duration,
     ) -> RawInput {
-        let origin = surface.rect().to_screen(Pos2::ZERO);
-        self.input_at(origin, ids, surface, seconds)
+        self.input_at(surface.rect().into(), ids, since_start)
     }
 
-    /// This function returns the input without events for a surface whose top-left corner is at
-    /// `origin` on the screen, in display pixels.
     fn input_at(
         &self,
-        origin: Pos2,
+        rect_on_screen: Rect,
         ids: ViewportIdPair,
-        surface: &Surface,
-        seconds: f64,
+        since_start: Duration,
     ) -> RawInput {
         let viewport = ViewportInfo {
             parent: Some(ids.parent),
@@ -145,7 +138,7 @@ impl ViewportInput {
             inner_rect: Some(rect_on_screen),
             ..ViewportInfo::default()
         };
-        Ok(RawInput {
+        RawInput {
             viewport_id: ids.this,
             viewports: std::iter::once((ids.this, viewport)).collect(),
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, rect_on_screen.size())),
@@ -153,6 +146,6 @@ impl ViewportInput {
             time: Some(since_start.as_secs_f64()),
             focused: self.frame_has_focus,
             ..RawInput::default()
-        })
+        }
     }
 }

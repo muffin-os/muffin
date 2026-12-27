@@ -1,5 +1,6 @@
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd};
+use std::time::Instant;
 
 use compositor_protocol::layer::{
     ActivateEvent, HiddenEvent, LayerEvent, LayerOptions, LayerRole, Placement,
@@ -15,14 +16,8 @@ use crate::surface::wait_readable;
 use crate::{FrameTimes, ShellView, WindowRect};
 
 /// `LayerApp` runs an egui context in one layer surface, for example the menu bar or
-/// the launcher. It works as [`App`](crate::App) does, also with popups. It has these
-/// differences:
-///
-/// - The surface is hidden until [`LayerApp::show`]. The app also runs its frames
-///   while the surface is hidden.
-/// - The surface has no title and no commands.
-/// - [`LayerApp::take_activation`] tells that the user calls the surface.
-/// - [`LayerApp::subscribe_to_shell`] gives the state of the windows and the workspaces.
+/// the launcher. It works as [`App`](crate::App) does, also with popups, but its surface is
+/// hidden until [`LayerApp::show`]. The app also runs its frames while the surface is hidden.
 ///
 /// ```ignore
 /// let mut app = LayerApp::open(options)?;
@@ -38,8 +33,11 @@ use crate::{FrameTimes, ShellView, WindowRect};
 /// }
 /// ```
 pub struct LayerApp {
-    surface: LayerSurface,
-    frames: FrameLoop,
+    frames: FrameLoop<LayerSurface>,
+    state: LayerState,
+}
+
+struct LayerState {
     visibility: Visibility,
     activation: Option<ActivateEvent>,
     shell: Option<ShellView>,
@@ -79,11 +77,12 @@ impl LayerApp {
     /// of the settings that occurs before its connection to the compositor.
     pub fn open(options: LayerOptions) -> io::Result<Self> {
         Ok(Self {
-            frames: FrameLoop::new(surface.surface())?,
-            surface,
-            visibility: Visibility::Hidden,
-            activation: None,
-            shell: None,
+            frames: FrameLoop::new(LayerSurface::open(options)?)?,
+            state: LayerState {
+                visibility: Visibility::Hidden,
+                activation: None,
+                shell: None,
+            },
         })
     }
 
@@ -133,9 +132,10 @@ impl LayerApp {
         self.state.visibility == Visibility::Visible
     }
 
-    /// `LayerApp::set_placement` asks for a new place. A later frame has the new size.
+    /// A later frame has the new size. If the next frame must have it, use
+    /// [`LayerApp::next_frame_with_placement`].
     pub fn set_placement(&mut self, placement: Placement) -> io::Result<()> {
-        self.surface.set_placement(placement)
+        self.frames.surface_owner_mut().set_placement(placement)
     }
 
     /// Returns the last activation one time. An app that does not show its hidden surface for the
@@ -185,31 +185,86 @@ impl LayerApp {
         })
     }
 
-    /// `LayerApp::next_frame_with_placement` works as [`LayerApp::next_frame`] does, but the
-    /// frame has the place that `ui` returns. With `None`, the surface keeps its place.
+    /// Works as [`LayerApp::next_frame`] does, but the frame has the placement that `ui` returns.
+    /// With `None`, the surface keeps its placement.
     ///
-    /// When `ui` returns a new place, the function asks the compositor for it before it shows
-    /// the frame. Then it runs `ui` one more time, in the new place. This second pass has no
-    /// input event, so no key has its effect two times. The input that arrives between the two
-    /// passes goes into the next frame. If `ui` gives an action to the program, the program must
-    /// thus keep the action of the first pass.
+    /// When a new placement changes the place on the screen, `ui` runs one more time for the same
+    /// frame. This second pass has no input event. If `ui` gives an action to the program, the
+    /// program must thus keep the action of the first pass.
     ///
-    /// When the compositor leaves the surface at its place, there is no second pass, and the
-    /// frame has the old size. When the second pass returns a different place again, the next
-    /// frame starts without a wait and asks for that place. A `ui` that reads new data only in
-    /// its first pass avoids this.
+    /// When the second pass returns a different placement again, the next frame starts without a
+    /// wait and asks for it. A `ui` that reads new data only in its first pass avoids this.
     pub fn next_frame_with_placement(
         &mut self,
         ui: impl FnMut(&mut Ui) -> Option<Placement>,
     ) -> io::Result<FrameTimes> {
         self.frames
-            .wait_for_input(self.surface.surface_mut(), on_event)?;
+            .wait_until_frame_is_due(|event| self.state.apply(event))?;
         self.run_frame(ui)
     }
 
     /// Runs one frame as [`LayerApp::next_frame`] does, but only when that function does not
     /// wait. Otherwise it returns `None`. A program with more than one layer surface calls it for
     /// each of them, and then [`wait_for_layers`].
+    pub fn next_frame_if_ready(
+        &mut self,
+        mut ui: impl FnMut(&mut Ui),
+    ) -> io::Result<Option<FrameTimes>> {
+        self.next_frame_with_placement_if_ready(|root| {
+            ui(root);
+            None
+        })
+    }
+
+    pub fn next_frame_with_placement_if_ready(
+        &mut self,
+        ui: impl FnMut(&mut Ui) -> Option<Placement>,
+    ) -> io::Result<Option<FrameTimes>> {
+        if self.poll_frame_due()? {
+            self.run_frame(ui).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn poll_frame_due(&mut self) -> io::Result<bool> {
+        self.frames.poll_frame_due(|event| self.state.apply(event))
+    }
+
+    fn run_frame(
+        &mut self,
+        mut ui: impl FnMut(&mut Ui) -> Option<Placement>,
+    ) -> io::Result<FrameTimes> {
+        let mut wanted_placement = None;
+        let mut frame = self.frames.run(|root| wanted_placement = ui(root))?;
+        let mut has_new_state = false;
+        if let Some(placement) = wanted_placement.filter(|&wanted| self.is_new_placement(wanted)) {
+            let started = Instant::now();
+            let old_rect = self.surface_rect();
+            self.set_placement(placement)?;
+            has_new_state = self.receive_state_between_passes()?;
+            frame.times.present += started.elapsed();
+            if self.surface_rect() != old_rect {
+                self.frames
+                    .run_again_without_events(&mut frame, |root| wanted_placement = ui(root));
+            }
+            Event::Shell(event) => {
+                if let Some(shell) = &self.shell {
+                    shell.apply(event);
+                }
+            }
+            _ => {}
+        };
+        let times = self
+            .frames
+            .next_frame(self.surface.surface_mut(), on_event, ui)?;
+        self.finish_show()?;
+        Ok(times)
+    }
+
+    /// `LayerApp::next_frame_if_ready` runs one frame as [`LayerApp::next_frame`] does, but
+    /// only when that function does not wait. Otherwise it returns `None`. A program with
+    /// more than one layer surface calls it for each of them, and then [`wait_for_layers`].
     pub fn next_frame_if_ready(
         &mut self,
         mut ui: impl FnMut(&mut Ui),
@@ -264,39 +319,28 @@ impl LayerApp {
                 self.frames
                     .run_again(&mut frame, surface, |root| wanted = ui(root));
             }
-            Event::Shell(event) => {
-                if let Some(shell) = &self.shell {
-                    shell.apply(event);
-                }
-            }
-            _ => {}
-        };
-        let times = self
-            .frames
-            .next_frame(self.surface.surface_mut(), on_event, ui)?;
-        self.finish_show()?;
+        }
+        let times = self.frames.show(frame)?;
+        if has_new_state || wanted_placement.is_some_and(|wanted| self.is_new_placement(wanted)) {
+            self.frames.request_frame();
+        }
+        self.show_surface_if_requested()?;
         Ok(times)
     }
 
-    /// `LayerApp::next_frame_if_ready` runs one frame as [`LayerApp::next_frame`] does, but
-    /// only when that function does not wait. Otherwise it returns `None`. A program with
-    /// more than one layer surface calls it for each of them, and then [`wait_for_layers`].
-    pub fn next_frame_if_ready(
-        &mut self,
-        ui: impl FnMut(&mut Ui),
-    ) -> io::Result<Option<FrameTimes>> {
-        let on_event = layer_event_handler(
-            &mut self.activation,
-            &mut self.visibility,
-            self.shell.as_ref(),
-        );
-        let times = self
-            .frames
-            .next_frame_if_ready(self.surface.surface_mut(), on_event, ui)?;
-        if times.is_some() {
-            self.finish_show()?;
-        }
-        Ok(times)
+    fn is_new_placement(&self, placement: Placement) -> bool {
+        placement != self.frames.surface_owner().placement()
+    }
+
+    // The next wait does not see an event that we read here. The input of the user stays in the
+    // loop and ends that wait, but a change of the state must start the next frame itself.
+    fn receive_state_between_passes(&mut self) -> io::Result<bool> {
+        let mut has_new_state = false;
+        self.frames.receive_surface_events(&mut |event| {
+            has_new_state = true;
+            self.state.apply(event);
+        })?;
+        Ok(has_new_state)
     }
 
     fn show_surface_if_requested(&mut self) -> io::Result<()> {
@@ -308,34 +352,7 @@ impl LayerApp {
     }
 }
 
-/// This function returns the handler for the events of the layer surface and of the shell.
-fn layer_event_handler<'a>(
-    activation: &'a mut Option<ActivateEvent>,
-    visibility: &'a mut Visibility,
-    shell: Option<&'a ShellView>,
-) -> impl FnMut(Event) + 'a {
-    move |event| match event {
-        Event::Layer(LayerEvent::Activate(event)) => *activation = Some(event),
-        // When the app already asked for the surface again, the event is old.
-        Event::Layer(LayerEvent::Hidden(HiddenEvent {})) if *visibility == Visibility::Visible => {
-            *visibility = Visibility::Hidden;
-        }
-        Event::Shell(event) => {
-            if let Some(shell) = shell {
-                shell.apply(event);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// `wait_for_layers` waits until the compositor sends an event to one of `apps`, until the
-/// repaint time of one of them, or until one of `streams` is readable. `streams` are other
-/// connections of the program.
-///
-/// Call this function only after `next_frame_if_ready` returned `None` for each app, and call
-/// no function of an app that sends a request between the two. An event that arrives during a
-/// request does not end the wait.
+/// Waits until one of `apps` has a frame to run or one of `other_streams` is readable.
 pub fn wait_for_layers<'a>(
     apps: impl IntoIterator<Item = &'a mut LayerApp>,
     other_streams: &[BorrowedFd<'_>],

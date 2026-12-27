@@ -26,7 +26,8 @@ pub struct FrameTimes {
     pub tessellate: Duration,
     /// This is the time of the texture uploads, the buffer writes and the virgl submit.
     pub paint: Duration,
-    /// This is the time of the `Damage` and `Finish` round trips to the compositor.
+    /// This is the time of the `Damage` and `Finish` round trips to the compositor. It includes
+    /// the requests for a new placement of a layer surface.
     pub present: Duration,
 }
 
@@ -52,7 +53,6 @@ impl fmt::Display for FrameTimes {
     }
 }
 
-/// `Frame` is the result of the UI code for one frame that is not on the screen yet.
 pub(crate) struct Frame {
     output: FullOutput,
     pub(crate) times: FrameTimes,
@@ -144,28 +144,32 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         on_event: impl FnMut(Event),
         ui: impl FnMut(&mut Ui),
     ) -> io::Result<FrameTimes> {
-        if !self.has_pending_input() {
-            self.receive_events(surface, on_event)?;
-        }
-        self.frame_with_input(surface, ui)
+        self.wait_until_frame_is_due(on_event)?;
+        let frame = self.run(ui)?;
+        self.show(frame)
     }
 
-    /// This function works as `next_frame` does, but it does not wait. It returns `None`
-    /// when no event arrived, no input of an earlier wait remains, and the repaint time of
-    /// the last frame is later.
-    pub(crate) fn next_frame_if_ready(
+    pub(crate) fn wait_until_frame_is_due(
         &mut self,
         mut on_event: impl FnMut(Event),
-        ui: impl FnMut(&mut Ui),
-    ) -> io::Result<Option<FrameTimes>> {
-        let is_repaint_time = self.repaint_at.is_some_and(|at| at <= Instant::now());
-        let is_ready = self.has_pending_input()
-            || self.receive_arrived_events(surface, &mut on_event)?
-            || is_repaint_time;
-        if !is_ready {
-            return Ok(None);
+    ) -> io::Result<()> {
+        if self.has_pending_input() {
+            return Ok(());
         }
-        self.frame_with_input(surface, ui).map(Some)
+        while !self.receive_events(&mut on_event)? {
+            let mut fds = Vec::new();
+            self.add_poll_fds(&mut fds);
+            if !wait_readable(&mut fds, self.repaint_at)? {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn poll_frame_due(&mut self, mut on_event: impl FnMut(Event)) -> io::Result<bool> {
+        Ok(self.has_pending_input()
+            || self.receive_events(&mut on_event)?
+            || self.repaint_at.is_some_and(|at| at <= Instant::now()))
     }
 
     pub(crate) fn add_poll_fds(&self, fds: &mut Vec<PollFd>) {
@@ -173,13 +177,9 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         fds.extend(self.popups.borrow().poll_fds());
     }
 
-    /// This function runs one frame with the input that arrived.
-    fn frame_with_input(
-        &mut self,
-        surface: &mut Surface,
-        ui: impl FnMut(&mut Ui),
-    ) -> io::Result<FrameTimes> {
-        let seconds = self.start.elapsed().as_secs_f64();
+    pub(crate) fn run(&mut self, ui: impl FnMut(&mut Ui)) -> io::Result<Frame> {
+        let since_start = self.start.elapsed();
+        let surface = self.surface_owner.as_mut();
         let raw_input = self
             .input
             .take_frame(ViewportIdPair::ROOT, surface, since_start)?;
@@ -187,21 +187,18 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         Ok(self.run_ui(raw_input, ui))
     }
 
-    /// This function runs `ui` again for `frame`, without an event and with the place that
-    /// the surface has now. The screen shows only the shapes of this pass.
-    pub(crate) fn run_again(&self, frame: &mut Frame, surface: &Surface, ui: impl FnMut(&mut Ui)) {
-        let seconds = self.start.elapsed().as_secs_f64();
-        let raw_input = self
-            .input
-            .frame_without_events(ViewportIdPair::ROOT, surface, seconds);
-        let Frame { output, times } = self.run_ui(raw_input, ui);
-        frame.output.append(output);
-        frame.times.run += times.run;
+    pub(crate) fn run_again_without_events(&self, frame: &mut Frame, ui: impl FnMut(&mut Ui)) {
+        let raw_input = self.input.frame_without_events(
+            ViewportIdPair::ROOT,
+            self.surface(),
+            self.start.elapsed(),
+        );
+        frame.append_run(self.run_ui(raw_input, ui));
     }
 
     fn run_ui(&self, raw_input: RawInput, mut ui: impl FnMut(&mut Ui)) -> Frame {
         let started = Instant::now();
-        let output = popup::run_with(&self.popups, || {
+        let output = run_ui_code_with_popups(&self.popups, || {
             self.ctx.run_ui(raw_input, |root| {
                 self.popups.borrow_mut().start_pass();
                 ui(root);
@@ -269,8 +266,7 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         Ok(has_events)
     }
 
-    /// This function draws `frame` and presents the surface and its popups.
-    pub(crate) fn show(&mut self, surface: &mut Surface, frame: Frame) -> io::Result<FrameTimes> {
+    pub(crate) fn show(&mut self, frame: Frame) -> io::Result<FrameTimes> {
         let Frame { output, mut times } = frame;
         let mut popups = self.popups.borrow_mut();
         let mut textures = TextureChangesOfAllPasses::take(&self.ctx);

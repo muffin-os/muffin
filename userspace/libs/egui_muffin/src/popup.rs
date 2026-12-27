@@ -59,7 +59,7 @@ pub struct Popup {
     pub id: Id,
     pub kind: PopupKind,
     /// The popup is next to this rectangle of the parent.
-    pub anchor: Rect,
+    pub anchor_px: Rect,
     pub side: Side,
     pub gap_px: u32,
     /// The compositor makes a popup that is larger than the screen smaller.
@@ -90,11 +90,7 @@ impl Popup {
     ///
     /// # Panics
     ///
-    /// The function panics outside the UI code of [`App::next_frame`] and
-    /// [`LayerApp::next_frame`].
-    ///
-    /// [`App::next_frame`]: crate::App::next_frame
-    /// [`LayerApp::next_frame`]: crate::LayerApp::next_frame
+    /// Panics outside the UI code of an [`App`](crate::App) or a [`LayerApp`](crate::LayerApp).
     pub fn show<R>(
         &self,
         ctx: &Context,

@@ -7,7 +7,7 @@ use compositor_protocol::layer::{
 };
 use compositor_protocol::{Connection, Event};
 
-use crate::surface::{Surface, call_layer, unexpected};
+use crate::surface::{Surface, call_layer, surface_id, unexpected};
 
 pub(crate) struct LayerSurface {
     surface: Surface,
@@ -53,15 +53,16 @@ impl LayerSurface {
         }
     }
 
-    /// `LayerSurface::set_placement` asks for a new place. The compositor sends the
-    /// new size and position with an event.
-    pub fn set_placement(&mut self, placement: Placement) -> io::Result<()> {
+    pub(crate) fn set_placement(&mut self, placement: Placement) -> io::Result<()> {
         let mut connection = self.surface.connection_mut();
         let request = LayerRequest::SetPlacement(SetPlacementRequest { placement });
         match call_layer(&mut connection, request)? {
-            LayerResponse::SetPlacement(SetPlacementResponse {}) => Ok(()),
-            other => Err(unexpected(other)),
+            LayerResponse::SetPlacement(SetPlacementResponse {}) => {}
+            other => return Err(unexpected(other)),
         }
+        wait_for_configure_after_set_placement(&mut connection)?;
+        self.placement = placement;
+        Ok(())
     }
 
     pub(crate) fn release_keyboard(&mut self) -> io::Result<()> {

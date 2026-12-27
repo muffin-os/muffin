@@ -251,7 +251,6 @@ pub(crate) fn call_popup(
     connection.call(&Request::Popup(request))?.try_into()
 }
 
-/// `surface_id` returns the name that a popup gives as its parent.
 pub(crate) fn surface_id(connection: &mut Connection) -> io::Result<SurfaceId> {
     let request = PopupRequest::GetSurfaceId(GetSurfaceIdRequest {});
     match call_popup(connection, request)? {
