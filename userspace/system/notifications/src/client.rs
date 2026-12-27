@@ -201,13 +201,11 @@ impl Client {
     pub fn open() -> io::Result<Self> {
         let theme_source = ThemeSource::system();
         let appearance = theme_source.load();
-        let (width, height) = screen_size_px()?;
-        let screen = ScreenSize { width, height };
-        let list_height = list::height(&appearance, 0);
-        let place = place::of_list(&appearance, None, screen, list_height);
+        let (_, screen_height_pixels) = screen_size_px()?;
+        let list_placement = place::of_list(&appearance, 0, None, screen_height_pixels);
         let mut client = Self {
             server: Server::bind()?,
-            center: Center::new(rules(&appearance, screen)),
+            center: Center::new(Rules::new(&appearance, screen_height_pixels)),
             list: ListSurface {
                 // The list and the notifications can be in the same corner. The user opened the
                 // list, so it must cover them.
@@ -305,35 +303,16 @@ impl Client {
                 }
             }
         }
-        if has_received {
-            self.list_changed()?;
+        if has_events {
+            self.list.request_frame_if_open();
         }
         Ok(has_events)
     }
 
     fn run_list(&mut self) -> io::Result<ListRun> {
-        let clock = clock(&self.appearance);
-        let ListSurface {
-            app,
-            list,
-            had_keyboard,
-            anchor: _,
-        } = &mut self.list;
-        if !app.is_visible() {
-            let has_frame = app.next_frame_if_ready(|_| {})?.is_some();
-            return Ok(ListRun {
-                has_frame,
-                has_lost_keyboard: false,
-            });
-        }
-        let is_quiet = self.appearance.settings.is_quiet_mode_on;
-        let center = &self.center;
-        let mut choice = None;
-        let times = app.next_frame_if_ready(|ui| {
-            // egui can run the code two times for one frame. Only the first run has the input.
-            let shown = list.show(ui, center, is_quiet, clock);
-            choice = choice.or(shown);
-        })?;
+        let run = self
+            .list
+            .run_frame(&self.center, &self.appearance, self.screen_height_pixels)?;
         let FrameRun::Ran { choice } = run else {
             return Ok(ListRun::NotReady);
         };
@@ -371,7 +350,8 @@ impl Client {
                 }
             }
         }
-        self.list_changed()
+        self.list.request_frame_if_open();
+        Ok(())
     }
 
     fn answer_activation(
@@ -463,44 +443,16 @@ impl Client {
 
     fn hide_removed_toasts(&mut self) -> io::Result<bool> {
         let center = &self.center;
-        let ListSurface { app, list, .. } = &mut self.list;
-        let times = app.next_frame(|ui| {
-            // The user did not see the list before, so there is no choice.
-            list.show(ui, center, is_quiet, clock);
-        });
-        times.map(drop)
-    }
-
-    /// Gives the list the place for all notifications.
-    fn place_list(&mut self) -> io::Result<()> {
-        let height = list::height(&self.appearance, self.center.entries().len());
-        let place = place::of_list(&self.appearance, self.list.anchor, self.screen, height);
-        set_placement(&mut self.list.app, place)
-    }
-
-    /// The visible list shows a change of the notifications in the next frame.
-    fn list_changed(&mut self) -> io::Result<()> {
-        if self.list.app.is_visible() {
-            self.place_list()?;
-            self.list.app.request_frame();
+        let mut has_hidden = false;
+        let is_removed = |toast: &mut Toast| !center.is_on_screen(toast.id);
+        for mut toast in self.toasts.extract_if(.., is_removed) {
+            toast.app.hide()?;
+            has_hidden = true;
         }
-        Ok(())
+        Ok(has_hidden)
     }
 
-    /// Removes the surfaces of the notifications that left the screen, and shows the new ones
-    /// in the sequence of their arrival.
-    fn update_toasts(&mut self) -> io::Result<bool> {
-        let mut has_changed = false;
-        let mut index = 0;
-        while let Some(toast) = self.toasts.get(index) {
-            let entry = self.center.entry(toast.id);
-            if entry.is_some_and(|entry| entry.position().is_some()) {
-                index += 1;
-            } else {
-                self.toasts.remove(index).app.hide()?;
-                has_changed = true;
-            }
-        }
+    fn show_new_toasts(&mut self) -> io::Result<bool> {
         let new: Vec<_> = self
             .center
             .entries()
@@ -509,14 +461,12 @@ impl Client {
             .filter(|entry| self.toasts.iter().all(|toast| toast.id != entry.id))
             .map(|entry| (entry.id, entry.notification.cause))
             .collect();
-        for (id, position, cause) in new {
-            let place = place::of_notification(&self.appearance, position);
-            let spare = self.spares.iter().position(|spare| spare.cause == cause);
-            let mut app = match spare {
-                Some(index) => self.spares.swap_remove(index).app,
-                None => open_toast_surface(&self.appearance, place, cause)?,
+        let has_new = !new.is_empty();
+        for (id, cause) in new {
+            let mut app = match self.prepared_toasts.for_cause(cause).take() {
+                Some(app) => app,
+                None => open_toast_surface(&self.appearance, cause)?,
             };
-            set_placement(&mut app, place)?;
             app.show();
             let mut toast = Toast { id, app };
             let run = toast.run_frame(&mut self.center, &self.appearance)?;
@@ -581,14 +531,13 @@ impl Client {
             // The fade time of an open surface cannot change.
             self.prepared_toasts = PreparedToasts::default();
         }
-        for Toast { id, app } in &mut self.toasts {
-            let entry = self.center.entry(*id);
-            if let Some(position) = entry.and_then(|entry| entry.position()) {
-                set_placement(app, place::of_notification(&self.appearance, position))?;
-                app.request_frame();
+        for toast in &mut self.toasts {
+            if self.center.is_on_screen(toast.id) {
+                toast.app.request_frame();
             }
         }
-        self.list_changed()
+        self.list.request_frame_if_open();
+        Ok(())
     }
 
     fn set_quiet_mode(&mut self, is_on: bool) -> io::Result<()> {
@@ -597,8 +546,9 @@ impl Client {
         settings.is_quiet_mode_on = is_on;
         if let Err(e) = settings.store(Path::new(SETTINGS_PATH)) {
             println!("{NAME}: cannot store the settings: {e}");
-            // The toggle shows the old value again.
-            return self.list_changed();
+            // The toggle must show the old value again.
+            self.list.request_frame_if_open();
+            return Ok(());
         }
         let request = SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {});
         seat::call(&compositor_protocol::connect()?, request)?;
@@ -641,28 +591,7 @@ fn has_keyboard(app: &LayerApp) -> bool {
     app.context().input(|input| input.focused)
 }
 
-fn clock(appearance: &Appearance) -> Clock {
-    Clock {
-        now: SystemTime::now(),
-        date_format: appearance.settings.date_format,
-    }
-}
-
-fn rules(appearance: &Appearance, screen: ScreenSize) -> Rules {
-    let settings = &appearance.settings;
-    Rules {
-        max_on_screen: settings.max_visible_notifications.get() as usize,
-        position_count: place::position_count(appearance, screen),
-        time: Duration::from_secs(settings.notification_duration.get().into()),
-        is_quiet: settings.is_quiet_mode_on,
-    }
-}
-
-fn open_toast_surface(
-    appearance: &Appearance,
-    placement: Placement,
-    cause: Cause,
-) -> io::Result<LayerApp> {
+fn open_toast_surface(appearance: &Appearance, cause: Cause) -> io::Result<LayerApp> {
     let fade_time = match cause {
         Cause::UserCommand => Duration::ZERO,
         Cause::BackgroundEvent => appearance.times().fade,
@@ -690,13 +619,4 @@ fn open_surface(
     audit::install(app.context());
     app.next_frame(|_| {})?;
     Ok(app)
-}
-
-/// Moves a surface. When the function returns, the event with the new place and the new size
-/// arrived. The next frame that reads the events has them.
-fn set_placement(app: &mut LayerApp, placement: Placement) -> io::Result<()> {
-    app.set_placement(placement)?;
-    // The event comes after the response. The response to the second request comes after the
-    // event, so the event is there when this call returns.
-    app.set_placement(placement)
 }

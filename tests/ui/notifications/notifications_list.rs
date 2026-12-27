@@ -1,6 +1,3 @@
-//! This test proves the rules of the list of all notifications: its place, its rows, the
-//! toggle for the quiet mode, the keyboard, and the ways to close it.
-
 use std::time::Duration;
 
 use muffin_theme::{Length, Role};
@@ -249,6 +246,44 @@ fn keep_the_notification_after_a_press_in_a_window(ui: &mut UiSession) -> Result
     check_no_line_during(ui, REACTION_TIME, first_line_index, LAYER_HIDDEN)
 }
 
+fn disconnect_an_application_that_does_not_read(ui: &mut UiSession) -> Result<(), String> {
+    let disconnected = [
+        "client error the application does not read its messages",
+        "notify-notes: the client ended the connection",
+    ];
+    ui.act_and_wait(|ui| ui.key("8"), &disconnected)?;
+    ui.act_and_wait(|ui| ui.key(Kind::Info.key()), &["notify-notes: sent "])
+        .map(drop)
+}
+
+fn check_each_frame_has_space_for_its_rows(ui: &mut UiSession) -> Result<(), String> {
+    let mut list = None;
+    let mut row_count = 0;
+    let lines = ui.transcript().iter();
+    let parts = lines
+        .filter_map(|line| WidgetLine::parse(line))
+        .filter(|line| line.program == "notifications");
+    // `muffin_ui::probe` prints the changed parts of a frame in the sequence of their names. Thus
+    // the place of the list comes before the places of its rows.
+    for WidgetLine { name, place, .. } in parts {
+        if name == "list" {
+            list = Some(place);
+        } else if name.starts_with("row-notification-") {
+            row_count += 1;
+            let list = list.ok_or("a row appears before the list")?;
+            if place.y_end() > list.y_end() {
+                return Err(format!(
+                    "{name} at {place} is not inside the list at {list}"
+                ));
+            }
+        }
+    }
+    if row_count == 0 {
+        return Err("the list showed no row".to_owned());
+    }
+    Ok(())
+}
+
 #[test]
 fn list_shows_all_notifications_and_the_quiet_mode() {
     UiRun::new("notifications-list", host_env!())
@@ -256,17 +291,26 @@ fn list_shows_all_notifications_and_the_quiet_mode() {
         .run(|ui| {
             wait_for_clients(ui)?;
             open_empty_list(ui)?;
-            show_rows(ui)?;
-            use_the_rows(ui)?;
-            press_the_bell_again(ui)?;
-            open_from_the_bar(ui)?;
-            press_a_key_too_early(ui)?;
-            call_the_newest_notification(ui)?;
-            use_the_quiet_mode(ui)?;
-            use_a_notification_without_a_connection(ui)?;
-            return_to_the_notification(ui)?;
-            send_without_a_reader(ui)?;
-            check_absent(ui, 0, "FAIL")
+            show_the_newest_row_first(ui)?;
+            close_rows_in_the_open_list(ui)?;
+            close_with_a_press_in_a_window(ui)?;
+
+            open_list(ui, &[3, 1])?;
+            close_with_the_bell(ui)?;
+            add_a_row_at_the_end_of_the_open_list(ui)?;
+            keep_the_list_closed_after_a_press_on_the_bell(ui)?;
+            return_to_the_bar(ui)?;
+            press_esc_before_the_list_has_the_keyboard(ui)?;
+            go_from_the_list_to_the_newest_notification(ui)?;
+
+            hide_all_but_critical_in_the_quiet_mode(ui)?;
+            call_no_visible_notification(ui)?;
+            use_a_row_with_an_ended_connection(ui)?;
+            return_to_the_focused_notification(ui)?;
+            keep_the_notification_after_a_press_in_a_window(ui)?;
+            disconnect_an_application_that_does_not_read(ui)?;
+            check_each_frame_has_space_for_its_rows(ui)?;
+            ui.check_no_failure()
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }
