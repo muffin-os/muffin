@@ -630,6 +630,22 @@ fn given_refused_notification_when_note_deleted_then_message_until_the_next_dele
 }
 
 #[test]
+fn given_note_in_the_bin_when_notifications_client_disconnects_then_no_more_frames() {
+    let mut window = Window::new(WIDE_WINDOW_POINTS);
+    window.open(View::Notifications);
+    window.click("Delete");
+    assert_eq!(window.repaint_delay, REPLY_POLL_INTERVAL);
+    window.set_reply(0, Reply::Disconnected);
+    window.wait(REPLY_POLL_INTERVAL);
+    assert_eq!(window.repaint_delay, Duration::MAX);
+    assert!(window.sent_offers.borrow()[0].offer.is_dropped.get());
+    assert!(!window.has_text(REFUSED_OFFER_MESSAGE));
+    assert_eq!(window.app.notes.deleted().count(), 1);
+    window.click("Restore the deleted notes");
+    assert_eq!(window.note_names().len(), 5);
+}
+
+#[test]
 fn given_count_when_time_passes_then_progress_bar_after_the_delay_and_result() {
     for shows_completed_part in [true, false] {
         let mut window = Window::new(WIDE_WINDOW_POINTS);

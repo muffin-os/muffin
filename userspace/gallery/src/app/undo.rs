@@ -1,6 +1,6 @@
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{mem, thread};
 
@@ -13,13 +13,13 @@ pub type SendOffer = dyn FnMut(Notification) -> Box<dyn UndoOffer>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reply {
     Undo,
-    /// The notifications client did not take the notification.
-    Refused,
+    NotificationRefused,
+    Disconnected,
 }
 
 /// A notification with the action `Undo`. After the drop, the action has no effect.
 pub trait UndoOffer {
-    /// Gives the reply one time. Does not wait for it.
+    /// Does not wait. `None` means that there is no reply yet.
     fn take_reply(&mut self) -> Option<Reply>;
 }
 
@@ -60,7 +60,11 @@ impl SystemOffer {
 
 impl UndoOffer for SystemOffer {
     fn take_reply(&mut self) -> Option<Reply> {
-        self.replies.try_recv().ok()
+        match self.replies.try_recv() {
+            Ok(reply) => Some(reply),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Reply::Disconnected),
+        }
     }
 }
 
@@ -100,4 +104,21 @@ fn show_and_wait_for_reply(
     }
     // The connection has one notification, so each event is about it.
     notifier.next_event().ok().map(|_| Reply::Undo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_thread_that_ends_without_a_reply_when_reply_taken_then_disconnected() {
+        let (sender, replies) = mpsc::channel();
+        let mut offer = SystemOffer {
+            replies,
+            connection: Arc::default(),
+        };
+        assert_eq!(offer.take_reply(), None);
+        drop(sender);
+        assert_eq!(offer.take_reply(), Some(Reply::Disconnected));
+    }
 }

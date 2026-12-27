@@ -28,10 +28,8 @@ struct DeletedNote {
 }
 
 struct Deletion {
-    /// The notes with their indexes in the list, from the first one to the last one.
-    notes: Vec<(usize, Note)>,
-    /// `None` after the system refused the notification.
-    offer: Option<Box<dyn UndoOffer>>,
+    notes: Vec<DeletedNote>,
+    pending_offer: Option<Box<dyn UndoOffer>>,
 }
 
 pub struct Notes {
@@ -293,6 +291,7 @@ impl Notes {
                     *pending_offer = None;
                     self.was_offer_refused_after_last_deletion = true;
                 }
+                Some(Reply::Disconnected) => *pending_offer = None,
                 None => {}
             }
         }
