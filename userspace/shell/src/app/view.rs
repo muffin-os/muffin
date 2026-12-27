@@ -192,6 +192,12 @@ impl View {
             response.request_focus();
         }
 
+        let spacing = Spacing::new(&style::appearance(&ctx), area.height());
+        if area.height() < spacing.content_height(1) + ui.spacing().item_spacing.y {
+            // egui adds this space to the place to which it scrolls, and a low view has no
+            // space for it.
+            ui.spacing_mut().item_spacing.y = 0.0;
+        }
         let output = ScrollView::vertical("output").part_of(id).show(ui, |ui| {
             let wrap_width = spacing.wrap_width(ui.available_width());
             self.rows.update_to_width(ui, document, wrap_width);
@@ -240,15 +246,14 @@ impl View {
         let appearance = style::appearance(ui.ctx());
         let padding = appearance.length(Length::Space12);
         let width = (ui.available_width() - 2.0 * padding).max(1.0);
-        let row_height = appearance
-            .scale()
-            .round(appearance.theme.text_metrics(TextStyle::Code).line_height);
+        let row_height = row_height(&appearance);
         self.rows.update(ui, document, width);
         self.page_row_count = ((area.height() / row_height) as usize).max(1);
-        let height = self.rows.count() as f32 * row_height + 2.0 * padding;
+        let vertical_padding = vertical_padding(&appearance, area.height());
+        let height = self.rows.count() as f32 * row_height + 2.0 * vertical_padding;
         let (_, contents) = ui.allocate_space(vec2(ui.available_width(), height));
         let layout = Layout {
-            origin: contents.min + Vec2::splat(padding),
+            origin: contents.min + vec2(padding, vertical_padding),
             row_height,
             width,
         };
@@ -259,9 +264,10 @@ impl View {
         if let Some(work) = work {
             let bar_height = appearance.length(Length::SizeProgress);
             let gap = appearance.length(Length::Space4);
-            let bottom = contents.bottom() - padding;
-            let place =
-                Rect::from_min_size(pos2(layout.origin.x, bottom + gap), vec2(width, bar_height));
+            let bottom = contents.bottom() - vertical_padding;
+            // In a low view, the bar is at the end of the contents and can cover the last row.
+            let top = (bottom + gap).min(contents.bottom() - bar_height);
+            let place = Rect::from_min_size(pos2(layout.origin.x, top), vec2(width, bar_height));
             let mut bar_ui = ui.new_child(UiBuilder::new().max_rect(place));
             if let Some(shown) =
                 work.show(&mut bar_ui, ProgressBar::new("Command", Progress::Unknown))
@@ -271,18 +277,32 @@ impl View {
         }
 
         let removed_rows = mem::take(&mut self.rows.removed_row_count);
-        let end = contents.with_min_y(contents.bottom() - padding);
+        // The row of the caret has this space above and below the caret.
+        let row_margin = (row_height - caret.height()) / 2.0;
+        let (caret, end) = if area.height() < row_height {
+            // A view that is lower than a row can still have space for the full caret.
+            (caret, caret)
+        } else {
+            let end = contents.with_min_y(contents.bottom() - vertical_padding);
+            let margin = vec2(0.0, row_margin + vertical_padding);
+            (caret.expand2(margin), end)
+        };
+        let hidden_height = if self.size.y < row_height {
+            row_margin
+        } else {
+            0.0
+        };
         let place = match self.target.take() {
-            Some(Target::Start) => Some(contents.with_max_y(contents.top() + padding)),
+            Some(Target::Start) => Some(contents.with_max_y(contents.top() + vertical_padding)),
             Some(Target::End) => Some(end),
-            Some(Target::Caret) => Some(caret.expand2(vec2(0.0, padding))),
+            Some(Target::Caret) => Some(caret),
             Some(Target::SelectionHead) => {
                 let row = self.rows.row_of(ui, document, document.selection_head());
                 let top = layout.row_top(row);
                 let place = contents.with_min_y(top).with_max_y(top + row_height);
-                Some(place.expand2(vec2(0.0, padding)))
+                Some(place.expand2(vec2(0.0, vertical_padding)))
             }
-            None if self.was_at_end(area.top() - contents.top()) => {
+            None if self.was_at_end(area.top() - contents.top(), hidden_height) => {
                 let is_changed = (area.size(), height) != (self.size, self.content_height);
                 is_changed.then_some(end)
             }
@@ -303,9 +323,11 @@ impl View {
 
     /// Tells if the view was at the end of the contents in the last frame, and the user did
     /// not move it up. `offset` is the place after the mouse wheel and the keys of this
-    /// frame.
-    fn was_at_end(&self, offset: f32) -> bool {
-        let was_at_end = self.offset + self.size.y >= self.content_height - 0.5;
+    /// frame. A part of the contents with the height `hidden_height` can be below a view that
+    /// is at the end.
+    fn was_at_end(&self, offset: f32, hidden_height: f32) -> bool {
+        let shown_end = self.offset + self.size.y + hidden_height;
+        let was_at_end = shown_end >= self.content_height - 0.5;
         was_at_end && offset >= self.offset - 0.5
     }
 
@@ -510,18 +532,48 @@ fn show_progress(ui: &mut Ui, layout: &Layout, work: &Work) {
     }
 }
 
-fn row_height(appearance: &Appearance) -> f32 {
-    let height = appearance.theme.text_metrics(TextStyle::Code).line_height;
-    appearance.scale().round(height)
+#[derive(Default)]
+struct Viewport {
+    size: Vec2,
+    content_height: f32,
+    offset: f32,
 }
 
-/// The padding above and below the text. It becomes smaller in a low view, so that a view with
-/// space for one row shows the full last row at the end of the contents.
-fn vertical_padding(appearance: &Appearance, view_height: f32) -> f32 {
-    let free_height = (view_height - row_height(appearance)).max(0.0);
-    let factor = appearance.scale().factor();
-    let largest = (free_height / 2.0 * factor).floor() / factor;
-    appearance.length(Length::Space12).min(largest)
+impl Viewport {
+    fn hidden_height_below(&self) -> f32 {
+        self.content_height - (self.offset + self.size.y)
+    }
+
+    fn has_contents_above(&self) -> bool {
+        self.offset > MAX_ROUNDING_ERROR_POINTS
+    }
+
+    fn has_contents_below(&self) -> bool {
+        self.hidden_height_below() > MAX_ROUNDING_ERROR_POINTS
+    }
+
+    fn is_lower_than_row(&self, row_height: f32) -> bool {
+        self.size.y < row_height
+    }
+
+    fn is_at_end(&self, spacing: Spacing, caret_height: f32) -> bool {
+        // A view that is lower than a row shows the caret at its end, and the margin below the
+        // caret stays hidden.
+        let hidden_height_at_end = if self.is_lower_than_row(spacing.row_height) {
+            spacing.caret_margin(caret_height)
+        } else {
+            0.0
+        };
+        self.hidden_height_below() <= hidden_height_at_end + MAX_ROUNDING_ERROR_POINTS
+    }
+
+    fn is_scrolled_toward_start_since(&self, last: &Self) -> bool {
+        self.offset < last.offset - MAX_ROUNDING_ERROR_POINTS
+    }
+
+    fn is_view_or_contents_resized_since(&self, last: &Self) -> bool {
+        self.size != last.size || self.content_height != last.content_height
+    }
 }
 
 #[derive(Clone, Copy)]

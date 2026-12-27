@@ -691,33 +691,35 @@ fn given_window_without_space_when_used_then_no_panic() {
 
 #[test]
 fn given_low_window_when_text_changes_then_full_caret_in_the_view() {
-    let caret_height = 16.0;
     for scale in [Scale::Percent100, Scale::Percent150, Scale::Percent200] {
-        let mut window = Window::open("/".into(), appearance(Base::Light, scale));
-        window.fill(5);
+        let mut window = Window::open(Path::new("/"), appearance(Base::Light, scale));
+        window.run_echo_commands(5);
         let factor = scale.factor();
-        let outside = (window.size.y / factor - window.area().height()) * factor;
+        let outside = (window.size_pixels.y / factor - window.area().height()) * factor;
         for height in 16..60 {
             let case = format!("{height} at {scale:?}");
-            window.size.y = outside + (height as f32 * factor).round();
+            window.size_pixels.y = outside + (height as f32 * factor).round();
             window.settle();
             let area = window.area();
             assert!((area.height() - height as f32).abs() <= 0.5, "{case}");
             let shows_caret = |window: &Window| {
                 let caret = window.caret();
-                assert!((caret.height() - caret_height).abs() < 0.01, "{case}");
+                assert!(
+                    (caret.height() - CARET_HEIGHT_POINTS).abs() < 0.01,
+                    "{case}"
+                );
                 area.expand(0.01).contains_rect(caret)
             };
             assert!(shows_caret(&window), "{case}: after the change of the size");
-            window.fill(1);
+            window.run_echo_commands(1);
             assert!(shows_caret(&window), "{case}: after new output");
-            window.key("Ctrl+Home");
-            window.key("Ctrl+End");
+            window.press_key("Ctrl+Home");
+            window.press_key("Ctrl+End");
             assert!(shows_caret(&window), "{case}: at the end");
-            window.key("Ctrl+Home");
+            window.press_key("Ctrl+Home");
             window.type_text("a");
             assert!(shows_caret(&window), "{case}: after typed text");
-            window.key("Enter");
+            window.press_key("Enter");
             assert!(shows_caret(&window), "{case}: after Enter");
         }
     }
@@ -725,24 +727,16 @@ fn given_low_window_when_text_changes_then_full_caret_in_the_view() {
 
 #[test]
 fn given_low_window_when_command_runs_then_progress_in_the_view() {
-    let root = directory("low");
-    for index in 0..40 {
-        fs::write(root.join(format!("a/{index:02}")), "").unwrap();
-    }
-    let mut window = Window::open(root, appearance(Base::Light, Scale::Percent100));
-    window.size.y = window.size.y - window.area().height() + 27.0;
-    window.app.time_in_frame = Duration::ZERO;
-    let fill = window.color(Role::FillHover);
+    let root = make_directory_with_long_tree("terminal-low");
+    let mut window = Window::in_directory(&root);
+    window.size_pixels.y = window.size_pixels.y - window.area().height() + 27.0;
+    window.clock_step_per_read.set(COMMAND_TIME_PER_FRAME);
     window.type_text("tree");
-    window.key("Enter");
-    // The bar shows after some time.
+    window.press_key("Enter");
+    // The theme delays the progress bar, and the frames of the typed text take that time.
     window.type_text("a");
     window.type_text("b");
-    let bar = window.shapes.iter().find_map(|shape| match &shape.shape {
-        Shape::Rect(bar) if bar.fill == fill && bar.rect.height() > 1.0 => Some(bar.rect),
-        _ => None,
-    });
-    assert!(window.area().contains_rect(bar.unwrap()));
+    assert!(window.area().contains_rect(window.progress_bar().unwrap()));
 }
 
 #[test]
