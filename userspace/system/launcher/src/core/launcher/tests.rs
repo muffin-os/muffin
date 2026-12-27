@@ -105,6 +105,12 @@ impl Screen {
         self.frame(Vec::new());
     }
 
+    fn set_scale(&mut self, scale: Scale) {
+        self.appearance.settings.scale = scale;
+        style::apply(&self.ctx, self.appearance.clone());
+        self.frame(Vec::new());
+    }
+
     fn factor(&self) -> f32 {
         self.appearance.scale().factor()
     }
@@ -862,6 +868,128 @@ fn given_cursor_below_the_launcher_when_it_gets_larger_then_current_result_stays
     assert_eq!(screen.current_index(), 0);
     screen.send_cursor_position(below + Vec2::new(1.0, 0.0));
     assert_eq!(screen.current_index(), row_index);
+}
+
+#[test]
+fn given_cursor_outside_when_one_move_brings_it_back_then_result_below_it_is_current() {
+    for scale in [Scale::Percent100, Scale::Percent150] {
+        let settings = Settings {
+            scale,
+            ..Settings::default()
+        };
+        let mut screen = Screen::with(SCREEN_SIZE_PX, Base::Light, settings);
+        screen.open();
+        let first = screen.row_center_after_typing("note", 0);
+        let third = screen.row_center_px(2);
+        screen.move_to(first);
+        screen.frame(vec![Event::PointerGone]);
+        screen.move_to(third);
+        assert_eq!(screen.current_index(), 2, "{scale:?}");
+        screen.frame(vec![Event::PointerGone, Event::PointerMoved(first)]);
+        assert_eq!(screen.current_index(), 0, "{scale:?}");
+        screen.frame(vec![Event::PointerMoved(third), Event::PointerGone]);
+        assert_eq!(screen.current_index(), 0, "{scale:?}");
+        screen.move_to(first);
+        screen.press_and_release(Key::ArrowDown);
+        // The compositor sends these events when a surface above the launcher appears and goes away
+        // while the cursor rests.
+        screen.frame(vec![Event::PointerGone]);
+        screen.move_to(first);
+        assert_eq!(screen.current_index(), 1, "{scale:?}");
+    }
+}
+
+#[test]
+fn given_cursor_outside_when_launcher_gets_its_old_size_again_then_current_result_stays() {
+    for scale in [Scale::Percent100, Scale::Percent150] {
+        for cursor_leaves_first in [true, false] {
+            let case = format!("{scale:?}, the cursor leaves first: {cursor_leaves_first}");
+            let settings = Settings {
+                scale,
+                ..Settings::default()
+            };
+            let mut screen = Screen::with(SCREEN_SIZE_PX, Base::Light, settings);
+            screen.open();
+            let third = screen.row_center_after_typing("note", 2);
+            let large = screen.surface_size_px();
+            if cursor_leaves_first {
+                screen.move_to(pos2(third.x, large.y - 2.0));
+                screen.frame(vec![Event::PointerGone]);
+                screen.type_text("x");
+            } else {
+                screen.move_to(third - Vec2::new(9.0, 0.0));
+                screen.type_text("x");
+                screen.frame(vec![Event::PointerGone]);
+            }
+            // The user moves the mouse outside the small launcher, which gets no event for it.
+            let resting = screen.origin_px() + third.to_vec2();
+            assert!(third.y > screen.surface_size_px().y, "{case}");
+            screen.press_and_release(Key::Backspace);
+            assert_eq!(screen.surface_size_px(), large, "{case}");
+            screen.send_cursor_position(resting);
+            assert_eq!(screen.current_index(), 0, "{case}");
+            screen.send_cursor_position(resting + Vec2::new(1.0, 0.0));
+            assert_eq!(screen.current_index(), 2, "{case}");
+        }
+    }
+}
+
+#[test]
+fn given_cursor_outside_when_scale_changes_then_first_position_selects_nothing() {
+    for scales in [
+        &[Scale::Percent100, Scale::Percent150][..],
+        &[Scale::Percent150, Scale::Percent100, Scale::Percent150],
+    ] {
+        let settings = Settings {
+            scale: scales[0],
+            ..Settings::default()
+        };
+        let mut screen = Screen::with(SCREEN_SIZE_PX, Base::Light, settings);
+        screen.open();
+        let first = screen.row_center_after_typing("note", 0);
+        screen.move_to(first);
+        screen.frame(vec![Event::PointerGone]);
+        for scale in &scales[1..] {
+            screen.set_scale(*scale);
+        }
+        let resting = screen.origin_px() + screen.row_center_px(3).to_vec2();
+        screen.send_cursor_position(resting);
+        assert_eq!(screen.current_index(), 0, "{scales:?}");
+        screen.send_cursor_position(resting + Vec2::new(1.0, 0.0));
+        assert_eq!(screen.current_index(), 3, "{scales:?}");
+    }
+}
+
+#[test]
+fn given_cursor_inside_when_launcher_changes_its_size_then_only_a_move_selects() {
+    let mut screen = Screen::opened();
+    let first = screen.row_center_after_typing("note", 0);
+    let large = screen.surface_size_px();
+    let resting = screen.origin_px() + first.to_vec2();
+    screen.move_to(first);
+    for (cursor, current_index) in [(resting, 1), (resting + Vec2::new(1.0, 0.0), 0)] {
+        screen.type_text("x");
+        assert!(screen.surface_size_px().y < large.y);
+        screen.press_and_release(Key::Backspace);
+        assert_eq!(screen.surface_size_px(), large);
+        screen.press_and_release(Key::ArrowDown);
+        screen.send_cursor_position(cursor);
+        assert_eq!(screen.current_index(), current_index);
+    }
+}
+
+#[test]
+fn given_cursor_outside_when_actions_close_then_first_position_selects_nothing() {
+    let mut screen = Screen::opened();
+    let first = screen.row_center_after_typing("note", 0);
+    let second = screen.row_center_px(1);
+    screen.move_to(first);
+    screen.press_and_release(Key::Tab);
+    screen.frame(vec![Event::PointerGone]);
+    screen.press_and_release(Key::Escape);
+    screen.frame(vec![Event::PointerGone]);
+    screen.move_to(second);
+    assert_eq!(screen.current_index(), 0);
 }
 
 #[test]

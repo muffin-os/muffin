@@ -145,20 +145,8 @@ impl ResultsInteraction {
     }
 }
 
-/// The place of the cursor in one frame.
-#[derive(Debug, Clone, Copy)]
-struct Cursor {
-    /// The place on the launcher in points.
-    in_launcher: Pos2,
-    on_screen_px: Pos2,
-}
-
-impl Cursor {
-    fn new(input: &InputState, in_launcher: Pos2) -> Self {
-        let origin = input
-            .viewport()
-            .inner_rect
-            .map_or(Pos2::ZERO, |place| place.min);
+impl Session {
+    fn new(file_search: FileSearch, ctx: &Context) -> Self {
         Self {
             input: String::new(),
             searched_input: String::new(),
@@ -169,12 +157,8 @@ impl Cursor {
         }
     }
 
-    /// Tells if the user moved the mouse after `last`.
-    fn is_moved_from(self, last: Self) -> bool {
-        // The compositor also sends a position when a surface appears, goes away, or changes
-        // its place below a cursor that rests. The place on the screen is then the same. A
-        // smaller difference than one half of a display pixel is an error of the rounding.
-        self.on_screen_px.distance(last.on_screen_px) > 0.5
+    fn query(&self) -> Query<'_> {
+        Query::new(&self.input)
     }
 
     fn searched_query(&self) -> Query<'_> {
@@ -318,107 +302,12 @@ impl Launcher {
 
     /// Runs one pass. If the pass changes [`Self::placement`], the program must run a second pass
     /// without events in the new place. A closed launcher shows nothing.
-    pub fn ui(&mut self, ui: &mut Ui) -> Option<Action> {
-        let appearance = style::appearance(ui.ctx());
-        let Some(mut session) = self.session.take() else {
-            self.search_for_next_opening(&appearance);
-            return None;
-        };
-        open.look_focused_until_first_focus(&ctx);
-
-        // egui rounds the size of the surface to a part of a point.
-        let surface = appearance.scale().round_rect(ctx.content_rect());
-        let layout = Layout::new(&appearance, surface);
-        view::paint_surface(ui.painter(), &layout);
-        // An open menu has the keyboard, and a press closes only the menu.
-        let has_menu = self.open.as_ref()?.shows_actions_of.is_some();
-        let key = if has_menu { None } else { self.take_keys(ui) };
-        // `egui_muffin` makes each key the first event of its frame. A move of the mouse in the
-        // same frame comes later, so the key acts on the result that was the current one before
-        // it.
-        let mut action = match key {
-            Some(KeyAction::Close) => Some(Action::Close),
-            Some(KeyAction::Open) => self.open_current(&ctx),
-            Some(KeyAction::ShowActions) | None => None,
-        };
-        let opens_menu = key == Some(KeyAction::ShowActions) && self.has_actions();
-        let is_released_on_result = if has_menu || opens_menu || action.is_some() {
-            // An action closes the launcher. While a menu is open, the launcher does not follow
-            // the cursor. Thus the place that it knows is old when the menu closes.
-            self.open.as_mut()?.cursor = CursorState::Unknown;
-            false
-        } else {
-            self.apply_mouse(ui, &appearance, &layout)
-        };
-        if is_released_on_result {
-            action = action.or_else(|| self.open_current(&ctx));
-        }
-
-        self.show_input(ui, &appearance, &layout, has_menu);
-        self.search(&appearance);
-        self.show_results(ui, &appearance, &layout);
-        let input = &self.open.as_ref()?.input;
-        let shows_first_characters = Query::new(input).is_for_recent_items();
-        view::show_hints(ui, &layout, shows_first_characters);
-        view::paint_border(ui.painter(), &layout);
-        probe::widget(&ctx, NAME, surface);
-
-        let effect = self.show_actions(ui, &layout, opens_menu);
-        action.or_else(|| self.apply(effect?, &ctx))
-    }
-
-    fn sources(&self) -> Sources<'_> {
-        Sources {
-            applications: &self.applications,
-            snapshot: &self.snapshot,
-            recent_items: &self.recent_items,
-            files: self.open.as_ref().map_or(&[], |open| &open.files),
-        }
-    }
-
-    fn current_result(&self) -> Option<&SearchResult> {
-        self.results.get(self.current_index)
-    }
-
-    /// Tells if the current result has a menu with actions. A file has none.
-    fn has_actions(&self) -> bool {
-        self.current_result()
-            .is_some_and(|result| !matches!(result.target, Target::File(_)))
-    }
-
-    /// The number of rows between the input and the hint row. A text without a result has
-    /// one row. The row has a message, but not while the file search can still find a result.
-    fn row_count(&self) -> usize {
-        // A search without a result needs a row for its message. The row is also there while the
-        // file search runs, so the height does not change when that search ends.
-        let has_message_row = self
-            .session
-            .as_ref()
-            .is_some_and(|session| !Query::new(&session.searched_input).is_for_recent_items());
-        self.results.len().max(usize::from(has_message_row))
-    }
-
-    /// Adds the files that the file search found since the last call. While the search runs, the
-    /// function asks egui for a later frame.
-    pub fn receive_files(&mut self, ctx: &Context) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        let new_file_count = session.file_search.receive_new_paths();
-        self.needs_search |= new_file_count > 0;
-        if !session.file_search.is_complete() {
-            ctx.request_repaint_after(FILE_POLL_INTERVAL);
-        }
-    }
-
-    /// Runs one pass. If the pass changes [`Self::placement`], the program must run a second pass
-    /// without events in the new place. A closed launcher shows nothing.
     pub fn ui(&mut self, ui: &mut Ui) {
         let Some(mut session) = self.session.take() else {
             self.search_for_next_opening(&style::appearance(ui.ctx()));
             return;
         };
-        let action = self.show_session(ui, &appearance, &mut session);
+        self.show_session(ui, &mut session);
         self.session = Some(session);
     }
 
@@ -593,15 +482,22 @@ impl Launcher {
         interaction: &mut ResultsInteraction,
     ) -> Option<UserCommand> {
         ui.input(|input| {
-            // After the frame, the cursor is at the last position. The positions before it can be
-            // on other results, and they select nothing.
+            interaction
+                .cursor
+                .forget_outside_position_if_launcher_moved(input);
+            let mut command = None;
+            // The cursor left the earlier positions of the frame, so only the last one can select a
+            // result.
             let mut last_position = None;
             for event in &input.events {
                 match *event {
                     Event::PointerMoved(position) => last_position = Some(position),
                     Event::PointerGone => {
-                        open.cursor = None;
-                        last_position = None;
+                        if let Some(position) = last_position.take() {
+                            let position = CursorPosition::new(input, position);
+                            interaction.cursor = CursorState::OnLauncher(position);
+                        }
+                        interaction.cursor.leave_launcher(input);
                     }
                     Event::PointerButton {
                         pos,
@@ -610,29 +506,20 @@ impl Launcher {
                         ..
                     } => {
                         last_position = None;
-                        open.cursor = Some(Cursor::new(input, pos));
-                        let row = layout.row_at(appearance, pos);
-                        let result = row.and_then(|row| self.results.get(row));
-                        let target = result.map(|result| &result.target);
-                        if pressed {
-                            open.pressed = target.cloned();
-                        } else {
-                            let last = open.pressed.take();
-                            is_released_on_result |= last.is_some() && last.as_ref() == target;
-                        }
-                        if let (true, Some(row), Some(_)) = (pressed, row, target) {
-                            self.current_index = row;
-                        }
+                        let position = CursorPosition::new(input, pos);
+                        interaction.cursor = CursorState::OnLauncher(position);
+                        let row_index = layout.row_index_at(pos);
+                        let clicked = self.apply_primary_button(row_index, pressed, interaction);
+                        command = command.or(clicked);
                     }
                     _ => {}
                 }
             }
             if let Some(position) = last_position {
-                let cursor = Cursor::new(input, position);
-                let last = open.cursor.replace(cursor);
-                if last.is_some_and(|last| cursor.is_moved_from(last))
-                    && let Some(row) = layout.row_at(appearance, position)
-                    && row < self.results.len()
+                let row_index = layout.row_index_at(position);
+                let position = CursorPosition::new(input, position);
+                if interaction.cursor.is_moved_by_user_to(position)
+                    && let Some(row_index) = row_index
                 {
                     self.results.select(row_index);
                 }
@@ -664,10 +551,7 @@ impl Launcher {
 
     fn show_results(&self, ui: &mut Ui, layout: &Layout, session: &Session) {
         let ctx = ui.ctx().clone();
-        let painter = ui.painter_at(layout.results());
-        let hovered = open
-            .cursor
-            .and_then(|cursor| layout.row_at(appearance, cursor.in_launcher));
+        let painter = ui.painter_at(layout.results);
         for (index, result) in self.results.iter().enumerate() {
             let target = &result.target;
             let state = if self.results.current_index() != Some(index) {
