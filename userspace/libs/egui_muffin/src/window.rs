@@ -6,9 +6,10 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 
-use compositor_protocol::{
+use compositor_protocol::connect;
+use compositor_protocol::window::{
     DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse, FinishRequest,
-    FinishResponse, NewWindowRequest, NewWindowResponse, Request, Response, call, connect,
+    FinishResponse, NewWindowRequest, NewWindowResponse, WindowRequest, WindowResponse, call,
 };
 use gfx::backend::virtio::{VirtioBackend, VirtioDevice, VirtioTexture};
 
@@ -32,8 +33,10 @@ impl Window {
     pub fn open(size: impl FnOnce(u32, u32) -> (u32, u32)) -> io::Result<Self> {
         let stream = connect()?;
         let (screen_width, screen_height) =
-            match call(&stream, &Request::DisplayInfo(DisplayInfoRequest {}))? {
-                Response::DisplayInfo(DisplayInfoResponse { width, height }) => (width, height),
+            match call(&stream, WindowRequest::DisplayInfo(DisplayInfoRequest {}))? {
+                WindowResponse::DisplayInfo(DisplayInfoResponse { width, height }) => {
+                    (width, height)
+                }
                 other => return Err(unexpected(other)),
             };
         let rect = WindowRect::centered(
@@ -88,24 +91,24 @@ impl Window {
             width: self.rect.width,
             height: self.rect.height,
         };
-        match call(&self.stream, &Request::Damage(damage))? {
-            Response::Damage(DamageResponse {}) => {}
+        match call(&self.stream, WindowRequest::Damage(damage))? {
+            WindowResponse::Damage(DamageResponse {}) => {}
             other => return Err(unexpected(other)),
         }
-        match call(&self.stream, &Request::Finish(FinishRequest { fence }))? {
-            Response::Finish(FinishResponse {}) => Ok(()),
+        match call(&self.stream, WindowRequest::Finish(FinishRequest { fence }))? {
+            WindowResponse::Finish(FinishResponse {}) => Ok(()),
             other => Err(unexpected(other)),
         }
     }
 }
 
-fn unexpected(response: Response) -> io::Error {
+fn unexpected(response: WindowResponse) -> io::Error {
     io::Error::other(format!("unexpected response {response:?}"))
 }
 
 fn create_window(stream: &UnixStream, request: NewWindowRequest) -> io::Result<c_int> {
-    match call(stream, &Request::NewWindow(request))? {
-        Response::NewWindow(NewWindowResponse {}) => {}
+    match call(stream, WindowRequest::NewWindow(request))? {
+        WindowResponse::NewWindow(NewWindowResponse {}) => {}
         other => return Err(unexpected(other)),
     }
     muffin_sys::recv_fd(stream.as_raw_fd()).map_err(|e| io::Error::other(format!("recv_fd {e:?}")))

@@ -7,9 +7,10 @@ use std::process::exit;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use compositor_protocol::{
+use compositor_protocol::connect;
+use compositor_protocol::window::{
     DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewWindowRequest,
-    NewWindowResponse, Request, Response, call, connect,
+    NewWindowResponse, WindowRequest, WindowResponse, call,
 };
 use gfx::api::{
     BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxFence, GfxQueue, PipelineDesc,
@@ -177,13 +178,13 @@ fn phase(elapsed: Duration) -> f32 {
     (elapsed.as_millis() % TURN.as_millis()) as f32 * TAU / TURN.as_millis() as f32
 }
 
-fn unexpected(response: Response) -> io::Error {
+fn unexpected(response: WindowResponse) -> io::Error {
     io::Error::other(format!("unexpected response {response:?}"))
 }
 
 fn create_window(stream: &UnixStream, request: NewWindowRequest) -> io::Result<c_int> {
-    match call(stream, &Request::NewWindow(request))? {
-        Response::NewWindow(NewWindowResponse {}) => {}
+    match call(stream, WindowRequest::NewWindow(request))? {
+        WindowResponse::NewWindow(NewWindowResponse {}) => {}
         other => return Err(unexpected(other)),
     }
     muffin_sys::recv_fd(stream.as_raw_fd()).map_err(|e| io::Error::other(format!("recv_fd {e:?}")))
@@ -214,12 +215,12 @@ fn run() -> io::Result<()> {
         width: WIDTH,
         height: HEIGHT,
     };
-    match call(&stream, &Request::Damage(full))? {
-        Response::Damage(DamageResponse {}) => {}
+    match call(&stream, WindowRequest::Damage(full))? {
+        WindowResponse::Damage(DamageResponse {}) => {}
         other => return Err(unexpected(other)),
     }
-    match call(&stream, &Request::Finish(FinishRequest { fence }))? {
-        Response::Finish(FinishResponse {}) => {}
+    match call(&stream, WindowRequest::Finish(FinishRequest { fence }))? {
+        WindowResponse::Finish(FinishResponse {}) => {}
         other => return Err(unexpected(other)),
     }
 
@@ -228,12 +229,12 @@ fn run() -> io::Result<()> {
     let mut reports_left = MAX_REPORTS;
     loop {
         let fence = circle.draw(phase(start.elapsed()))?;
-        match call(&stream, &Request::Damage(Circle::damage()))? {
-            Response::Damage(DamageResponse {}) => {}
+        match call(&stream, WindowRequest::Damage(Circle::damage()))? {
+            WindowResponse::Damage(DamageResponse {}) => {}
             other => return Err(unexpected(other)),
         }
-        match call(&stream, &Request::Finish(FinishRequest { fence }))? {
-            Response::Finish(FinishResponse {}) => {}
+        match call(&stream, WindowRequest::Finish(FinishRequest { fence }))? {
+            WindowResponse::Finish(FinishResponse {}) => {}
             other => return Err(unexpected(other)),
         }
         report_frames += 1;

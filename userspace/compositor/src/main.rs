@@ -30,11 +30,11 @@ use std::{env, io, thread};
 
 use compositor_cursor::arrow::{Arrow, Fill, Outline, VERTEX_COUNT};
 use compositor_cursor::pointer::{Pointer, PointerChange};
-use compositor_protocol::{
+use compositor_protocol::window::{
     DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse, FinishRequest,
-    FinishResponse, NewWindowRequest, NewWindowResponse, Request, Response, SOCKET_PATH,
-    read_message, write_message,
+    FinishResponse, NewWindowRequest, NewWindowResponse, WindowRequest, WindowResponse,
 };
+use compositor_protocol::{Request, Response, SOCKET_PATH, read_message, write_message};
 use gfx::api::{
     BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxQueue, PipelineDesc, Rect,
 };
@@ -455,15 +455,16 @@ struct Client {
 impl Client {
     /// Answers one request.
     fn serve(&mut self, request: Request, frame: &mut Frame) -> io::Result<()> {
+        let Request::Window(request) = request;
         let mut pending_fd = None;
         let response = match request {
-            Request::DisplayInfo(DisplayInfoRequest {}) => {
-                Response::DisplayInfo(DisplayInfoResponse {
+            WindowRequest::DisplayInfo(DisplayInfoRequest {}) => {
+                WindowResponse::DisplayInfo(DisplayInfoResponse {
                     width: frame.width,
                     height: frame.height,
                 })
             }
-            Request::NewWindow(NewWindowRequest {
+            WindowRequest::NewWindow(NewWindowRequest {
                 x,
                 y,
                 width,
@@ -481,13 +482,13 @@ impl Client {
                 let created = Window::new(texture, x, y);
                 pending_fd = Some(created.texture.fd());
                 self.window = Some(created);
-                Response::NewWindow(NewWindowResponse {})
+                WindowResponse::NewWindow(NewWindowResponse {})
             }
-            Request::Damage(request) => {
+            WindowRequest::Damage(request) => {
                 self.window.as_mut().ok_or_else(no_window)?.damage(&request);
-                Response::Damage(DamageResponse {})
+                WindowResponse::Damage(DamageResponse {})
             }
-            Request::Finish(FinishRequest { fence }) => {
+            WindowRequest::Finish(FinishRequest { fence }) => {
                 let window = self.window.as_mut().ok_or_else(no_window)?;
                 if fence != 0 {
                     frame
@@ -507,10 +508,10 @@ impl Client {
                         shown.width, shown.height
                     );
                 }
-                Response::Finish(FinishResponse {})
+                WindowResponse::Finish(FinishResponse {})
             }
         };
-        write_message(&mut &*self.stream, &response)?;
+        write_message(&mut &*self.stream, &Response::Window(response))?;
         if let Some(fd) = pending_fd {
             muffin_sys::send_fd(self.stream.as_raw_fd(), fd)
                 .map_err(|e| errno_error("send_fd", e))?;

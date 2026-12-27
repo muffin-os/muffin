@@ -1,10 +1,10 @@
 //! Messages between the compositor and its clients. Each message is one frame on an
 //! AF_UNIX stream socket: a `u32` little-endian byte length, then a JSON body.
 //!
-//! After `Response::NewWindow`, the compositor sends one descriptor of the window
-//! memory with `SCM_RIGHTS`, attached to the one byte that follows the response.
-//! A client takes it with `recvmsg` on that byte; a plain read of the byte closes
-//! the descriptor.
+//! The messages of each area are in one module. [`Request`] and [`Response`]
+//! have one variant for each area.
+
+pub mod window;
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use crate::window::{WindowRequest, WindowResponse};
 
 pub const SOCKET_PATH: &str = "/var/run/compositor.sock";
 
@@ -23,73 +25,14 @@ const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// Upper bound for one frame body. The reader allocates this many bytes at most.
 pub const MAX_MESSAGE_BYTES: u32 = 64 * 1024;
 
-/// Asks for the size of the screen.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DisplayInfoRequest {}
-
-/// The size of the screen in pixels.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DisplayInfoResponse {
-    pub width: u32,
-    pub height: u32,
-}
-
-/// The window memory has `height` rows of `width` pixels with no padding
-/// between rows. Each pixel is one `u32` in `0xAARRGGBB` form.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewWindowRequest {
-    /// The screen column of the left edge of the window, in pixels.
-    pub x: u32,
-    /// The screen row of the top edge of the window, in pixels.
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewWindowResponse {}
-
-/// Marks a window rectangle as changed. Nothing is shown until the next
-/// `Finish`. The part outside the window is ignored.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DamageRequest {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DamageResponse {}
-
-/// Ends a frame: every rectangle marked by `Damage` since the last `Finish`
-/// reaches the screen before the response. The part of the window outside
-/// the screen is not shown.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FinishRequest {
-    /// `fence` is the GPU fence id of the last submit that wrote the window.
-    /// `0` means that no GPU work is pending, for example when the client
-    /// wrote the window only with the CPU and a completed transfer.
-    pub fence: u64,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FinishResponse {}
-
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
-    DisplayInfo(DisplayInfoRequest),
-    NewWindow(NewWindowRequest),
-    Damage(DamageRequest),
-    Finish(FinishRequest),
+    Window(WindowRequest),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Response {
-    DisplayInfo(DisplayInfoResponse),
-    NewWindow(NewWindowResponse),
-    Damage(DamageResponse),
-    Finish(FinishResponse),
+    Window(WindowResponse),
 }
 
 /// Connects to `SOCKET_PATH`. Tries again for about five seconds, because
@@ -156,6 +99,9 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+    use crate::window::{
+        DisplayInfoRequest, DisplayInfoResponse, FinishRequest, NewWindowRequest, NewWindowResponse,
+    };
 
     fn frame(len: u32, body: &[u8]) -> Cursor<Vec<u8>> {
         let mut bytes = len.to_le_bytes().to_vec();
@@ -165,12 +111,12 @@ mod tests {
 
     #[test]
     fn given_new_window_request_when_written_and_read_then_equal() {
-        let request = Request::NewWindow(NewWindowRequest {
+        let request = Request::Window(WindowRequest::NewWindow(NewWindowRequest {
             x: 160,
             y: 120,
             width: 256,
             height: 128,
-        });
+        }));
         let mut bytes = Vec::new();
         write_message(&mut bytes, &request).unwrap();
 
@@ -181,7 +127,7 @@ mod tests {
 
     #[test]
     fn given_new_window_response_when_written_and_read_then_equal() {
-        let response = Response::NewWindow(NewWindowResponse {});
+        let response = Response::Window(WindowResponse::NewWindow(NewWindowResponse {}));
         let mut bytes = Vec::new();
         write_message(&mut bytes, &response).unwrap();
 
@@ -192,7 +138,7 @@ mod tests {
 
     #[test]
     fn given_display_info_request_when_written_and_read_then_equal() {
-        let request = Request::DisplayInfo(DisplayInfoRequest {});
+        let request = Request::Window(WindowRequest::DisplayInfo(DisplayInfoRequest {}));
         let mut bytes = Vec::new();
         write_message(&mut bytes, &request).unwrap();
 
@@ -203,10 +149,10 @@ mod tests {
 
     #[test]
     fn given_display_info_response_when_written_and_read_then_equal() {
-        let response = Response::DisplayInfo(DisplayInfoResponse {
+        let response = Response::Window(WindowResponse::DisplayInfo(DisplayInfoResponse {
             width: 800,
             height: 600,
-        });
+        }));
         let mut bytes = Vec::new();
         write_message(&mut bytes, &response).unwrap();
 
@@ -217,7 +163,7 @@ mod tests {
 
     #[test]
     fn given_finish_request_when_written_and_read_then_equal() {
-        let request = Request::Finish(FinishRequest { fence: 7 });
+        let request = Request::Window(WindowRequest::Finish(FinishRequest { fence: 7 }));
         let mut bytes = Vec::new();
         write_message(&mut bytes, &request).unwrap();
 
