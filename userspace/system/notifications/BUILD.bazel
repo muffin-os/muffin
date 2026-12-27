@@ -1,0 +1,28 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# We keep the code that needs no device in its own library, so its tests run on the host.
+rust_library(
+    name = "core",
+    srcs = glob(["src/core/*.rs"]),
+    crate_name = "notifications_core",
+    crate_root = "src/core/lib.rs",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/notify",
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+        "@user_crates//rust-yaml",
+    ],
+)
+
+rust_test(
+    name = "core_test",
+    crate = ":core",
+    size = "small",
+)
