@@ -27,6 +27,7 @@ pub enum TextKind {
     Button,
     Toggle,
     Checkbox,
+    RadioButton,
     Tab,
     DialogTitle,
     /// One or more full sentences.
@@ -620,7 +621,7 @@ impl<'a> Text<'a> {
                     violations.push(Violation::NotificationTitleTooLong { character_count });
                 }
             }
-            TextKind::MenuView | TextKind::MenuSwitch => {}
+            TextKind::MenuView | TextKind::MenuSwitch | TextKind::RadioButton => {}
         }
     }
 
@@ -930,6 +931,7 @@ mod tests {
         );
         assert_accepted(Toggle, &["Quiet mode", "Bluetooth", "Reduce motion"]);
         assert_accepted(Checkbox, &["Include the completed items"]);
+        assert_accepted(RadioButton, &["Large", "No color", "Sort by name"]);
         assert_accepted(Tab, &["Recent", "Shared"]);
         assert_accepted(
             DialogTitle,
@@ -1846,6 +1848,7 @@ mod tests {
             Button,
             Toggle,
             Checkbox,
+            RadioButton,
             Tab,
             DialogTitle,
             NotificationTitle,
