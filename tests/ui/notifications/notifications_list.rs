@@ -137,7 +137,8 @@ fn open_from_the_bar(ui: &mut UiSession) -> Result<(), String> {
     let mut closed = vec![HIDDEN.to_owned()];
     closed.extend(bar_focus);
     keys(ui, &["esc"], &closed)?;
-    keys(ui, &["esc"], &[focus_line(NOTES, true)]).map(drop)
+    let released = [focus_line(BAR, false), focus_line(NOTES, true)];
+    keys(ui, &["esc"], &released).map(drop)
 }
 
 fn keep_the_list_closed_after_a_press_on_the_bell(ui: &mut UiSession) -> Result<(), String> {
@@ -190,9 +191,10 @@ fn hide_all_but_critical_in_the_quiet_mode(ui: &mut UiSession) -> Result<(), Str
     let first_line_index = send_to_the_list(ui, Kind::Info, 3)?;
     check_no_line_during(ui, REACTION_TIME, first_line_index, LAYER_SHOWN)?;
 
-    // Without a visible notification, the shortcut leaves the keyboard at the window.
-    keys(ui, &["meta_l", "n"], &["widget focus-3".to_owned()])?;
+    let called = ["widget focus-3".to_owned(), focus_line(NOTES, false)];
+    keys(ui, &["meta_l", "n"], &called)?;
     keys(ui, &["esc"], &closed)?;
+    // Without a visible notification, the shortcut leaves the keyboard at the window.
     let line_count = ui.transcript().len();
     ui.chord(&["meta_l", "n"])?;
     keys(ui, &["4"], &[count_line(Some(3))])?;
