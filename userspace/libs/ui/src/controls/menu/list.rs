@@ -523,6 +523,12 @@ impl ButtonPress {
         }))
     }
 
+    pub fn move_opener(&mut self, ctx: &Context, opener: Rect) {
+        if let Some(tracked) = &mut self.0 {
+            tracked.target = PressTarget::opener(ctx, opener);
+        }
+    }
+
     fn is_down(&self) -> bool {
         self.0
             .as_ref()
@@ -656,11 +662,10 @@ pub(super) enum End {
 }
 
 impl Level {
-    pub fn at(current: usize) -> Self {
-        Self {
-            current: Some(current),
-            ..Self::default()
-        }
+    pub fn with_current(index: usize) -> Self {
+        let mut level = Self::default();
+        level.move_to_without_key(index);
+        level
     }
 
     pub fn opened_by_key(lines: &[Line], end: End) -> Self {

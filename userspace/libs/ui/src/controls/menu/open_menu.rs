@@ -1,9 +1,12 @@
 use egui::{Context, Id, Key, PointerButton, Pos2, Rect, Ui};
 
-use super::cursor_on_screen;
 use super::list::{
     ButtonPress, CursorSinceOpening, End, Item, KeyAction, KeyInput, Level, Line, List,
     PointerAction, item_of, paint_surface, take_keys,
+};
+use super::{
+    Command, Entry, SubmenuEntry, cursor_on_screen, position_on_screen, rect_on_screen,
+    submenu_lines,
 };
 use crate::overlay::{Overlay, OverlayHost, OverlayKind, OverlayPlace};
 use crate::states::Interaction;
@@ -14,10 +17,29 @@ pub(super) struct OpenMenu {
     menu: Level,
     submenu: SubmenuState,
     press: ButtonPress,
-    /// The last place of the cursor on the screen that the menu knows.
-    cursor: Option<Pos2>,
-    /// This is `None` before the first frame of the menu.
-    resting_cursor: Option<RestingCursor>,
+    // The window does not get the cursor while the cursor is on a popup, so we keep the last
+    // place that the window or one of the popups got.
+    last_cursor_on_screen: Option<Pos2>,
+    shown: Option<ShownMenu>,
+}
+
+#[derive(Debug, Clone)]
+enum SubmenuState {
+    FollowsCurrentItem(Level),
+    ClosedByUser,
+}
+
+impl Default for SubmenuState {
+    fn default() -> Self {
+        Self::FollowsCurrentItem(Level::default())
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ShownMenu {
+    rect_on_screen: Rect,
+    cursor_since_opening: CursorSinceOpening,
+    submenu: Option<ShownSubmenu>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -114,11 +136,17 @@ impl OpenMenu {
         }
     }
 
-    /// The menu that a key opens in the place of this one, with `item` as its
-    /// current item.
-    pub fn with_current(item: usize) -> Self {
+    pub fn opened_by_control(ui: &Ui, control: &Interaction, lines: &[Line]) -> Self {
+        if control.is_pressed_or_clicked_with_mouse() {
+            Self::opened_by_button(ui, PointerButton::Primary, control.response.rect)
+        } else {
+            Self::opened_by_key(lines, End::First)
+        }
+    }
+
+    pub fn with_current(index: usize) -> Self {
         Self {
-            menu: Level::at(item),
+            menu: Level::with_current(index),
             ..Self::default()
         }
     }
@@ -127,40 +155,34 @@ impl OpenMenu {
     // release the button on an item of the new menu.
     pub fn opened_by_cursor(&self, ctx: &Context, title: Rect) -> Self {
         let mut press = self.press.clone();
-        press.move_opener(ctx, opener);
+        press.move_opener(ctx, title);
         Self {
             press,
             ..Self::default()
         }
     }
 
-    /// Tells this menu the place of the cursor. The menu opens in the place of
-    /// `last`, and the cursor can be on `last`.
+    // The new menu can open below a cursor that is on the popup of the last menu. Without
+    // that place, the new menu would take the first move of the user for the place of rest.
     pub const fn take_cursor_of(&mut self, last: &Self) {
-        self.cursor = last.cursor;
+        self.last_cursor_on_screen = last.last_cursor_on_screen;
     }
 
-    pub const fn current(&self) -> Option<usize> {
-        self.menu.current
+    pub fn current_index(&self) -> Option<usize> {
+        self.menu.current_index()
     }
 
-    /// Tells if the menu or its submenu covers `position` of the surface that
-    /// `ctx` draws.
     pub fn covers(&self, ctx: &Context, position: Pos2) -> bool {
-        let position = position + surface_origin(ctx);
-        self.places
-            .iter()
-            .flatten()
-            .any(|place| place.contains(position))
+        let position = position_on_screen(ctx, position);
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.covers(position))
     }
 
     pub fn show(&mut self, ui: &Ui, placement: Placement, lines: &[Line]) -> Outcome {
         let ctx = ui.ctx();
         let list = List::new(ctx, lines, 0.0);
         self.note_cursor(ctx);
-        self.resting_cursor
-            .get_or_insert(RestingCursor::at(self.cursor));
-        let mut outcome = Outcome::StaysOpen;
         let overlay = Overlay {
             id: placement.id,
             name: placement.probe_name,
@@ -169,61 +191,7 @@ impl OpenMenu {
             size: list.size(),
         };
         let shown = OverlayHost::show(ui, overlay, |ui| {
-            let rect = ui.max_rect();
-            self.note_cursor(ui.ctx());
-            self.apply_keys(ui, lines, &submenu_lines, &mut outcome);
-            self.apply_pointer(ui, &list, rect.min, &mut outcome);
-            paint_surface(ui.painter(), rect);
-            list.paint(ui, placement.id, rect.min, &mut self.menu, &self.press);
-
-            let last_submenu = self.last_submenu.take();
-            let Some(item) = self.item_with_shown_submenu(lines, last_submenu) else {
-                return;
-            };
-            // The first item of the submenu is at the height of its parent item.
-            let mut anchor = list.line_rect(rect.min, item).with_max_x(rect.right());
-            anchor.min.x = rect.left();
-            anchor.min.y -= style::appearance(ui.ctx()).length(Length::Space4);
-            let submenu_id = placement.id.with(("submenu", item));
-            let submenu = submenu_lines(item);
-            let submenu_list = List::new(ui.ctx(), &submenu, 0.0);
-            let menu_outcome = outcome;
-            let overlay = Overlay {
-                id: submenu_id,
-                name: "submenu",
-                kind: OverlayKind::Menu,
-                place: OverlayPlace::Beside {
-                    item: anchor,
-                    gap: 0.0,
-                },
-                size: submenu_list.size(),
-            };
-            let shown = OverlayHost::show(ui, overlay, |ui| {
-                let rect = ui.max_rect();
-                // If the submenu has its own surface, the keys arrive here, and
-                // they can change the menu, which is already drawn.
-                if self.apply_keys(ui, lines, &submenu_lines, &mut outcome) {
-                    ui.ctx().request_repaint();
-                }
-                let last = last_submenu.filter(|last| last.item == item);
-                let selected = self.apply_submenu_pointer(ui, &submenu_list, rect.min, item, last);
-                if let Some(index) = selected {
-                    outcome = Outcome::Selected(Choice {
-                        item,
-                        submenu_item: Some(index),
-                    });
-                }
-                paint_surface(ui.painter(), rect);
-                submenu_list.paint(ui, submenu_id, rect.min, &mut self.submenu, &self.press);
-            });
-            if shown.is_none() {
-                // The host can call the contents of a popup that closes. We then
-                // ignore the outcome of the submenu in this frame.
-                outcome = menu_outcome;
-                self.is_submenu_closed = true;
-                self.submenu = Level::default();
-                self.last_submenu = None;
-            }
+            self.show_contents(ui, placement.id, &list)
         });
         self.press.finish_frame(ctx);
         let Some(mut outcome) = shown else {
@@ -360,18 +328,65 @@ impl OpenMenu {
                     self.menu.move_to_without_key(parent_index);
                     ctx.request_repaint();
                 }
-                KeyInput::Press {
-                    key: Key::ArrowRight,
-                    ..
-                } => Some(Outcome::Next),
-                _ => match self.submenu.apply_key(input, &submenu_lines(item))? {
-                    LevelAction::Select(index) => Some(Outcome::Selected(Choice {
-                        item,
-                        submenu_item: Some(index),
-                    })),
-                    LevelAction::EnterSubmenu => None,
-                },
-            };
+                None
+            }
+            None => None,
+        };
+        paint_surface(ui.painter(), submenu);
+        submenu_list.show_lines(ui, id, submenu.min, level, &self.press);
+        let shown = ShownSubmenu {
+            parent_index,
+            rect_on_screen: rect_on_screen(ctx, submenu),
+            cursor_since_opening,
+            has_press_down: self.press.is_down_since_press_in(ui.layer_id()),
+        };
+        Some((shown, pointer_exit.or(key_exit)))
+    }
+
+    fn visible_submenu<'a>(
+        &self,
+        lines: &[Line<'a>],
+        last: Option<ShownSubmenu>,
+    ) -> Option<(usize, &'a [SubmenuEntry])> {
+        // The user can press the button in the submenu, drag out of it, and drag back. Thus
+        // the submenu stays open until the button goes up, also when the current item of the
+        // menu changes.
+        let held_open = last
+            .filter(|last| last.has_press_down)
+            .map(|last| last.parent_index);
+        let current = match self.submenu {
+            SubmenuState::FollowsCurrentItem(_) => self.menu.current_index(),
+            SubmenuState::ClosedByUser => None,
+        };
+        [held_open, current]
+            .into_iter()
+            .flatten()
+            .find_map(|index| {
+                let entries = item_of(lines, index)?.submenu_that_can_open()?;
+                Some((index, entries))
+            })
+    }
+
+    fn apply_keys(&mut self, keys: &[KeyInput], lines: &[Line]) -> Option<Exit> {
+        let mut exit = None;
+        for &input in keys {
+            exit = self.apply_key(input, lines).or(exit);
+        }
+        exit
+    }
+
+    fn apply_key(&mut self, input: KeyInput, lines: &[Line]) -> Option<Exit> {
+        let index_before = self.menu.current_index();
+        let submenu_entries = self
+            .menu
+            .current_item(lines)
+            .and_then(Item::submenu_that_can_open);
+        if let Some(parent_index) = index_before
+            && let Some(entries) = submenu_entries
+            && let SubmenuState::FollowsCurrentItem(submenu) = &mut self.submenu
+            && submenu.current_index().is_some()
+        {
+            return apply_key_in_submenu(submenu, input, parent_index, entries);
         }
 
         let action = match input {
@@ -408,7 +423,7 @@ impl OpenMenu {
         &mut self,
         ui: &Ui,
         list: &List,
-        resting_cursor: &mut RestingCursor,
+        cursor_since_opening: &mut CursorSinceOpening,
     ) -> Option<Exit> {
         let index_before = self.menu.current_index();
         let origin = ui.max_rect().min;
@@ -419,7 +434,7 @@ impl OpenMenu {
         match action? {
             PointerAction::MoveOnItem => {
                 // The cursor can come back from the submenu.
-                if let SubmenuState::Open(submenu) = &mut self.submenu {
+                if let SubmenuState::FollowsCurrentItem(submenu) = &mut self.submenu {
                     *submenu = Level::default();
                 }
                 None

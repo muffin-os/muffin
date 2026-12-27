@@ -1,6 +1,7 @@
 use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use egui::epaint::ClippedShape;
 use egui::viewport::ImmediateViewport;
 use egui::{
     Context, Event, Id, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Ui, ViewportBuilder,
@@ -20,9 +21,6 @@ const WINDOW_ORIGIN_PIXELS: Pos2 = pos2(100.0, 50.0);
 
 const SCREEN_WIDTH_PIXELS: f32 = 1280.0;
 
-/// A compositor that shows popups in a test on the host. It replaces the frame
-/// loop of `egui_muffin`. The host of the overlays uses it after
-/// [`TestWindow::with_popup_overlays`]. The screen has no edges.
 #[derive(Clone, Default)]
 pub(crate) struct TestCompositor {
     popups: Arc<Mutex<Vec<TestPopup>>>,
@@ -31,12 +29,10 @@ pub(crate) struct TestCompositor {
 pub(crate) struct TestPopup {
     pub(crate) id: Id,
     pub(crate) kind: PopupKind,
-    pub(crate) rect: Rect,
-    pub(crate) events: Vec<Event>,
-    /// The shapes of the last frame. Each position is in points from the top left
-    /// corner of the popup.
-    pub(crate) shapes: Vec<ClippedShape>,
-    pub(crate) is_shown: bool,
+    pub(crate) screen_rect_pixels: Rect,
+    pub(crate) events_in_pixels: Vec<Event>,
+    pub(crate) shapes_in_points: Vec<ClippedShape>,
+    is_shown: bool,
     is_closed_by_press_outside: bool,
 }
 
@@ -80,7 +76,11 @@ impl TestCompositor {
         compositor
     }
 
-    fn popups(&self) -> MutexGuard<'_, Vec<TestPopup>> {
+    pub(crate) fn use_for_overlays(&self, ctx: &Context) {
+        ctx.data_mut(|data| data.insert_temp(Id::NULL, self.clone()));
+    }
+
+    pub(crate) fn popups(&self) -> MutexGuard<'_, Vec<TestPopup>> {
         self.popups.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -118,8 +118,9 @@ impl TestCompositor {
                 None => popups.push(TestPopup {
                     id,
                     kind,
-                    rect,
-                    events: Vec::new(),
+                    screen_rect_pixels,
+                    events_in_pixels: Vec::new(),
+                    shapes_in_points: Vec::new(),
                     is_shown: true,
                     is_closed_by_press_outside: false,
                 }),
@@ -171,10 +172,9 @@ impl TestCompositor {
             .unwrap()
             .take_input(viewport.ids, parent_time_secs);
         let mut output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
-        let mut popups = self.popups();
-        let popup = popups.iter_mut().find(|popup| popup.id == id.0).unwrap();
-        popup.shapes_in_points = mem::take(&mut output.shapes);
+        let shapes = mem::take(&mut output.shapes);
         output.drop_without_applying_deltas();
+        popup_mut(&mut self.popups(), id).unwrap().shapes_in_points = shapes;
     }
 }
 

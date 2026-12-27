@@ -1,21 +1,9 @@
-//! The menus of `docs/design/components/menu.md`: the context menu
-//! of an element and the menu below a control.
-//!
-//! A [`Command`] is the smallest part of the model. An item of a [`Menu`] is a
-//! command, or it opens a [`Submenu`]. Each item of a submenu is a command. Each
-//! function that shows a menu gives the [`CommandId`] of the command that the
-//! user starts.
-//!
-//! # The keyboard
-//!
-//! In an open menu, `Up` and `Down` move the current item and stop at the two
-//! ends. `Right` goes into the submenu of the current item, and `Left` goes back.
-//! `Enter` and `Space` start the current command when the key goes up. A move of
-//! the current item while the key is down cancels the command.
+//! The menus of `docs/design/components/menu.md`.
 
 mod context;
 pub mod list;
 mod open_menu;
+mod row;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +13,7 @@ pub use context::{MenuOutput, context_menu, menu_below};
 use egui::{Color32, Context, Painter, Pos2, Rect, Vec2};
 use list::{Item, ItemKind, Line};
 use muffin_settings::Shortcut;
+pub use row::{MenuRow, MenuRowOutput};
 
 use crate::audit::{
     self, Availability, ControlName, ControlRecord, MenuEntry, MenuOutline, Record,
