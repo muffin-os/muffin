@@ -51,6 +51,7 @@ pub struct Window {
     frame: WindowFrame,
     surface: ClientSurface,
     heartbeat: Heartbeat,
+    is_abandoned: bool,
 }
 
 impl Window {
@@ -87,6 +88,7 @@ impl Window {
             frame,
             surface,
             heartbeat: Heartbeat::new(Instant::now()),
+            is_abandoned: false,
         })
     }
 
@@ -154,6 +156,18 @@ impl Window {
 
     pub fn print_changed_places(&mut self) {
         self.frame.print_changed_places(&self.data.app_id);
+    }
+
+    pub fn is_unresponsive(&self) -> bool {
+        self.heartbeat.is_unresponsive()
+    }
+
+    pub fn abandon(&mut self) {
+        self.is_abandoned = true;
+    }
+
+    pub fn is_abandoned(&self) -> bool {
+        self.is_abandoned
     }
 
     pub fn title(&self) -> &str {

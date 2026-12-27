@@ -6,13 +6,13 @@ use compositor_frame::{FramePainter, FrameSizes};
 use compositor_scene::Screen;
 use compositor_scene::stack::{Layer, Opacity, Rank, SurfaceStack};
 use compositor_seat::FramePart;
-use compositor_wm::Config;
+use compositor_wm::{ActiveCloseButton, Config};
 use gfx::api::Rect;
 use muffin_ui::states::State;
 use muffin_ui::{format, probe, tooltip};
 
-use super::Clients;
-use super::surface::ClientSurface;
+use super::surface::{ClientSurface, add_hidden_picture, texture_size};
+use super::{Client, ClientId, Clients};
 use crate::gfx_error;
 
 pub struct WindowFrame {
@@ -222,7 +222,6 @@ pub struct Decorations {
     sizes: FrameSizes,
     tooltip: CloseTooltip<ClientId>,
     shown_tooltip: Option<ShownTooltip>,
-    /// The dragged window gets this place after the release.
     drop_outline: Option<Rect>,
     is_printing_places: bool,
 }
@@ -285,7 +284,7 @@ impl Decorations {
         if self.is_printing_places
             && let Some(outline) = outline
         {
-            print_place(format_args!("drop-outline"), outline);
+            print_place("drop-outline", outline);
         }
     }
 
@@ -349,6 +348,15 @@ impl Decorations {
         }
         Ok(())
     }
+
+    pub fn set_drop_outline(&mut self, outline: Option<Rect>) {
+        self.drop_outline = outline;
+        if self.is_printing_places
+            && let Some(outline) = outline
+        {
+            print_place(format_args!("drop-outline"), outline);
+        }
+    }
 }
 
 fn tooltip_delay(config: &Config) -> Duration {
@@ -364,6 +372,14 @@ impl Clients {
             .seat
             .keyboard_surface()
             .map(|surface| self.popups.root(surface));
+        // The window management gets no position of the pointer while a button is down whose
+        // press it does not have. Thus the pointer can be away from the close button.
+        let pointer = self.seat.pointer().position();
+        let active_button = self.windows.active_close_button().filter(|button| {
+            window_of(&self.clients, button.window.into())
+                .and_then(|window| window.frame().part_at(pointer))
+                == Some(FramePart::CloseButton)
+        });
         for (&id, client) in &mut self.clients {
             let Some(window) = client.window_mut() else {
                 continue;
@@ -373,10 +389,26 @@ impl Clients {
             }
             let look = Look {
                 has_focus: focused == Some(id),
-                close_button: State::Default,
+                close_button: close_button_state(active_button, id),
             };
             self.decorations.draw_window_frame(window, look, screen)?;
         }
-        Ok(())
+        self.draw_drop_outline(screen)
+    }
+
+    fn draw_drop_outline(&self, screen: &mut Screen) -> io::Result<()> {
+        let scene = screen.scene_mut();
+        match self.frames.drop_outline {
+            Some(place) => {
+                let config = self.windows.config();
+                scene
+                    .show_drop_outline(place, config.window_border_px(), config.drop_outline_argb())
+                    .map_err(gfx_error)
+            }
+            None => {
+                scene.hide_drop_outline();
+                Ok(())
+            }
+        }
     }
 }

@@ -1,13 +1,14 @@
 use std::mem;
+use std::time::{Duration, Instant};
 
 use compositor_protocol::layer::LayerRole;
 use compositor_protocol::seat::CursorShape;
-use compositor_seat::{PressedKey, WindowManagement};
+use compositor_seat::{FramePart, PressedKey, WindowManagement};
 use gfx::api::Rect;
-use muffin_settings::{Action, Key, NamedKey, WorkspaceNumber};
-use muffin_wm::controller::{self, Controller, Effect, NewWindow, Screen, Snapshot};
-use muffin_wm::layout::{self, LayoutError, Point, WindowId};
-use muffin_wm::workspace::DisplayId;
+use muffin_settings::{Action, WorkspaceNumber};
+use muffin_wm::controller::{self, Controller, Effect, Screen};
+use muffin_wm::layout::{self, Point, WindowId};
+use muffin_wm::workspace::{DisplayId, NewWindow, Snapshot};
 
 use crate::{Config, keys};
 
@@ -24,46 +25,60 @@ const MAX_STILL_PRESS_DISTANCE_UNSCALED_PX: f32 = 6.0;
 /// The two presses of a double press have this distance at most. egui has the same distance.
 const MAX_PRESS_DISTANCE_PX: f32 = 6.0;
 
-/// This is what is below the pointer.
+// egui finds a double press in a window with the same time and the same distance. The user must
+// not feel a difference between a title bar and the content of a window.
+const MAX_DOUBLE_PRESS_INTERVAL: Duration = Duration::from_millis(300);
+// A hand that is not calm moves the pointer a little during a press. This must not start a drag.
+const MAX_STILL_PRESS_DISTANCE_UNSCALED_PX: f32 = 6.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerPlace {
-    /// The pointer is on the content of a window.
-    Window,
+    WindowContent,
     Frame(WindowId, FramePart),
     Desktop,
-    /// The pointer is not for the window management. For example, it is on the menu bar.
-    Elsewhere,
-    /// A menu or a surface with the keyboard mode `Exclusive` is open, for example the
-    /// launcher. The pointer can also be on it. Outside a drag, the window management ignores
-    /// the position of the pointer.
-    BesideOverlay,
+    OtherSurface,
+    /// A menu or a surface with the keyboard mode `Exclusive` is open. Outside a drag, the
+    /// pointer then has no effect on the windows.
+    BlockedByOverlay,
 }
 
-/// The close button of `window` is at the last recorded place of the pointer.
+impl PointerPlace {
+    fn is_for_windows(self) -> bool {
+        match self {
+            Self::WindowContent | Self::Frame(..) | Self::Desktop => true,
+            Self::OtherSurface | Self::BlockedByOverlay => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RecordedPointer {
+    point: Point,
+    place: PointerPlace,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveCloseButton {
     pub window: WindowId,
-    /// The left button went down on the close button and is still down.
     pub is_pressed: bool,
 }
 
-/// The left button is down, and the window management has the press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hold {
-    /// The controller has the drag of a gap or of a window.
-    Drag,
-    /// The drag of `window` starts when the pointer is far from `start`.
-    TitleBar {
-        window: WindowId,
-        start: Point,
-    },
-    CloseButton {
-        window: WindowId,
-    },
+    TitleBar(TitleBarPress),
+    CloseButton { window: WindowId },
 }
 
-/// This press can be the first one of a double press.
-#[derive(Debug, Clone, Copy)]
+impl Hold {
+    fn window(self) -> WindowId {
+        match self {
+            Self::TitleBar(press) => press.window,
+            Self::CloseButton { window } => window,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TitleBarPress {
     window: WindowId,
     point: Point,
@@ -95,14 +110,11 @@ pub enum ShortcutUse {
 pub struct WindowManager {
     config: Config,
     controller: Controller,
-    screen: Screen,
-    /// This shape has priority over the shape that a client asks for.
-    cursor: Option<CursorShape>,
-    /// This is the pointer of the last [`WindowManager::track_pointer`] outside a drag. It
-    /// is `None` after a drag, because the pointer moved.
-    pointer: Option<(Point, PointerPlace)>,
-    /// The user holds the left button after the press that started the drag of a gap.
-    is_dragging: bool,
+    // We ignore a report of the pointer that agrees with the record. When the record can be
+    // wrong, we remove it, so that we obey the next report.
+    pointer: Option<RecordedPointer>,
+    hold: Option<Hold>,
+    last_title_bar_press: Option<TitleBarPress>,
     effects: Vec<Effect>,
     used_shortcut: Option<ShortcutUse>,
 }
@@ -118,7 +130,8 @@ impl WindowManager {
             controller: Controller::new(DISPLAY, screen, config.window_settings()),
             config,
             pointer: None,
-            is_dragging: false,
+            hold: None,
+            last_title_bar_press: None,
             effects: Vec::new(),
             used_shortcut: None,
         }
@@ -148,36 +161,26 @@ impl WindowManager {
         self.controller.cursor_override().map(protocol_shape)
     }
 
-    /// Returns `true` while the window management has a press of the left button, for example
-    /// on a gap or on a title bar. It then needs each position of the pointer.
+    /// While this is `true`, the window management needs each position of the pointer.
     #[must_use]
     pub fn holds_pointer(&self) -> bool {
-        self.hold.is_some()
+        self.hold.is_some() || self.controller.is_dragging()
     }
 
-    /// Returns the close button at the last recorded place of the pointer, if it shows the
-    /// hover state or the pressed state.
+    /// Returns the close button that shows the hover state or the pressed state.
     #[must_use]
     pub fn active_close_button(&self) -> Option<ActiveCloseButton> {
-        let window = self.window_of_close_button()?;
-        match self.hold {
-            None => Some(ActiveCloseButton {
-                window,
-                is_pressed: false,
-            }),
-            Some(Hold::CloseButton { window: pressed }) if pressed == window => {
-                Some(ActiveCloseButton {
-                    window,
-                    is_pressed: true,
-                })
-            }
-            Some(_) => None,
-        }
+        let window = self.window_of_hovered_close_button()?;
+        let is_pressed = match self.hold {
+            None => false,
+            Some(Hold::CloseButton { window: pressed }) if pressed == window => true,
+            Some(_) => return None,
+        };
+        Some(ActiveCloseButton { window, is_pressed })
     }
 
-    /// Returns the window whose close button is at the last recorded place of the pointer.
-    fn window_of_close_button(&self) -> Option<WindowId> {
-        match self.pointer?.1 {
+    fn window_of_hovered_close_button(&self) -> Option<WindowId> {
+        match self.pointer?.place {
             PointerPlace::Frame(window, FramePart::CloseButton) => Some(window),
             _ => None,
         }
@@ -259,33 +262,93 @@ impl WindowManager {
         self.receive_effects(effects);
     }
 
-    /// Takes the position of the pointer and what is below it. `has_moved` tells that this
-    /// call comes from a movement of the pointer. Each other call comes after a change of
-    /// the surfaces, a key, a button, or the wheel, and it gives the focus to no window.
-    pub fn track_pointer(&mut self, (x, y): (u32, u32), place: PointerPlace, has_moved: bool) {
-        let point = Point { x, y };
-        if self.is_dragging {
-            if has_moved {
-                let effects = self.controller.move_pointer(point);
-                self.add(effects);
-            }
-            return;
-        }
-        if self.pointer == Some((point, place)) {
-            return;
-        }
-        self.pointer = Some((point, place));
-        let effects = match place {
-            // `move_pointer` would give the focus to the window.
-            PointerPlace::Window
-                if self.config.focus_mode() == FocusMode::Pointer && !has_moved =>
-            {
-                self.controller.leave_pointer()
-            }
-            PointerPlace::Window | PointerPlace::Desktop => self.controller.move_pointer(point),
-            PointerPlace::Elsewhere => self.controller.leave_pointer(),
+    /// `has_moved` is `true` for a movement of the pointer. Each other call comes because the
+    /// thing below the pointer can be a different one, and it gives the focus to no window.
+    pub fn track_pointer(&mut self, position: (u32, u32), place: PointerPlace, has_moved: bool) {
+        let pointer = RecordedPointer {
+            point: wm_point(position),
+            place,
         };
-        self.add(effects);
+        if self.controller.is_dragging() {
+            if has_moved {
+                let effects = self.controller.move_pointer(pointer.point);
+                self.receive_effects(effects);
+            }
+            return;
+        }
+        let is_blocked = place == PointerPlace::BlockedByOverlay;
+        match self.hold {
+            None => self.record_pointer(pointer, has_moved),
+            Some(Hold::TitleBar(press)) => {
+                if is_blocked {
+                    self.end_title_bar_press(press);
+                } else if has_moved && !press.is_still_at(pointer.point, self.config.scale()) {
+                    self.hold = None;
+                    self.pointer = None;
+                    let effects = self.controller.drag_window(press.window, pointer.point);
+                    self.receive_effects(effects.expect("the hold ends when the window closes"));
+                }
+            }
+            Some(Hold::CloseButton { .. }) => {
+                if is_blocked {
+                    self.hold = None;
+                    self.pointer = None;
+                } else {
+                    self.pointer = Some(pointer);
+                }
+            }
+        }
+    }
+
+    fn record_pointer(&mut self, pointer: RecordedPointer, has_moved: bool) {
+        if self.pointer == Some(pointer) {
+            return;
+        }
+        self.pointer = Some(pointer);
+        let RecordedPointer { point, place } = pointer;
+        let effects = if !place.is_for_windows() {
+            self.controller.leave_pointer()
+        } else if has_moved || place == PointerPlace::Desktop {
+            self.controller.move_pointer(point)
+        } else {
+            // `Controller::move_pointer` can give the focus to the window below the pointer.
+            self.controller.rest_pointer(point)
+        };
+        self.receive_effects(effects);
+    }
+
+    fn press_title_bar(&mut self, press: TitleBarPress) {
+        let is_double_press = self
+            .last_title_bar_press
+            .take()
+            .is_some_and(|last| press.is_double_press_after(last, self.config.scale()));
+        if is_double_press {
+            let effects = self.controller.double_press_title_bar(press.window);
+            self.receive_effects(effects.expect("the user pressed an open window"));
+            self.pointer = None;
+        } else {
+            self.hold = Some(Hold::TitleBar(press));
+        }
+    }
+
+    fn end_title_bar_press(&mut self, press: TitleBarPress) {
+        self.hold = None;
+        self.last_title_bar_press = Some(press);
+        self.pointer = None;
+    }
+
+    fn forget_press(&mut self, window: WindowId) {
+        self.hold.take_if(|hold| match *hold {
+            // `WindowManager::add` ends this hold when the controller ends the drag.
+            Hold::Drag => false,
+            Hold::TitleBar(TitleBarPress { window: held, .. })
+            | Hold::CloseButton { window: held } => held == window,
+        });
+        self.last_title_bar_press
+            .take_if(|press| press.window == window);
+        self.pointer.take_if(
+            |pointer| matches!(pointer.place, PointerPlace::Frame(below, _) if below == window),
+        );
     }
 
     pub fn end_size_change(&mut self) {
@@ -354,25 +417,47 @@ impl<Id: Into<WindowId>> WindowManagement<Id> for WindowManager {
             .expect("the user pressed an open window");
     }
 
-    fn start_drag(&mut self, (x, y): (u32, u32)) -> bool {
-        if !matches!(
-            self.pointer,
-            Some((_, PointerPlace::Window | PointerPlace::Desktop))
-        ) {
-            return false;
+    fn press_left_button_on_frame(&mut self, window: Id, part: FramePart, position: (u32, u32)) {
+        let window = window.into();
+        match part {
+            FramePart::TitleBar => self.press_title_bar(TitleBarPress {
+                window,
+                point: wm_point(position),
+                time: Instant::now(),
+            }),
+            FramePart::CloseButton => self.hold = Some(Hold::CloseButton { window }),
+            FramePart::Border | FramePart::EmptyContent => {}
         }
-        let effects = self.controller.press_gap(Point { x, y });
-        self.is_dragging = effects.is_some();
-        self.add(effects.unwrap_or_default());
-        self.is_dragging
     }
 
-    fn end_drag(&mut self) {
-        if mem::take(&mut self.is_dragging) {
-            let effects = self.controller.release_pointer();
-            self.add(effects);
-            // The pointer moved during the drag.
-            self.pointer = None;
+    fn try_start_drag(&mut self, position: (u32, u32)) -> bool {
+        if !self
+            .pointer
+            .is_some_and(|pointer| pointer.place.is_for_windows())
+        {
+            return false;
+        }
+        let Some(effects) = self.controller.press_gap(wm_point(position)) else {
+            return false;
+        };
+        self.pointer = None;
+        self.receive_effects(effects);
+        true
+    }
+
+    fn release_left_button(&mut self) {
+        match self.hold.take() {
+            None => {
+                let effects = self.controller.release_pointer();
+                self.receive_effects(effects);
+            }
+            Some(Hold::TitleBar(press)) => self.end_title_bar_press(press),
+            Some(Hold::CloseButton { window })
+                if self.window_of_hovered_close_button() == Some(window) =>
+            {
+                self.effects.push(Effect::RequestClose(window));
+            }
+            Some(Hold::CloseButton { .. }) => {}
         }
     }
 }
@@ -453,6 +538,7 @@ mod tests {
         windows: WindowManager,
         places: BTreeMap<u64, Rect>,
         focused: Option<u64>,
+        outline: Option<Rect>,
     }
 
     impl Desk {
@@ -461,6 +547,7 @@ mod tests {
                 windows: WindowManager::new(SCREEN, SCREEN, config),
                 places: BTreeMap::new(),
                 focused: None,
+                outline: None,
             };
             for id in 1..=count {
                 desk.open(id, OpenedBy::User);
@@ -488,6 +575,7 @@ mod tests {
                         self.places.insert(tile.window.0, screen_rect(tile.bounds));
                     }
                     Effect::Focus(window) => self.focused = window.map(|window| window.0),
+                    Effect::DropOutline(outline) => self.outline = outline.map(screen_rect),
                     _ => {}
                 }
             }
@@ -502,8 +590,28 @@ mod tests {
             WindowManagement::<WindowId>::try_start_drag(&mut self.windows, position)
         }
 
-        fn end_drag(&mut self) {
-            WindowManagement::<WindowId>::end_drag(&mut self.windows);
+        fn release(&mut self) {
+            WindowManagement::<WindowId>::release_left_button(&mut self.windows);
+        }
+
+        fn press_title_bar(&mut self, window: u64, position: (u32, u32), time: Instant) {
+            self.windows.press_title_bar(TitleBarPress {
+                window: WindowId(window),
+                point: wm_point(position),
+                time,
+            });
+            self.apply_effects();
+        }
+
+        fn press_left_button_on_frame(
+            &mut self,
+            window: u64,
+            part: FramePart,
+            position: (u32, u32),
+        ) {
+            let window = WindowId(window);
+            self.windows
+                .press_left_button_on_frame(window, part, position);
         }
 
         fn press_with_super(&mut self, key: PressedKey) {
@@ -590,6 +698,228 @@ mod tests {
         let mut desk = Desk::with_windows(2, Config::default());
         desk.move_pointer((301, 300), window);
         assert_eq!(desk.focused, Some(2));
+    }
+
+    #[test]
+    fn a_drag_that_ends_on_a_border_keeps_the_shape_of_the_gap_and_the_focus() {
+        for settings in ["", "window.focus: pointer\n"] {
+            let mut desk = Desk::with_windows(2, load("border", settings, ""));
+            let border = PointerPlace::Frame(WindowId(1), FramePart::Border);
+            desk.windows.track_pointer((637, 300), border, false);
+            assert!(desk.try_start_drag((637, 300)));
+            desk.move_pointer((537, 300), border);
+            desk.release();
+            desk.windows.track_pointer((537, 300), border, false);
+            desk.apply_effects();
+            assert_eq!(
+                desk.windows.cursor_override(),
+                Some(CursorShape::ResizeHorizontal)
+            );
+            assert_eq!(desk.focused, Some(2));
+        }
+    }
+
+    const TITLE_BAR: PointerPlace = PointerPlace::Frame(WindowId(1), FramePart::TitleBar);
+
+    #[test]
+    fn a_drag_of_the_title_bar_starts_after_the_pointer_moved_and_moves_the_window() {
+        let mut desk = Desk::with_windows(3, Config::default());
+        desk.press_left_button_on_frame(1, FramePart::TitleBar, (100, 20));
+        assert!(desk.windows.holds_pointer());
+        assert_eq!(desk.windows.cursor_override(), None);
+        desk.move_pointer((106, 20), TITLE_BAR);
+        assert_eq!(
+            desk.windows.cursor_override(),
+            None,
+            "the movement is too small for a drag"
+        );
+        desk.move_pointer((107, 20), TITLE_BAR);
+        assert_eq!(
+            desk.windows.cursor_override(),
+            Some(CursorShape::NotAllowed),
+            "the window cannot go to its own place"
+        );
+        assert_eq!(desk.outline, None);
+
+        let window_3 = desk.places[&3];
+        assert_eq!(window_3, rect(642, 402, 634, 394));
+        desk.move_pointer((700, 600), PointerPlace::WindowContent);
+        assert_eq!(desk.windows.cursor_override(), Some(CursorShape::Move));
+        let outline = desk.outline.expect("the drag shows the new place");
+        desk.release();
+        desk.apply_effects();
+        assert_eq!(desk.outline, None);
+        assert_eq!(desk.places[&1], outline);
+        assert_eq!(desk.focused, Some(1));
+        assert!(!desk.windows.holds_pointer());
+    }
+
+    #[test]
+    fn the_distance_that_starts_a_drag_obeys_the_scale() {
+        let config = load("drag", "scale: 200\n", "");
+        let mut desk = Desk::with_windows(2, config);
+        desk.press_left_button_on_frame(1, FramePart::TitleBar, (100, 20));
+        desk.move_pointer((112, 20), TITLE_BAR);
+        assert_eq!(desk.windows.cursor_override(), None);
+        desk.move_pointer((113, 20), TITLE_BAR);
+        assert_eq!(
+            desk.windows.cursor_override(),
+            Some(CursorShape::NotAllowed)
+        );
+    }
+
+    #[test]
+    fn a_double_press_on_the_title_bar_fills_the_workspace_and_a_second_one_ends_it() {
+        let mut desk = Desk::with_windows(2, Config::default());
+        let place = desk.places[&1];
+        let full = rect(4, 4, 1272, 792);
+        let start = Instant::now();
+        let after = |time_ms| start + Duration::from_millis(time_ms);
+        let press = |desk: &mut Desk, position, time_ms| {
+            desk.press_title_bar(1, position, after(time_ms));
+            desk.release();
+        };
+        press(&mut desk, (100, 20), 0);
+        assert_eq!(desk.places[&1], place);
+        press(&mut desk, (104, 20), 300);
+        assert_eq!(desk.places[&1], full);
+        press(&mut desk, (104, 20), 400);
+        assert_eq!(desk.places[&1], full, "the third press starts a new pair");
+        press(&mut desk, (104, 20), 500);
+        assert_eq!(desk.places[&1], place);
+
+        press(&mut desk, (100, 20), 1000);
+        press(&mut desk, (100, 20), 1301);
+        assert_eq!(desk.places[&1], place, "the second press is too late");
+        press(&mut desk, (107, 20), 1400);
+        assert_eq!(desk.places[&1], place, "the second press is too far away");
+        desk.press_title_bar(2, (107, 20), after(1500));
+        assert_eq!(desk.places[&1], place, "the presses are on two windows");
+        assert_eq!(desk.places[&2], rect(642, 4, 634, 792));
+    }
+
+    #[test]
+    fn a_press_that_starts_a_drag_is_not_the_first_one_of_a_double_press() {
+        let mut desk = Desk::with_windows(2, Config::default());
+        let place = desk.places[&1];
+        let start = Instant::now();
+        desk.press_title_bar(1, (100, 20), start);
+        desk.move_pointer((120, 20), TITLE_BAR);
+        desk.move_pointer((100, 20), TITLE_BAR);
+        desk.release();
+        desk.press_title_bar(1, (100, 20), start + Duration::from_millis(200));
+        assert_eq!(desk.places[&1], place);
+    }
+
+    #[test]
+    fn a_release_on_the_pressed_close_button_asks_the_window_to_close() {
+        let close = PointerPlace::Frame(WindowId(1), FramePart::CloseButton);
+        let active = |is_pressed| {
+            Some(ActiveCloseButton {
+                window: WindowId(1),
+                is_pressed,
+            })
+        };
+        let request = [Effect::RequestClose(WindowId(1))];
+        for (release_place, effects) in [(close, &request[..]), (TITLE_BAR, &[])] {
+            let mut desk = Desk::with_windows(2, Config::default());
+            desk.move_pointer((620, 20), close);
+            assert_eq!(desk.windows.active_close_button(), active(false));
+            desk.press_left_button_on_frame(1, FramePart::CloseButton, (620, 20));
+            assert!(desk.windows.holds_pointer());
+            assert_eq!(desk.windows.active_close_button(), active(true));
+
+            desk.move_pointer((620, 1), PointerPlace::OtherSurface);
+            assert_eq!(desk.windows.active_close_button(), None);
+            desk.move_pointer((620, 20), close);
+            assert_eq!(desk.windows.active_close_button(), active(true));
+
+            desk.move_pointer((600, 20), release_place);
+            desk.release();
+            assert_eq!(desk.windows.take_effects(), effects);
+        }
+    }
+
+    #[test]
+    fn an_overlay_takes_the_press_from_the_frame() {
+        let close = PointerPlace::Frame(WindowId(1), FramePart::CloseButton);
+        for (part, place) in [
+            (FramePart::CloseButton, close),
+            (FramePart::TitleBar, TITLE_BAR),
+        ] {
+            let mut desk = Desk::with_windows(2, Config::default());
+            desk.move_pointer((620, 20), place);
+            desk.press_left_button_on_frame(1, part, (620, 20));
+            desk.windows
+                .track_pointer((620, 20), PointerPlace::BlockedByOverlay, false);
+            assert!(!desk.windows.holds_pointer());
+            assert_eq!(desk.windows.active_close_button(), None);
+            desk.release();
+            assert_eq!(desk.windows.take_effects(), []);
+        }
+    }
+
+    #[test]
+    fn the_press_on_a_frame_ends_when_its_window_leaves_the_screen() {
+        let close = PointerPlace::Frame(WindowId(1), FramePart::CloseButton);
+        let leave: [fn(&mut Desk); 2] = [
+            |desk| desk.windows.close_window(WindowId(1)).unwrap(),
+            |desk| {
+                let number = WorkspaceNumber::new(2).unwrap();
+                desk.windows.go_to_workspace(number);
+            },
+        ];
+        for leave in leave {
+            for (part, place) in [
+                (FramePart::CloseButton, close),
+                (FramePart::TitleBar, TITLE_BAR),
+            ] {
+                let mut desk = Desk::with_windows(2, Config::default());
+                desk.move_pointer((620, 20), place);
+                desk.press_left_button_on_frame(1, part, (620, 20));
+                leave(&mut desk);
+                desk.apply_effects();
+                assert!(!desk.windows.holds_pointer());
+                assert_eq!(desk.windows.active_close_button(), None);
+                desk.release();
+                assert_eq!(desk.windows.take_effects(), []);
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_on_a_border_or_on_an_empty_content_holds_nothing() {
+        for part in [FramePart::Border, FramePart::EmptyContent] {
+            let mut desk = Desk::with_windows(2, Config::default());
+            desk.press_left_button_on_frame(1, part, (300, 300));
+            assert!(!desk.windows.holds_pointer());
+        }
+    }
+
+    #[test]
+    fn a_window_id_without_an_open_window_gives_an_error_and_no_effect() {
+        let mut desk = Desk::with_windows(1, Config::default());
+        let windows = &mut desk.windows;
+        let absent = WindowId(2);
+        let unknown = Err(LayoutError::UnknownWindow(absent));
+        assert_eq!(windows.close_window(absent), unknown);
+        assert_eq!(windows.focus_window(absent), unknown);
+        assert_eq!(windows.set_title(absent, String::new()), unknown);
+        assert_eq!(windows.set_full_screen(absent, true), unknown);
+
+        let open_again = NewWindow {
+            id: WindowId(1),
+            description: WindowDescription {
+                application: ApplicationId("1".to_owned()),
+                title: String::new(),
+            },
+            opened_by: OpenedBy::User,
+        };
+        assert_eq!(
+            windows.open_window(open_again),
+            Err(LayoutError::DuplicateWindow(WindowId(1)))
+        );
+        assert!(!windows.has_effects());
     }
 
     #[test]

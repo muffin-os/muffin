@@ -178,7 +178,7 @@ impl Surfaces for ClientSurfaces<'_> {
         }
     }
 
-    fn origin_on_screen(&self, id: ClientId) -> (u32, u32) {
+    fn origin(&self, id: ClientId) -> (u32, u32) {
         self.clients[&id]
             .surface()
             .expect("the seat knows only a client with a surface")
@@ -640,10 +640,8 @@ impl Clients {
 
     fn pointer_place(&self, screen: &Screen) -> PointerPlace {
         let pointer = self.seat.pointer();
-        let surfaces = self.surfaces(screen);
-        if surfaces.popup_with_keyboard().is_some()
-            || surfaces.visible_layer_with_exclusive_keyboard().is_some()
-        {
+        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
+        if surfaces.popup_keyboard().is_some() || surfaces.exclusive_keyboard().is_some() {
             return PointerPlace::BlockedByOverlay;
         }
         match surfaces.at(pointer.position()) {
@@ -651,10 +649,7 @@ impl Clients {
                 PointerPlace::WindowContent
             }
             Some(PointerTarget::Surface(id))
-                if self
-                    .layers
-                    .options(id)
-                    .is_some_and(|options| options.layer == Layer::Background) =>
+                if self.layers.options(id).layer == Layer::Background =>
             {
                 PointerPlace::Desktop
             }

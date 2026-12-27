@@ -170,8 +170,9 @@ pub struct FocusWindowRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusWindowResponse {}
 
-/// Sends [`CloseRequestedEvent`](crate::window::CloseRequestedEvent) to the client of the
-/// window. The window can stay open.
+/// Sends [`CloseRequestedEvent`](crate::window::CloseRequestedEvent) to the client of the window,
+/// so the window can stay open. [`PingEvent`](crate::window::PingEvent) tells what happens when the
+/// client does not answer.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloseWindowRequest {
     pub window: WindowId,

@@ -3,4 +3,4 @@ mod keys;
 mod manager;
 
 pub use config::Config;
-pub use manager::{PointerPlace, ShortcutUse, WindowManager, screen_rect};
+pub use manager::{ActiveCloseButton, PointerPlace, ShortcutUse, WindowManager, screen_rect};

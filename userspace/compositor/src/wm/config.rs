@@ -71,11 +71,14 @@ impl Config {
         self.appearance.times().fade
     }
 
-    /// Returns the color of the outline that shows the place for a dragged window, as an
-    /// opaque `0xAARRGGBB` pixel.
     #[must_use]
-    pub fn drop_outline_color(&self) -> u32 {
-        self.color(Role::AccentBorder)
+    pub fn tooltip_delay(&self) -> Duration {
+        self.appearance.times().tooltip_delay
+    }
+
+    #[must_use]
+    pub fn drop_outline_argb(&self) -> u32 {
+        self.argb(Role::AccentBorder)
     }
 
     #[must_use]

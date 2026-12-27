@@ -35,9 +35,8 @@ pub trait Surfaces {
 
     fn at(&self, screen_position: (u32, u32)) -> Option<PointerTarget<Self::Id>>;
 
-    /// Returns the position of the top-left corner of a surface. The seat asks only
-    /// for a surface that [`Surfaces::at`] returned and that is not closed.
-    fn origin(&self, surface: Self::Id) -> (u32, u32);
+    /// The seat asks only for a surface that has or gets the pointer, and that is not closed.
+    fn origin_on_screen(&self, surface: Self::Id) -> (u32, u32);
 
     fn is_window(&self, surface: Self::Id) -> bool;
 
@@ -70,20 +69,16 @@ pub trait WindowManagement<Id> {
     /// surface gets the key.
     fn try_use_key(&mut self, key: PressedKey) -> bool;
 
-    /// The user pressed a button in `window` or on its frame. The seat gives the focus to
-    /// the window before the press, so the window management must select the same window.
+    /// The seat gives the focus to `window` itself, so that the window has the keyboard before
+    /// it gets the press. The window management must select the same window.
     fn press_window(&mut self, window: Id);
 
-    /// The user pressed the left button at `position` on this part of the frame of `window`.
-    /// The call comes after [`WindowManagement::press_window`]. No surface gets the press,
-    /// and no surface has the pointer until the release.
-    fn press_frame(&mut self, window: Id, part: FramePart, position: (u32, u32));
+    fn press_left_button_on_frame(&mut self, window: Id, part: FramePart, position: (u32, u32));
 
     /// Takes a press of the left button. When the result is `true`, no surface has the pointer
     /// until the release.
     fn try_start_drag(&mut self, position: (u32, u32)) -> bool;
 
-    /// The user released the left button. This ends a drag and a press on a frame.
     fn release_left_button(&mut self);
 }
 
@@ -249,7 +244,7 @@ impl<Id: Copy + Eq> Seat<Id> {
                         state: ButtonState::Released,
                     }) => {
                         if button == MouseButton::Left {
-                            windows.end_drag();
+                            windows.release_left_button();
                         }
                         self.release_button(button, surfaces, &mut events);
                     }
@@ -404,11 +399,6 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.pointer_focus = None;
     }
 
-    /// Returns the surfaces that this press closes or hides. No surface gets such a press
-    /// or its release. The same is true for a press that starts a drag of the window
-    /// management, and for a press on the frame of a window. The pointer stays with the
-    /// surface that has the press of an earlier button. Without an earlier button, no surface
-    /// gets the pointer until the release.
     fn press_button(
         &mut self,
         button: MouseButton,
@@ -448,18 +438,24 @@ impl<Id: Copy + Eq> Seat<Id> {
             }
             Some(PointerTarget::Surface(_)) | None => {}
         }
-        // The window gets the keyboard before the press.
-        if let Some(window) = pressed.filter(|&surface| surfaces.is_window(surface)) {
-            self.focused_window = Some(window);
-            self.activated_layers.clear();
-            self.update_keyboard_focus(surfaces, events);
-            windows.press_window(window);
-        }
-        if pressed.is_some() {
-            self.held_buttons.push(button);
+        if let Some(focus) = &mut self.pointer_focus {
+            focus.pressed_buttons.push(button);
         }
         self.send_button(button, ButtonState::Pressed, events);
         Dismissed::NONE
+    }
+
+    fn press_window(
+        &mut self,
+        window: Id,
+        surfaces: &impl Surfaces<Id = Id>,
+        windows: &mut impl WindowManagement<Id>,
+        events: &mut Vec<(Id, SeatEvent)>,
+    ) {
+        self.focus_window(Some(window));
+        self.end_all_activations();
+        self.update_keyboard_focus(surfaces, events);
+        windows.press_window(window);
     }
 
     fn release_button(
@@ -794,15 +790,29 @@ mod tests {
     /// This point is on the title bar of `LOWER`.
     const LOWER_TITLE: (u32, u32) = (150, 95);
 
+    const TITLE_BAR_HEIGHT: u32 = 10;
+    const ON_UPPER_TITLE_BAR: (u32, u32) = (350, 195);
+    const ON_LOWER_TITLE_BAR: (u32, u32) = (150, 95);
+
     impl Surfaces for Vec<Surface> {
         type Id = &'static str;
 
-        fn at(&self, (x, y): (u32, u32)) -> Option<&'static str> {
-            let covers = |surface: &&Surface| {
-                (surface.left..surface.left + surface.size).contains(&x)
-                    && (surface.top..surface.top + surface.size).contains(&y)
+        fn at(&self, screen_position: (u32, u32)) -> Option<PointerTarget<&'static str>> {
+            let surface = self
+                .iter()
+                .rfind(|surface| surface.contains(screen_position));
+            let frame = || {
+                self.iter()
+                    .rfind(|surface| surface.title_bar_contains(screen_position))
             };
-            self.iter().rfind(covers).map(|surface| surface.name)
+            surface
+                .map(|surface| PointerTarget::Surface(surface.name))
+                .or_else(|| {
+                    frame().map(|window| PointerTarget::Frame {
+                        window: window.name,
+                        part: FramePart::TitleBar,
+                    })
+                })
         }
 
         fn origin_on_screen(&self, name: &'static str) -> (u32, u32) {
@@ -894,7 +904,7 @@ mod tests {
             self.is_dragging
         }
 
-        fn end_drag(&mut self) {
+        fn release_left_button(&mut self) {
             self.is_dragging = false;
         }
     }
@@ -1059,6 +1069,48 @@ mod tests {
     }
 
     const LEAVE: SeatEvent = SeatEvent::PointerLeave(PointerLeaveEvent {});
+
+    #[test]
+    fn a_press_on_a_frame_gives_the_focus_and_goes_to_no_surface() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        desk.seat.activate("bar", &desk.surfaces);
+        assert_eq!(desk.move_to(ON_UPPER_TITLE_BAR), []);
+        assert_eq!(
+            desk.press(),
+            [("bar", focus(false)), ("upper", focus(true))]
+        );
+        assert_eq!(desk.windows.pressed_windows, ["upper"]);
+        assert_eq!(desk.windows.frame_presses, [("upper", ON_UPPER_TITLE_BAR)]);
+
+        let on_upper = (350, 250);
+        assert_eq!(desk.move_to(on_upper), [], "the button is still down");
+        assert_eq!(desk.release(), [("upper", motion(150, 50))]);
+    }
+
+    #[test]
+    fn a_button_other_than_the_left_one_gives_only_the_focus_on_a_frame() {
+        let mut desk = Desk::with_two_windows();
+        desk.move_to(ON_UPPER_TITLE_BAR);
+        desk.button(MouseButton::Right, ButtonState::Pressed);
+        assert_eq!(desk.windows.pressed_windows, ["upper"]);
+        assert_eq!(desk.windows.frame_presses, []);
+
+        desk.move_to(ON_LOWER_TITLE_BAR);
+        assert_eq!(desk.press(), [], "the right button is still down");
+        assert_eq!(desk.windows.pressed_windows, ["upper"]);
+        assert_eq!(desk.windows.frame_presses, []);
+    }
+
+    #[test]
+    fn a_press_on_a_frame_below_an_open_menu_only_closes_the_menu() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(MENU);
+        desk.move_to(ON_UPPER_TITLE_BAR);
+        assert_eq!(desk.route(LEFT_PRESS).dismissed, MENU.dismissed());
+        assert_eq!(desk.windows.pressed_windows, Vec::<&str>::new());
+        assert_eq!(desk.windows.frame_presses, []);
+    }
 
     #[test]
     fn only_the_selected_window_gets_the_keys() {

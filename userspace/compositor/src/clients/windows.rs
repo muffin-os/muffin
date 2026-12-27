@@ -14,7 +14,7 @@ use muffin_wm::workspace::{ApplicationId, NewWindow, OpenedBy, WindowDescription
 
 use super::opened_surface::OpenedSurface;
 use super::window::Window;
-use super::{ClientId, Clients};
+use super::{Client, ClientId, Clients};
 
 // A client has one window at most, so the window has the id of its client.
 impl From<ClientId> for WindowId {
@@ -134,21 +134,35 @@ impl Clients {
                 }
             }
             Effect::Snapshot(_) => self.shell.mark_snapshot_old(),
-            // `WindowManager::cursor` gives the shape of the cursor. No part of the
-            // compositor asks the controller for the drag of a window.
-            Effect::Cursor(_) | Effect::DropOutline(_) => {}
+            Effect::DropOutline(outline) => {
+                self.decorations.set_drop_outline(outline.map(screen_rect));
+            }
         }
     }
 
-    /// This function tells the client `id` that the user wants to close its window. It has no
-    /// effect when the client has no window or no longer exists.
     pub(super) fn request_close(&mut self, id: ClientId) {
-        if let Some(client) = self.clients.get_mut(&id)
-            && client.window().is_some()
-        {
+        let Some(window) = self.window_mut(id) else {
+            return;
+        };
+        if window.is_unresponsive() {
+            // The client cannot decide whether its window closes, so the user decides it.
+            window.abandon();
+        } else {
             let event = WindowEvent::CloseRequested(CloseRequestedEvent {});
             self.push_event(id, Event::Window(event));
         }
+    }
+
+    pub fn disconnect_clients_of_abandoned_windows(
+        &mut self,
+        screen: &mut Screen,
+    ) -> io::Result<()> {
+        let is_abandoned = |client: &Client| client.window().is_some_and(Window::is_abandoned);
+        while let Some((&id, _)) = self.clients.iter().find(|(_, client)| is_abandoned(client)) {
+            let reason = io::Error::other("the user closed a window that does not answer");
+            self.disconnect(id, &reason, screen)?;
+        }
+        Ok(())
     }
 
     fn show_window(&mut self, window: WindowId, fade_time: Duration, screen: &mut Screen) {

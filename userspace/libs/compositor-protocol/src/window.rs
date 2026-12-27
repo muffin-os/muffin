@@ -194,19 +194,27 @@ pub struct ConfigureEvent {
     pub height: u32,
 }
 
-/// Asks whether the client still handles its events. The client answers with
-/// [`PongRequest`]. A window whose client does not answer for 2 seconds gets the
-/// flag `no answer`. The title bar then shows `(no answer)` after the title, and the close
-/// button removes the window and ends the connection. The window loses the flag when the
-/// client answers.
+/// A client whose buffer has a different size must ask for a new buffer. When a request changes the
+/// place, this event comes after the response.
+///
+/// A pointer motion that arrived before this event is relative to the old place. A press or a
+/// release that arrived before this event is for the control at the old place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigureEvent {
+    /// The place of the surface without the frame of a window. Each side is one pixel or more,
+    /// also for a window that has no space on the screen.
+    pub content: ScreenRect,
+}
+
+/// The client answers with [`PongRequest`]. If it does not answer in time, the title bar shows that
+/// the window gives no answer. When the user then closes the window, the compositor removes it and
+/// ends the connection, because the client cannot answer a [`CloseRequestedEvent`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PingEvent {
     pub serial: u32,
 }
 
-/// The user wants to close the window with the close button, with the shortcut, or in a system
-/// client. The client decides what it does. It does not get this event while it has the flag
-/// `no answer`.
+/// The user wants to close the window. The window stays open until the client removes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloseRequestedEvent {}
 
