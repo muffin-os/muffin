@@ -57,12 +57,25 @@ fn note_row(index: usize) -> Id {
 
 #[derive(Clone, Copy)]
 enum NoteContents {
-    /// A form with the controls of [`Notes::show_note`].
-    Form,
-    /// A long text in a scroll view, without a control.
-    LongText,
-    /// A scroll view with this number of controls.
-    Rows(usize),
+    Editor,
+    DisabledControlAndEditor,
+    Empty,
+    EmptyUntilEditorOpensInNextFrame,
+    LongTextWithoutControls,
+    Rows { count: usize },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenDialog {
+    Empty,
+    RenameForm,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum NoteFormat {
+    #[default]
+    Markdown,
+    PlainText,
 }
 
 /// The form of the dialog that `Rename` opens.
@@ -175,9 +188,12 @@ impl Notes {
     fn show(&mut self, ui: &mut Ui) -> FrameOutput {
         self.areas = ShownAreas::default();
         let content = match self.note {
-            NoteContents::Form => Content::form(Self::show_note),
-            NoteContents::LongText => Content::text(Self::show_long_text).scrolled(),
-            NoteContents::Rows(_) => Content::form(Self::show_rows).scrolled(),
+            NoteContents::LongTextWithoutControls => Content::text(Self::show_note).scrollable(),
+            NoteContents::Rows { .. } => Content::form(Self::show_note).scrollable(),
+            NoteContents::Editor
+            | NoteContents::DisabledControlAndEditor
+            | NoteContents::Empty
+            | NoteContents::EmptyUntilEditorOpensInNextFrame => Content::form(Self::show_note),
         };
         let mut frame =
             AppFrame::new(self.menus(), content).title("Shopping list", self.has_unsaved_changes);
@@ -291,18 +307,7 @@ impl Notes {
         if output.opened.is_some() || mem::take(&mut self.should_open_place_in_next_frame) {
             SidebarOutcome::ItemOpened
         } else {
-            SidebarOutcome::Stays
-        }
-    }
-
-    fn show_rows(&mut self, ui: &mut Ui) {
-        self.content = Some(ui.max_rect());
-        let NoteContents::Rows(row_count) = self.note else {
-            return;
-        };
-        for index in 0..row_count {
-            let (_, rect) = ui.allocate_space(vec2(80.0, 28.0));
-            Control::new(note_row(index), rect).act_on_release(ui);
+            SidebarOutcome::NothingOpened
         }
     }
 
@@ -1504,6 +1509,33 @@ fn given_scrolled_content_when_other_content_opens_then_its_first_visible_contro
         let first = (0..row_count).find(is_visible).unwrap();
         assert_eq!(window.focused(), Some(note_row(first)), "{row_count}");
     }
+}
+
+#[test]
+fn given_long_text_without_controls_when_its_area_gets_the_focus_then_ring_visible() {
+    let window = || {
+        let notes = Notes {
+            has_toolbar: false,
+            note: NoteContents::LongTextWithoutControls,
+            ..Notes::default()
+        };
+        Window::with_notes(MEDIUM, notes)
+    };
+    let mut narrow = window();
+    narrow.focus(places());
+    narrow.size_pixels = NARROW;
+    narrow.run_until_frame_loop_waits();
+    assert!(narrow.notes.areas.sidebar.is_none());
+    assert!(narrow.is_full_focus_ring_visible_in(narrow.area_below_menu_row()));
+
+    let mut page = window();
+    page.size_pixels = NARROW;
+    page.run_idle_frames();
+    assert_eq!(page.focused(), None);
+    page.tap_keys("Ctrl+,");
+    page.click_text("Back");
+    assert!(page.notes.areas.settings.is_none());
+    assert!(page.is_full_focus_ring_visible_in(page.area_below_menu_row()));
 }
 
 #[test]

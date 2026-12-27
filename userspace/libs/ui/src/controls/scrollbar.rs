@@ -237,12 +237,7 @@ impl Scrollbar {
         }
     }
 
-    fn add(&self, ui: &Ui, offset: f32, is_held: bool) -> ScrollbarOutput {
-        self.add_mouse_target(ui);
-        self.paint(ui, offset, mouse_state(ui, self.id, is_held))
-    }
-
-    fn add_mouse_target(&self, ui: &Ui) {
+    fn paint(&self, ui: &Ui, offset: f32, is_held: bool) -> ScrollbarOutput {
         // `Sense::click_and_drag` also lets a widget have the focus, but the focus belongs
         // to the view or to the control that the scrollbar moves.
         ui.interact(self.track, self.id, Sense::CLICK | Sense::DRAG);

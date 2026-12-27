@@ -7,7 +7,7 @@ use std::{fs, mem};
 use egui::epaint::{ClippedShape, TextShape};
 use egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Order, PointerButton, Pos2, RawInput,
-    Shape, TouchPhase, Vec2, pos2, vec2,
+    Response, Sense, Shape, Stroke, StrokeKind, TouchPhase, Vec2, pos2, vec2,
 };
 use muffin_settings::{Action, Choice, MenuBarItem, Scale, Shortcut};
 use muffin_theme::{Base, Focus, Length, Role, TextStyle, Theme};
@@ -310,6 +310,11 @@ impl Window {
         self.press("Enter");
     }
 
+    fn focused_control(&self) -> Option<Response> {
+        let id = self.ctx.memory(|memory| memory.focused())?;
+        self.ctx.read_response(id)
+    }
+
     #[track_caller]
     fn focused_rect(&self) -> Rect {
         self.focused_control()
@@ -328,7 +333,19 @@ impl Window {
 
     #[track_caller]
     fn check_focus_visible(&self, case: &str) {
-        let control = self.focused().unwrap_or_else(|| panic!("{case}: no focus"));
+        let control = self
+            .focused_control()
+            .unwrap_or_else(|| panic!("{case}: no focus"));
+        let is_scroll_view = control.sense == Sense::focusable_noninteractive();
+        if is_scroll_view {
+            self.check_ring_inside(control.rect, case);
+        } else {
+            self.check_control_visible(control.rect, case);
+        }
+    }
+
+    #[track_caller]
+    fn check_control_visible(&self, control: Rect, case: &str) {
         let parts = self.shapes.iter().filter(|shape| {
             let part = shape.shape.visual_bounding_rect();
             part.is_positive() && control.expand(1.0).contains_rect(part)
@@ -348,16 +365,15 @@ impl Window {
         );
     }
 
-    /// Examines the ring of a scroll view. `docs/design/behaviors/focus.md` puts this ring
-    /// inside the edge of the view, without a gap.
     #[track_caller]
     fn check_ring_inside(&self, view: Rect, case: &str) {
         let appearance = style::appearance(&self.ctx);
         let color = appearance.color(Role::AccentBorder, Focus::Focused);
         let line = Stroke::new(appearance.length(Length::LineFocus), color);
         let window = self.ctx.content_rect();
-        // The places have small rounding errors at some scales.
+        // The rectangles have small rounding errors at some scales.
         let contains = |outer: Rect, inner| outer.expand(0.1).contains_rect(inner);
+        // `docs/design/behaviors/focus.md` puts this ring inside the edge, without a gap.
         let has_ring = self.shapes.iter().any(|shape| match &shape.shape {
             Shape::Rect(ring) => {
                 (ring.stroke, ring.stroke_kind) == (line, StrokeKind::Inside)
