@@ -1,11 +1,19 @@
-//! The palette of the design, the WCAG 2 contrast ratio, and the global scale. The
-//! design is in `docs/design/`.
+//! Each length of a theme is in design pixels. At a scale of 1, one design pixel
+//! is one display pixel.
 
 mod contrast;
 mod named;
 mod palette;
+mod role;
 mod scale;
+mod theme;
+mod tokens;
 
 pub use custom::{RefusedTheme, ThemeError};
 pub use palette::{Hue, Neutral, PaletteColor, Rgb, Step};
+pub use role::{Focus, Role};
 pub use scale::Scale;
+pub use theme::{Base, DEFAULT_ACCENT, Theme};
+pub use tokens::{
+    BlinkPeriod, Dash, DesktopPattern, Length, TextMetrics, TextStyle, Times, Typeface, Weight,
+};
