@@ -10,13 +10,13 @@ The base decisions are:
 
 ## 1. Summary
 
-egui 0.37.0 builds for `//platforms:x86_64-unknown-muffin` and shows interactive windows in the compositor. The shell (`userspace/shell`) uses egui for its UI. The demo `userspace/egui-demo` is on the main disk, but no service starts it.
+egui 0.37.0 builds for `//platforms:x86_64-unknown-muffin` and shows interactive windows in the compositor. The terminal (`userspace/shell`), the settings application, the gallery, and the system clients use egui for their UI. The compositor draws the window frames with egui. The demo `userspace/egui-demo` is only on test disks. Section 3.13 describes the session of the main disk.
 
 The egui code is in the crate `userspace/libs/egui_muffin`. The crate has a surface part, an input part and a painter part. The painter draws with virgl primitives in `gfx`. The compositor reads the input devices and selects the surfaces that get the input events. A surface is a window, a layer surface of the system, for example the menu bar, or a popup, for example a menu. An app gets its events from the compositor socket and does not open `/dev/input/eventN`.
 
 ```mermaid
 flowchart LR
-    app["egui app (shell, egui-demo)"] --> window
+    app["egui app (terminal, menu bar, ...)"] --> window
     app --> painter
     subgraph egui_muffin["userspace/libs/egui_muffin"]
         window["surface (window, layer surface, or popup)"]
@@ -59,6 +59,10 @@ The frame flow is as follows:
 | `//kernel/abi:test` | host | It checks the `IoctlRequest::ALL` round trip, which includes `GpuRelease`. |
 | `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends), the pointer events that wait while the surface moves, the `progress` cursor, the keys that a closed menu gives to its parent, and the mesh conversions. |
 | `//userspace/shell:core_test` | host | It checks the shell command parser, the path resolution and `tree`. |
+| `//userspace/shell:app_test` | host | It checks the window of the terminal: the output, the command line, the selection, the keys, the menus, and the colors. |
+| `//tests/system:boot` | QEMU | It boots the main disk until the compositor and each system client are ready. It then looks for the menu bar and the pattern of the desktop on the screen. |
+| `//tests/system:session` | QEMU | A user works in the full session of the main disk. The test starts the terminal, the gallery, and the settings application with the launcher, and moves the focus and a window with the keyboard. It uses a notification and the shortcut sheet, and selects the dark theme. It compares each screenshot with `muffin_theme`. |
+| `//tests/ui/terminal:terminal` | QEMU | It uses the terminal beside a second window in the light theme, in the dark theme, and at a scale of 150 %. It types commands, selects text with the mouse, and uses the clipboard. |
 | `//tests/support:test` | host | It checks the CRC-32 of the VNC PNG encoder. |
 | `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows side by side. After a client ends and after a client destroys its window, it checks each pixel of the screen, except the pixel below the pointer and the title bars. |
 | `//tests/ui/compositor_scene:composition` | QEMU | It draws a scene with layers and an opacity on `/dev/render0` and checks pixels of the picture. |
@@ -105,7 +109,7 @@ Both `gfx_egui_probe` and `egui_smoke` are permanent tests. The probe is the onl
 
 ### 2.2 Frame times
 
-`egui-demo` and the shell print frame times. `total` is `run_ui` + tessellate + paint + present. The host is a KVM host.
+In the two tables, `total` is `run_ui` + tessellate + paint + present. The host is a KVM host. The binary sizes are from the time of the measurement, and section 4.3 gives the current sizes.
 
 `egui-demo` prints frames 1-10 and then every 10th frame:
 
@@ -114,7 +118,7 @@ Both `gfx_egui_probe` and `egui_smoke` are permanent tests. The probe is the onl
 | fastbuild | 140 MB | 351 ms (run 305 ms, paint 39 ms). The font atlas upload is most of the paint time. | 4.5-8 ms (run 1.3-3 ms, tessellate 0.4-0.9 ms, paint 1.2-2.0 ms, present 1.5-3.0 ms); peak 9.8 ms |
 | `-c opt` | 6.6 MB | 65 ms (run 24 ms, paint 39 ms) | 1.4-2.0 ms (run 0.08-0.2 ms, tessellate 0.03-0.06 ms, paint 0.46-0.66 ms, present 0.76-1.3 ms); one 4.0 ms peak |
 
-The shell prints frame 1 and each frame that runs a command (fastbuild). `run` includes the command itself:
+The next table is from an earlier shell, which had a bottom panel for its prompt and a fastbuild binary. That shell printed frame 1 and each frame that ran a command, and `run` includes the command itself. The current terminal prints no frame times.
 
 | Frame | Content | total | run | tessellate | paint | present |
 |---|---|---|---|---|---|---|
@@ -123,7 +127,7 @@ The shell prints frame 1 and each frame that runs a command (fastbuild). `run` i
 | 5-9 | `cd`, `ls`, `foo` | 13.1-33.6 ms | 8.6-29.5 ms | 0.4-0.8 ms | 1.3-1.7 ms | 2.3-2.5 ms |
 | 10 | `tree /bin` | 43.0 ms | 39.0 ms | 0.5 ms | 1.4 ms | 2.1 ms |
 
-The fastbuild is fast enough for interaction. The disks with egui programs have `opt` binaries: the main disk, the egui test disks, and the disks of the `ui_test` macro.
+The fastbuild is fast enough for interaction. These disks with egui programs have `opt` binaries: `//muffinos:disk`, `//muffinos:disk_probe`, the egui test disks, and the disks of the `ui_test` macro. Section 4.3 gives the exception.
 
 ### 2.3 Screenshots
 
@@ -131,9 +135,11 @@ The fastbuild is fast enough for interaction. The disks with egui programs have 
 
 The demo screenshot is 800x600. It shows the 792x592 window at (4,4) on a screen with the color `desktop`. The window has the dark, opaque egui panel. The panel has a heading, a label, the button "Clicked 1 times" and a ticked checkbox. It also has a slider, a text field with "hi", and a scroll area with rows 7-16 after the wheel. The text is sharp and anti-aliased. The colors are correct, with no R/B swap. The scroll area clips correctly, so the scissor has no y-flip error.
 
-The shell window is also 792x592 at (4,4). It has an output area and an input row with the prompt.
+The tile of the terminal is also 792x592 at (4,4). The window has a frame, a menu row, and the output with the command line at its end.
 
 Both tests check that the gap at the corner of the window has the color of the background that the compositor prints, and that the window has `vnc::MIN_WINDOW_COLOURS` or more colors (`tests/support/src/vnc.rs`).
+
+`//tests/system:session` writes its pictures to `bazel-testlogs/tests/system/session/test.outputs/`.
 
 ## 3. Components
 
@@ -213,7 +219,7 @@ A second `release` of the same resource returns `Err(Device(EINVAL))`. A `transf
 
 The API is `App::open()`, `App::open_with(options)` and `App::next_frame(ui)`. `WindowOptions` has the title, the application id, and the icon name. It has no size, because the windows fill the workspace. `App::open` uses the name of the program as the title and the id. `App::window_rect()` gives the size and the position that the compositor decided. The compositor can change them before each frame. Thus an app that needs the current values reads them again after the frame.
 
-`App::open_for_input(options, serial)` opens a window as the answer to an input of the user, and `App::input_serial()` of the window that got the input gives the serial. Section 4.3 tells the difference from `App::open_with`.
+`App::open_for_input(options, serial)` opens a window as the answer to an input of the user, and `App::last_input_serial()` of the window that got the input gives the serial. Section 3.12 tells the difference from `App::open_with`.
 
 `App::set_title(title, has_unsaved_changes)` and `App::set_commands(commands)` give the window data to the compositor. They send only a change. `App::set_full_screen(is_full_screen)` starts or ends the full screen of the window.
 
@@ -263,13 +269,13 @@ After the start animations, the app waits without a limit. Continuous frames com
 - The muffin sysroot has no `test` crate, so the window and the painter have no unit tests. Only the QEMU tests cover them.
 - The `InputBuffer` of the compositor holds 1024 events and drops the oldest events on overflow. A lost release can keep a key or a button in the pressed state.
 
-### 3.4 The shell
+### 3.4 The terminal
 
-`userspace/shell` uses `egui_muffin`. A bottom panel holds the prompt and a single-line `TextEdit` that always has the focus in the window. The shell gets keys only while its window has the focus. A scroll area above it shows the output, with a maximum of 1000 lines. The host-testable core is in `userspace/shell/src/core`.
+`userspace/shell` is the terminal. It runs in the application frame of `muffin_ui` (`userspace/libs/ui/src/app/`), which gives it the menu row and the command search. One view shows the output and the command line as one text, and it draws the caret and the selection itself. Long lines wrap, and the output keeps a maximum of 1000 lines. A long command runs in steps over more than one frame, so the window can answer between two steps. The code of the window is in `userspace/shell/src/app`, and the parser and the commands are in `userspace/shell/src/core`. The two build on the host.
 
 ### 3.5 `egui-demo`
 
-`userspace/egui-demo` opens a window that has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change (with the window focus) and the frame times. `//muffinos:disk` contains `bin/egui-demo`, but no service starts it.
+`userspace/egui-demo` opens a window that has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change (with the window focus) and the frame times. It shows the plain egui widgets, and it is only on the disks of `//tests:egui_demo` and `//tests/ui/selftest`.
 
 ### 3.6 VNC screenshot helper
 
@@ -283,7 +289,8 @@ Esc is a normal key. The compositor does not power off on Esc, and egui gets `Ke
 
 - `//tests:egui_demo` sends a QMP `quit` (`Qmp::quit`) after the screenshot, or after a failed step. QEMU then exits with status 0, and the harness accepts this.
 - `//tests:shell` types the `poweroff` command.
-- The other tests end through `test-init`.
+- `//tests/system` and the tests in `//tests/ui` that start QEMU also send a QMP `quit`.
+- In the other tests, a program of the guest powers off the machine, for example `test-init`.
 
 The `egui_demo` test does these steps in sequence:
 
@@ -362,22 +369,14 @@ A system client, for example the menu bar, reads the state of the windows and th
 
 In `egui_muffin`, `LayerApp::subscribe_to_shell()` returns a `ShellView`. The UI code reads the current state with `ShellView::state()`, and each change starts a frame. `ShellClient` has its own connection. The UI code can send a command with it during a frame, so a press on a workspace cell changes the workspace at the press.
 
-## 4. Open problems and follow-up work
-
-The sections are in rank order.
-
-### 4.1 Binary size and the disks
-
-The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 134 MB, with about 80 MB of `.debug_*`. The opt builds are about 6-7 MB. Thus a disk with egui programs sets `optimized = True` in `ext2_image`, and its files are `opt` builds. The exception is `compositor_disk`: it has a `fastbuild` compositor, which contains egui, and its size is 512M. The other test disks with an egui binary (`egui_smoke_disk`, `egui_demo_disk`, `shell_disk`) have the default size of 64M, and `//muffinos:disk` is 256M. If you strip the debug info, the size probably decreases by a large amount. No measurement of this exists.
-
-### 4.2 Compositor input routing and keyboard focus
+### 3.11 Input routing and keyboard focus
 
 The compositor selects a maximum of one surface for the pointer and a maximum of one surface for the keyboard. Sections 3.8 and 3.9 give the additional rules for a layer surface and for a popup. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
 
 - While no button is down, the top visible surface below the cursor has the pointer. A tooltip does not count. No client gets the pointer on the border or on the title bar of a window, or in the content area of a window without a buffer. When the last buffer is smaller than the content area, the client also gets the pointer next to the buffer. The surface with the pointer gets the pointer events, with the exception of a press that closes a menu, hides the launcher, or starts a drag of a gap, and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
 - While a button is down, the pointer stays with the surface that got the first press, also when that layer surface hides. The next rule gives the one exception. When no surface got the first press, or when that surface closes, no surface gets the pointer until the release of all buttons.
 - A press that closes a menu, hides the launcher, or starts a drag of a gap takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
-- A window that gets a press becomes the focused window. The same press also goes to the content, if the press is there and the client has a buffer. A press on the border or on the title bar goes to no client. Section 4.3 gives the functions of the frame. A press on a layer surface or on a popup does not change the focused window.
+- A window that gets a press becomes the focused window. The same press also goes to the content, if the press is there and the client has a buffer. A press on the border or on the title bar goes to no client. Section 3.12 gives the functions of the frame. A press on a layer surface or on a popup does not change the focused window.
 - A key event goes only to the surface that has the keyboard. This is the focused window when no menu and no layer surface takes the keyboard. A key together with `Super` goes to no surface.
 - A press of a key together with `Super` can be a shortcut of the settings table. `WindowManager` does the actions for the windows and the workspaces. Such an action also closes the open menus, hides a visible surface with the keyboard mode `Exclusive`, and ends the activation of a layer surface, so the keyboard goes back to the windows. The shortcuts for the launcher, the shortcut sheet, the bar, and the newest notification send `Activate` to the layer surface with that role. A system shortcut works in each application. Thus `Super`+`B` first ends the full screen of a window that covers the bar.
 - After `Super`+`R`, the arrow keys change the size of the focused window, and no surface gets a key. `Enter` and `Esc` end this mode. It also ends when a menu or a layer surface gets the keyboard, when the focused window changes, when one window hides the others, and when a drag of a gap or of a title bar starts.
@@ -385,15 +384,11 @@ The compositor selects a maximum of one surface for the pointer and a maximum of
 - A window that the user opens also ends the activation of a layer surface, and it closes a menu of a different surface. It does not hide the launcher.
 - A press of the left button on a gap between two windows, or on the border next to the gap, starts a drag of the gap, if no surface waits for the release of a different button. The windows on the two sides of the gap get their new places at each motion. No surface has the pointer until the release of all buttons. While a menu is open or a surface with the keyboard mode `Exclusive` is visible, the gap does not react.
 - When the setting for the focus is `pointer`, a motion of the pointer above a window gives it the focus, if no button is down, no menu is open, and no surface with the keyboard mode `Exclusive` is visible. A window that moves below the pointer does not get the focus.
-- The cursor has a `resize` shape during a drag of a gap. It also has this shape above a gap between two windows and above the borders next to the gap, while a press there starts a drag. At other places, it has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
+- The cursor has a `resize` shape during a drag of a gap. It also has this shape above a gap between two windows and above the borders next to the gap, while a press there starts a drag. Section 3.12 gives its shapes during a drag of a window. At other times, it has the shape that the client of the surface with the pointer asks for with `SetCursor`. When no client has the pointer, it is then the arrow. The cursor disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
 - A new window that gets the focus has the keyboard before its client draws. The keys that the user types in this time stay in the stream until the client reads them. The first frame of an app ends before the first key, so the control with the focus gets the text.
 - A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
 
-This part is still open:
-
-- The main disk starts `compositor-demo` and the shell at the same time. The window that opens last gets the focus. When this is the window of the demo, the shell gets keys only after a press in its window or a shortcut that gives it the focus.
-
-### 4.3 Window size and position
+### 3.12 Window size and position
 
 The windows fill the work area side by side. The length `gap.window` of the theme is the gap between two windows and between a window and the edge of the work area. The global scale multiplies it. The rules for the places and for the focus are in `userspace/libs/wm`. `WindowManager` in `userspace/compositor/src/wm/` gives the events to these rules, and `userspace/compositor/src/clients/windows.rs` applies the effects.
 
@@ -429,33 +424,59 @@ The messages are in `userspace/libs/compositor-protocol/src/window.rs`:
 
 The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, the title shows it, and the compositor prints a line.
 
-The connection of a client ends when the client drops its `Connection`, for example together with its `App`. The compositor then removes the surface. A program that the client started during the connection has a copy of it, because `fork` copies each file descriptor and the kernel has no close-on-exec flag. Thus a client that ends without this drop, for example with `process::exit` or while its `App` is on a different thread, can leave its surface on the screen until the programs that it started end.
+The connection of a client ends when the client drops its `Connection`, for example together with its `App`. The compositor then removes the surface. A program that the client started during the connection has a copy of it, because `fork` copies each file descriptor and the kernel does not implement close-on-exec. Thus a client that ends without this drop, for example with `process::exit` or while its `App` is on a different thread, can leave its surface on the screen until the programs that it started end.
 
-### 4.4 Pointer drift
+### 3.13 The session of the main disk
 
-This problem no longer exists. The compositor has the only pointer model and sends window-relative positions, so a client cannot have a different position. The pointer cannot leave the screen. Because of this, the tests first move the pointer into a corner of the screen. After this move, they know its position.
+`//muffinos:disk` starts the session directly, without a login. The service manager (`userspace/services`) reads the files in `/etc/services/`. It starts the compositor first and then the five system clients:
 
-### 4.5 Full-window damage
+| Service | Part of the session | Line when it is ready |
+|---|---|---|
+| `compositor` | The compositor owns the screen, the input, the windows, and the workspaces. | `compositor: listening on /var/run/compositor.sock` |
+| `desktop` | The desktop shows the pattern, and the hint on an empty workspace. | `desktop: ready` |
+| `bar` | The menu bar shows the workspaces, the focused window, and the status items. | `bar: ready` |
+| `launcher` | The launcher finds applications, windows, commands, settings, and files. `Super`+`Space` opens it. | `launcher: ready` |
+| `notifications` | This client shows the notifications and their list. | `notifications: listening on /var/run/notifications.sock` |
+| `shortcut-sheet` | The shortcut sheet shows the keyboard shortcuts. `Super`+`/` opens it. | `shortcut-sheet: ready` |
 
-`Surface::present` always sends the full surface as damage. At the measured present times of 0.76-4.0 ms, a smaller damage probably gives only a small gain. No measurement of this exists.
+- No service opens a window, so the session starts with an empty workspace.
+- The service manager does not wait until the compositor is ready. Each client tries to connect to the compositor for about 5 seconds.
+- The launcher finds the applications in `/usr/share/applications/`: the terminal (`shell.yaml`), the settings application (`settings.yaml`), and the gallery (`gallery.yaml`). The name of a file without `.yaml` is the application id of the windows.
+- The settings are in `/etc/muffin/settings.yaml`, and the custom themes are in `/etc/muffin/themes/`. A program that changes them sends `NotifyConfigChanged`, and then the compositor and each client read the files again.
+- Each owner of programs on the main disk has one file in `muffinos/parts/`.
+- `//muffinos:disk_probe` has the same files and also the empty file `/etc/muffin/ui-probe`. Because of this file, the programs print the places of their parts and the errors that the audit of `muffin_ui` finds. `//tests/system:session` boots this disk, and `//tests/system:boot` boots `//muffinos:disk`.
 
-### 4.6 Two keymaps and no IME
+## 4. Open problems and follow-up work
+
+### 4.1 End of a system client
+
+Each service of the main disk has `restart: no`. When a system client ends with an error, the service manager does not start it again. Its part of the session is then absent until the next boot. For example, when the desktop ends, the compositor shows only the plain color `desktop` below the windows. When the compositor ends, the session also needs a new boot, because the service manager does not start the compositor again.
+
+### 4.2 Functions that the kernel does not have
+
+- The kernel does not implement close-on-exec. Section 3.12 tells how a surface can thus stay on the screen after the end of its program.
+- `Command::spawn` does not report a failed `exec`. The child then ends with the status 127. When the program of an application is absent, the launcher shows its result as disabled. When a different fault stops the `exec`, the user gets no message.
+- The kernel has no system call that makes a directory. Thus a program can make a file on the disk only in a directory that the disk image contains, for example `/etc/muffin/themes/`.
+- The kernel gives userspace no network status, no sound status, and no battery status. Thus these items in the menu bar have the disabled look with a reason.
+- No DPI information reaches userspace, so `native_pixels_per_point` of egui is always 1. The user sets the global scale in the settings, and `muffin_ui` gives it to egui as the zoom factor.
+
+### 4.3 Binary size and the disks
+
+The fastbuild terminal is 188 MB, `egui-demo` is 164 MB, and `egui-smoke` is 134 MB. Most of this is debug information. The `opt` builds of the applications, the system clients, and the compositor are between 8 MB and 11 MB each. A part of this is the fonts, because each of these programs contains them. The `opt` build of `egui-demo` is 7 MB.
+
+A disk with egui programs sets `optimized = True` in `ext2_image`, and its files are then `opt` builds. The exception is `compositor_disk`: it has a `fastbuild` compositor, which contains egui, and its size is 512M. The disks `egui_smoke_disk`, `egui_demo_disk`, and `shell_disk` have the default size of 64M. `//muffinos:disk`, `//muffinos:disk_probe`, and the disks of the `ui_test` macro have 256M.
+
+### 4.4 Start of a slow program
+
+The compositor keeps the keys that the user types for a program that starts, as section 3.10 tells for `ExpectWindow`. When the program needs more than 2 seconds for its window, the keys go to the surface that has the keyboard at that time.
+
+### 4.5 Keyboard and mouse
 
 `libinput::Keyboard` has the layouts US and Dvorak. The compositor selects the layout of the setting `Keyboard layout`. The keyboard tracks Shift, Ctrl, Alt, Super and Caps Lock, but only Shift and Caps Lock change the character of a key. There is no keypad, no F13-F35, no AltGr, no compose and no IME.
 
-### 4.7 `pixels_per_point` = 1
+There is no horizontal wheel, and the port ignores absolute pointers.
 
-No DPI information reaches userspace. There is no horizontal wheel, and the port ignores absolute pointers.
-
-### 4.8 Single filter for min and mag
-
-The virgl sampler in `gfx` has one filter for minification and magnification. The painter ignores `minification` and `mipmap_mode`.
-
-### 4.9 Full-buffer uploads each frame
-
-`VirtioQueue::submit` transfers each bound vertex and index buffer completely. Buffers grow to the next power of two and never shrink.
-
-### 4.10 Clipboard
+### 4.6 Clipboard
 
 The compositor holds one text for all clients. `SetClipboard` changes it and `GetClipboard` reads it (`userspace/libs/compositor-protocol/src/seat.rs`). `App` and `LayerApp` use these requests for Ctrl+C/X/V.
 
@@ -463,13 +484,18 @@ The compositor holds one text for all clients. `SetClipboard` changes it and `Ge
 - The clipboard has no images and no other formats.
 - The compositor keeps the text only while it runs.
 
-### 4.11 Shell limits
+### 4.7 Terminal
 
-The output area has no text selection. The output area does not wrap long lines. The cursor blink causes repaints of about 10-20 ms each when the shell is idle (fastbuild).
+- The shell has no history of the command lines.
+- In the output, the keyboard can put the fixed end of a selection only at the start of a word or of a line. `Shift` and the arrow keys move the other end to each place of the text. A fixed end at a different place of the output needs the mouse.
+- JetBrains Mono joins some characters to one sign, for example `->`. The width of the text stays the same.
+- The caret is 16 px high at a scale of 100 %, also when a custom theme has a larger text style `code`.
 
-### 4.12 Smaller problems
+### 4.8 Painter
 
-- Windows are opaque blits with no alpha blend. The compositor uses a blend only for a fade and for the cursor. Thus the corners of a window are not round when a theme gives the token `radius`. The painter clears to an opaque color each frame.
+- The virgl sampler in `gfx` has one filter for minification and magnification. The painter ignores `minification` and `mipmap_mode`.
+- `VirtioQueue::submit` transfers each bound vertex and index buffer completely. Buffers grow to the next power of two and never shrink.
+- `Surface::present` always sends the full surface as damage. At the measured present times of 0.76-4.0 ms, a smaller damage probably gives only a small gain. No measurement of this exists.
 - `max_texture_side` is a fixed 2048, because no host limit reaches userspace and shm needs physically contiguous frames.
 - Kernel submits are synchronous. If the kernel becomes asynchronous, the painter needs two buffer sets and a fence wait.
-- `ready` in `egui-demo` comes after the first frame that moves no widget. This is a heuristic for the egui layout frames.
+- The compositor copies a window without a blend. It uses a blend only for a fade and for the cursor. Thus the corners of a window are not round when a theme gives the token `radius`. The painter clears to an opaque color each frame.

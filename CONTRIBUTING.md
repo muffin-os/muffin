@@ -17,16 +17,37 @@ The project uses a modular Bazel build:
 
 ```
 ├── MODULE.bazel                 # External deps, Rust toolchain pin, crate specs
-├── muffinos/                    # //muffinos runner, :iso, :disk
+├── muffinos/                    # //muffinos runner, :iso, :disk, :disk_probe
+│   ├── disk/                   # Files of the main disk, for example /etc/services
+│   └── parts/                  # Programs of the main disk, one file for each owner
 ├── kernel/
 │   ├── boot/                   # //kernel/boot, the bootable ELF + kernel lib
 │   │   └── linker-x86_64.ld    # Custom linker script
 │   └── <subsystem>/            # //kernel/abi, //kernel/pci, ... crate kernel_<name>
-├── userspace/                  # init, compositor, compositor-demo, shell, egui-demo, egui-smoke, minilib, libs/gfx, libs/input, libs/egui_muffin
+├── userspace/
+│   ├── init/, services/        # The first process and the service manager
+│   ├── compositor/             # Windows, workspaces, window frames, input
+│   ├── system/                 # Clients of the session: bar, desktop, launcher, notifications, shortcut-sheet
+│   ├── shell/                  # The terminal
+│   ├── settings/, gallery/     # The other applications
+│   ├── compositor-demo/, egui-demo/, egui-smoke/  # Programs for the tests
+│   ├── utilities/              # evtest, false, poweroff, true
+│   ├── assets/                 # Fonts
+│   ├── minilib/                # Library for programs without std
+│   └── libs/                   # compositor-protocol, egui_muffin, gfx, input, notify, settings, sys, theme, ui, wm
 ├── tests/                      # QEMU integration tests, test-kernel, test bins
-├── platforms/                  # The x86_64-unknown-none target platform
+│   ├── support/                # Test harness for QEMU, QMP, and VNC
+│   ├── system/                 # Tests of the main disk: boot, session
+│   └── ui/                     # Tests of the compositor, the toolkit, the system clients, and the applications on small disks
+├── platforms/                  # The target platforms of the kernel and of userspace
 ├── bazel/                      # Crate graph, image rules, external BUILD files
-└── tools/miri/                 # Miri shim over a synthesized Cargo workspace
+├── support/                    # Rust standard library for muffin: patches, rust-libc, muffinos-rt
+└── tools/
+    ├── bazel_run/              # Library for tools that the user starts with `bazel run`
+    ├── design_lint/            # Finds errors against the design rules in the source of applications
+    ├── ksym/                   # Extracts the symbols of the kernel
+    ├── miri/                   # Miri shim over a synthesized Cargo workspace
+    └── screenshot/             # Takes screenshots of the main disk with a script
 ```
 
 ### Testability Philosophy
