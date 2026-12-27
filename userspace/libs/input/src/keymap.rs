@@ -132,6 +132,16 @@ impl Keyboard {
         }
     }
 
+    /// Returns the character that a press of the key gives while no modifier key is down and
+    /// Caps Lock is off.
+    pub fn unmodified_char(&self, code: KeyCode) -> Option<char> {
+        let unmodified = Self {
+            layout: self.layout,
+            ..Self::default()
+        };
+        unmodified.char_of(code)
+    }
+
     fn char_of(&self, code: KeyCode) -> Option<char> {
         character_in_each_layout(code).or_else(|| {
             let characters = self.layout.characters_of(code)?;
@@ -317,6 +327,20 @@ mod tests {
 
         press(&mut keyboard, KeyCode::LEFT_SHIFT);
         assert_eq!(press(&mut keyboard, KEY_A), Some('a'));
+    }
+
+    #[test]
+    fn unmodified_char_obeys_the_layout_and_ignores_shift_and_caps_lock() {
+        let mut keyboard = Keyboard::new();
+        keyboard.set_layout("Dvorak").unwrap();
+        press(&mut keyboard, KeyCode::LEFT_SHIFT);
+        assert_eq!(keyboard.unmodified_char(KEY_SLASH), Some('z'));
+        assert_eq!(keyboard.unmodified_char(KeyCode::LEFT_SHIFT), None);
+
+        keyboard.apply(key(KeyCode::LEFT_SHIFT, KeyState::Released));
+        press(&mut keyboard, KeyCode::CAPS_LOCK);
+        assert_eq!(keyboard.unmodified_char(KEY_SLASH), Some('z'));
+        assert_eq!(press(&mut keyboard, KEY_SLASH), Some('Z'));
     }
 
     #[test]

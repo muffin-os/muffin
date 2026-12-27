@@ -6,7 +6,9 @@ use compositor_protocol::seat::{
     FocusEvent, KeyEvent, PointerButtonEvent, PointerLeaveEvent, PointerMotionEvent,
     PointerWheelEvent, SeatEvent,
 };
-use libinput::{ButtonState, Event, KeyCode, KeyState, Keyboard, Modifiers, MouseButton};
+use libinput::{
+    ButtonState, Event, KeyCode, KeyState, Keyboard, Modifiers, MouseButton, UnknownLayout,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerTarget<Id> {
@@ -108,6 +110,7 @@ pub struct Seat<Id> {
     pointer: Pointer,
     pointer_focus: Option<PointerFocus<Id>>,
     keyboard: Keyboard,
+    keyboard_focus: Option<KeyboardFocus<Id>>,
     focused_window: Option<Id>,
     /// A role activation selected this layer surface. It can be hidden.
     activated_layer: Option<Id>,
@@ -127,6 +130,7 @@ impl<Id: Copy + Eq> Seat<Id> {
             pointer,
             pointer_focus: None,
             keyboard: Keyboard::new(),
+            unmodified_keyboard: Keyboard::new(),
             focused_window: None,
             activated_layer: None,
             keyboard_focus: None,
@@ -136,6 +140,11 @@ impl<Id: Copy + Eq> Seat<Id> {
             is_typing: false,
             last_serial: InputSerial(0),
         }
+    }
+
+    /// See [`Keyboard::set_layout`].
+    pub fn set_keyboard_layout(&mut self, name: &str) -> Result<(), UnknownLayout> {
+        self.keyboard.set_layout(name)
     }
 
     #[must_use]
@@ -503,6 +512,7 @@ impl<Id: Copy + Eq> Seat<Id> {
         let key = KeyEvent {
             code,
             state,
+            unshifted: self.unshifted(code),
             text: typed
                 .filter(|c| !c.is_control() && !modifiers.is_ctrl_down && !modifiers.is_alt_down),
             modifiers,
@@ -511,16 +521,10 @@ impl<Id: Copy + Eq> Seat<Id> {
         events.push((surface, SeatEvent::Key(key)));
     }
 
-    /// Returns the character of [`KeyEvent::unmodified_character`].
-    fn unshifted(&self, code: KeyCode) -> Option<char> {
-        let press = Event::Key {
-            code,
-            state: KeyState::Pressed,
-        };
-        // The key can be a modifier key, which changes the state of the keyboard. We apply
-        // the key to a copy, so `unmodified_keyboard` never gets a modifier key.
-        let mut keyboard = self.unmodified_keyboard.clone();
-        keyboard.apply(press).filter(|c| !c.is_control())
+    fn unmodified_character(&self, code: KeyCode) -> Option<char> {
+        self.keyboard
+            .unmodified_char(code)
+            .filter(|c| !c.is_control())
     }
 
     fn update_keyboard_focus(
@@ -561,8 +565,8 @@ impl<Id: Copy + Eq> Seat<Id> {
         for code in mem::take(&mut focus.pressed_keys) {
             let canceled = KeyEvent {
                 code,
-                state: KeyState::Released,
-                text: None,
+                change: KeyChange::Canceled,
+                unmodified_character: self.unmodified_character(code),
                 modifiers: Modifiers {
                     is_caps_lock_on: self.keyboard.is_caps_lock_on(),
                     ..Modifiers::default()
@@ -913,6 +917,15 @@ mod tests {
         }
     }
 
+    fn unmodified_us_character(code: KeyCode) -> Option<char> {
+        match code {
+            KEY_A => Some('a'),
+            KEY_B => Some('b'),
+            KeyCode::SPACE => Some(' '),
+            _ => None,
+        }
+    }
+
     fn focus(has_focus: bool) -> SeatEvent {
         SeatEvent::Focus(FocusEvent { has_focus })
     }
@@ -937,8 +950,8 @@ mod tests {
     fn released(code: KeyCode) -> SeatEvent {
         SeatEvent::Key(KeyEvent {
             code,
-            state: KeyState::Released,
-            text: None,
+            change: KeyChange::Canceled,
+            unmodified_character: unmodified_us_character(code),
             modifiers: Modifiers::default(),
         })
     }
@@ -1382,6 +1395,39 @@ mod tests {
         desk.close("upper");
         desk.type_key(KEY_A);
         assert!(desk.seat.is_cursor_visible(), "no window gets the text");
+    }
+
+    #[test]
+    fn a_key_has_the_character_of_the_layout_also_with_a_modifier_key() {
+        let mut desk = Desk::with_two_windows();
+        assert_eq!(desk.seat.set_keyboard_layout("Dvorak"), Ok(()));
+        desk.key(KeyCode::LEFT_SHIFT, KeyState::Pressed);
+        let characters = |events: Events| {
+            events
+                .into_iter()
+                .filter_map(|(_, event)| match event {
+                    SeatEvent::Key(key) => Some((key.unmodified_character, key.change.typed())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let dvorak_x = KEY_B;
+        let events = desk.key(dvorak_x, KeyState::Pressed);
+        assert_eq!(characters(events), [(Some('x'), Some('X'))]);
+        let events = desk.key(dvorak_x, KeyState::Released);
+        assert_eq!(characters(events), [(Some('x'), None)]);
+        let events = desk.key(KeyCode::ENTER, KeyState::Pressed);
+        assert_eq!(characters(events), [(None, None)]);
+
+        assert_eq!(
+            desk.seat.set_keyboard_layout("dvorak"),
+            Err(UnknownLayout),
+            "a name with a different case"
+        );
+        let events = desk.key(dvorak_x, KeyState::Repeated);
+        assert_eq!(characters(events), []);
+        let events = desk.key(dvorak_x, KeyState::Pressed);
+        assert_eq!(characters(events), [(Some('x'), Some('X'))]);
     }
 
     #[test]

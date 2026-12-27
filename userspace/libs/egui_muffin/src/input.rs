@@ -119,12 +119,14 @@ impl InputMapper {
         let KeyEvent {
             code,
             state,
+            unshifted,
             text,
             modifiers,
         } = event;
         self.change_modifiers(modifiers, out);
         let is_down = state != KeyState::Released;
-        if let Some(key) = egui_key(code) {
+        let physical_key = key_at(code);
+        if let Some(key) = unshifted.and_then(key_of).or(physical_key) {
             if is_down && self.modifiers.command {
                 // egui does not turn Ctrl+C, Ctrl+X and Ctrl+V into these
                 // events. It expects them from the platform.
@@ -137,7 +139,7 @@ impl InputMapper {
             }
             out.push(EguiEvent::Key {
                 key,
-                physical_key: Some(key),
+                physical_key,
                 pressed: is_down,
                 repeat: state == KeyState::Repeated,
                 modifiers: self.modifiers,
@@ -205,9 +207,29 @@ fn pointer_button(button: MouseButton) -> egui::PointerButton {
     }
 }
 
-/// `egui_key` returns the egui key of the US-layout key with the evdev code
-/// `code`. egui names a key by its unshifted symbol.
-fn egui_key(code: KeyCode) -> Option<Key> {
+/// `egui_key` returns the key that egui must see. The character of the key has priority
+/// over its position.
+fn egui_key(event: &KeyEvent) -> Option<Key> {
+    event
+        .unmodified_character
+        .and_then(key_of)
+        .or_else(|| key_at(event.code))
+}
+
+fn logical_key(event: &KeyEvent) -> Option<Key> {
+    event
+        .unmodified_character
+        .and_then(key_with_character)
+        .or_else(|| physical_key(event.code))
+}
+
+fn key_with_character(unshifted: char) -> Option<Key> {
+    // egui names a letter by its capital letter.
+    let name = unshifted.to_ascii_uppercase();
+    Key::from_name(name.encode_utf8(&mut [0; 4]))
+}
+
+fn physical_key(code: KeyCode) -> Option<Key> {
     const LETTER_ROWS: [(u16, &[Key]); 3] = [
         (
             16,
@@ -315,6 +337,8 @@ fn egui_key(code: KeyCode) -> Option<Key> {
 
 #[cfg(test)]
 mod tests {
+    use libinput::{Event, Keyboard};
+
     use super::*;
 
     const KEY_A: KeyCode = KeyCode(30);
@@ -347,10 +371,14 @@ mod tests {
     }
 
     fn key(code: KeyCode, state: KeyState) -> KeyEvent {
+        let press = Event::Key {
+            code,
+            state: KeyState::Pressed,
+        };
         KeyEvent {
             code,
-            state,
-            text: None,
+            change,
+            unmodified_character: Keyboard::new().apply(press).filter(|c| !c.is_control()),
             modifiers: NO_MODIFIERS,
         }
     }
@@ -505,6 +533,40 @@ mod tests {
     }
 
     #[test]
+    fn the_character_of_a_key_selects_the_key_and_the_clipboard_event() {
+        let us_i_and_dvorak_c = KeyCode(23);
+        let press = SeatEvent::Key(KeyEvent {
+            unmodified_character: Some('c'),
+            modifiers: CTRL,
+            ..key(key_i, KeyState::Pressed)
+        });
+        assert_eq!(
+            map(&mut InputMapper::new(), press),
+            [
+                EguiEvent::ModifiersChanged(EGUI_CTRL),
+                EguiEvent::Copy,
+                EguiEvent::Key {
+                    key: Key::C,
+                    physical_key: Some(Key::I),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: EGUI_CTRL,
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn each_character_of_a_us_keyboard_gives_the_key_at_its_position() {
+        for code in (0..=57).map(KeyCode) {
+            if let Some(unshifted) = key(code, PRESSED).unmodified_character {
+                let key = key_with_character(unshifted);
+                assert_eq!(key, physical_key(code), "{unshifted:?}");
+            }
+        }
+    }
+
+    #[test]
     fn modifiers_change_again_after_the_window_lost_the_focus() {
         let mut mapper = InputMapper::new();
         let shift_down = SeatEvent::Key(KeyEvent {
@@ -523,14 +585,14 @@ mod tests {
 
     #[test]
     fn key_table_covers_navigation_and_punctuation() {
-        assert_eq!(egui_key(KeyCode::HOME), Some(Key::Home));
-        assert_eq!(egui_key(KeyCode::END), Some(Key::End));
-        assert_eq!(egui_key(KeyCode(11)), Some(Key::Num0));
-        assert_eq!(egui_key(KeyCode::F10), Some(Key::F10));
-        assert_eq!(egui_key(KeyCode(53)), Some(Key::Slash));
-        assert_eq!(egui_key(KeyCode(50)), Some(Key::M));
-        assert_eq!(egui_key(KeyCode::ESC), Some(Key::Escape));
-        assert_eq!(egui_key(KeyCode::LEFT_SHIFT), None);
+        assert_eq!(physical_key(KeyCode::HOME), Some(Key::Home));
+        assert_eq!(physical_key(KeyCode::END), Some(Key::End));
+        assert_eq!(physical_key(KeyCode(11)), Some(Key::Num0));
+        assert_eq!(physical_key(KeyCode::F10), Some(Key::F10));
+        assert_eq!(physical_key(KeyCode(53)), Some(Key::Slash));
+        assert_eq!(physical_key(KeyCode(50)), Some(Key::M));
+        assert_eq!(physical_key(KeyCode::ESC), Some(Key::Escape));
+        assert_eq!(physical_key(KeyCode::LEFT_SHIFT), None);
     }
 
     fn frames_of(seat_events: impl IntoIterator<Item = SeatEvent>) -> Vec<Vec<EguiEvent>> {

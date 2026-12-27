@@ -145,12 +145,13 @@ pub struct FocusEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyEvent {
     pub code: KeyCode,
-    pub state: KeyState,
-    /// This is the character that the press or the repeat types. It is `None`
-    /// for a release, for a key without a character, for a control character
-    /// such as Enter, and while Ctrl or Alt is down.
-    pub text: Option<char>,
-    /// This is the state after the change of the key.
+    pub change: KeyChange,
+    /// The character that the key has in the keyboard layout of the user without a modifier key.
+    /// A shortcut such as `Ctrl+C` names its key by this character. This is `None` for a key
+    /// without a character, for example an arrow key, and for a control character such as Enter.
+    pub unmodified_character: Option<char>,
+    /// The state after the change of the key. A canceled key has no modifier key here, also when
+    /// the user still holds one.
     pub modifiers: Modifiers,
 }
 

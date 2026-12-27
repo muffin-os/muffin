@@ -392,6 +392,7 @@ mod tests {
         let message = ServerMessage::Event(Event::Seat(SeatEvent::Key(KeyEvent {
             code: KeyCode(30),
             state: KeyState::Repeated,
+            unshifted: Some('a'),
             text: Some('A'),
             modifiers: Modifiers {
                 is_shift_down: true,
