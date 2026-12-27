@@ -80,7 +80,6 @@ impl Rect {
             x: self.x,
             y: self.y,
         }
-        .coordinate(axis)
     }
 
     pub(super) fn middle(self, axis: Axis) -> u32 {

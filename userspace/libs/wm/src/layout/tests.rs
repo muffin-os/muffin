@@ -436,6 +436,61 @@ fn edge_of_a_window_with_the_full_height_does_not_move() {
 }
 
 #[test]
+fn dragged_window_goes_to_the_outlined_half() {
+    let left_of_b = (Point { x: 700, y: 100 }, B, rect(642, 32, 315, 380));
+    let right_of_b = (Point { x: 1200, y: 100 }, B, rect(961, 32, 315, 380));
+    let top_of_a = (Point { x: 100, y: 100 }, A, rect(4, 32, 634, 380));
+    let bottom_of_a = (Point { x: 100, y: 700 }, A, rect(4, 416, 634, 380));
+    for (point, target, expected) in [left_of_b, right_of_b, top_of_a, bottom_of_a] {
+        let mut layout = dwindle(&[A, B, C, D]);
+
+        assert_eq!(layout.drop_outline(D, point), Ok(Some(expected)));
+        assert_eq!(layout.drop_window(D, point), Ok(Some(target)));
+
+        assert_eq!(layout.tile(D).unwrap().bounds, expected);
+        assert_covers_work_area_one_time(&layout);
+    }
+}
+
+#[test]
+fn drop_on_the_sibling_uses_the_space_of_the_dragged_window() {
+    let mut layout = dwindle(&[A, B]);
+    let top_of_b = Point { x: 700, y: 100 };
+    let bottom_of_b = Point { x: 700, y: 700 };
+
+    assert_eq!(
+        layout.drop_outline(A, top_of_b),
+        Ok(Some(rect(4, 32, 1272, 380)))
+    );
+    assert_eq!(layout.drop_window(A, bottom_of_b), Ok(Some(B)));
+
+    assert_eq!(layout.windows(), [B, A]);
+    assert_eq!(
+        bounds(&layout),
+        [rect(4, 32, 1272, 380), rect(4, 416, 1272, 380)]
+    );
+}
+
+#[test]
+fn drop_needs_a_different_window_below_the_pointer() {
+    let mut layout = dwindle(&[A, B]);
+    let before = layout.tiles();
+
+    let (on_a, on_gap, on_edge_gap) = (100, 640, 2);
+    for x in [on_a, on_gap, on_edge_gap] {
+        let point = Point { x, y: 100 };
+        assert_eq!(layout.drop_outline(A, point), Ok(None));
+        assert_eq!(layout.drop_window(A, point), Ok(None));
+    }
+    let point = Point { x: on_a, y: 100 };
+    let error = LayoutError::UnknownWindow(C);
+    assert_eq!(layout.drop_outline(C, point), Err(error));
+    assert_eq!(layout.drop_window(C, point), Err(error));
+
+    assert_eq!(layout.tiles(), before);
+}
+
+#[test]
 fn split_never_fails_in_a_small_work_area() {
     for width in 0..24 {
         for height in 0..24 {
