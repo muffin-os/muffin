@@ -14,7 +14,7 @@ use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
 use compositor_protocol::seat::{
     ConfigChangedEvent, CursorShape, NotifyConfigChangedRequest, NotifyConfigChangedResponse,
-    SeatEvent, SeatRequest, SeatResponse,
+    SeatEvent, SeatRequest, SeatResponse, SetCursorRequest, SetCursorResponse,
 };
 use compositor_protocol::window::{WindowEvent, WindowRequest};
 use compositor_protocol::{Event, Request, Response};
@@ -59,6 +59,8 @@ impl fmt::Display for SizeAndPosition {
 struct Client {
     outbox: Outbox,
     window: Option<Window>,
+    /// The cursor has this shape while the pointer is on the window.
+    cursor_shape: CursorShape,
 }
 
 impl Client {
@@ -82,6 +84,18 @@ impl Client {
             self.outbox.push_event(event);
         }
         Ok(change)
+    }
+
+    fn serve_seat(&mut self, request: &SeatRequest) -> SeatResponse {
+        match request {
+            SeatRequest::SetCursor(SetCursorRequest { shape }) => {
+                self.cursor_shape = *shape;
+                SeatResponse::SetCursor(SetCursorResponse {})
+            }
+            SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {}) => {
+                SeatResponse::NotifyConfigChanged(NotifyConfigChangedResponse {})
+            }
+        }
     }
 }
 
@@ -174,12 +188,14 @@ impl Clients {
     }
 
     pub fn cursor(&self) -> Cursor {
+        let shape = self
+            .seat
+            .pointer_window()
+            .and_then(|id| self.clients.get(&id))
+            .map_or_else(CursorShape::default, |client| client.cursor_shape);
         Cursor {
             position: self.seat.pointer().position(),
-            shape: self
-                .seat
-                .is_cursor_visible()
-                .then_some(CursorShape::default()),
+            shape: self.seat.is_cursor_visible().then_some(shape),
         }
     }
 
@@ -325,6 +341,7 @@ impl Clients {
                     Client {
                         outbox: Outbox::new(stream),
                         window: None,
+                        cursor_shape: CursorShape::default(),
                     },
                 );
                 Ok(())
@@ -435,13 +452,12 @@ impl Clients {
                     Err(e) => return self.disconnect(id, &e, screen),
                 }
             }
-            Request::Seat(SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {})) => {
-                client
-                    .outbox
-                    .push_response(Response::Seat(SeatResponse::NotifyConfigChanged(
-                        NotifyConfigChangedResponse {},
-                    )));
-                self.send_config_changed();
+            Request::Seat(request) => {
+                let response = client.serve_seat(&request);
+                client.outbox.push_response(Response::Seat(response));
+                if let SeatRequest::NotifyConfigChanged(_) = request {
+                    self.send_config_changed();
+                }
             }
         }
         Ok(())

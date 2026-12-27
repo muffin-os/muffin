@@ -8,6 +8,7 @@ use compositor_protocol::seat::{ConfigChangedEvent, SeatEvent};
 use compositor_protocol::window::{CloseRequestedEvent, WindowCommand, WindowEvent};
 use egui::{Context, OutputCommand, Pos2, RawInput, Ui, Vec2, ViewportId};
 
+use crate::cursor::take_cursor_shape;
 use crate::input::frame_end;
 use crate::{
     InputMapper, MAX_TEXTURE_SIDE, Painter, Window, WindowOptions, WindowRect, screen_size,
@@ -47,7 +48,9 @@ impl fmt::Display for FrameTimes {
     }
 }
 
-/// `App` runs an egui context in one compositor window.
+/// `App` runs an egui context in one compositor window. The cursor above the
+/// window has the shape that agrees with the cursor icon of egui. The UI code
+/// asks for the shape `progress` with [`crate::request_progress_cursor`].
 pub struct App {
     ctx: Context,
     window: Window,
@@ -242,6 +245,8 @@ impl App {
                 self.mapper.set_clipboard(text);
             }
         }
+        let shape = take_cursor_shape(&self.ctx, output.platform_output.cursor_icon);
+        self.window.set_cursor(shape)?;
         let repaint_delay = output
             .viewport_output
             .get(&ViewportId::ROOT)

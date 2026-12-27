@@ -19,6 +19,7 @@
 
 #[cfg(target_os = "muffin")]
 mod app;
+mod cursor;
 mod input;
 #[cfg(any(target_os = "muffin", test))]
 mod mesh;

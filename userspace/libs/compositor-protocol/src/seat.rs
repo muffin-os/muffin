@@ -1,6 +1,6 @@
 //! The messages of the `seat` area. The seat is the keyboard and the mouse of
-//! the user. The area also tells the clients that the user changed the settings
-//! or the theme.
+//! the user. The area also has the shape of the cursor, and it tells the clients
+//! that the user changed the settings or the theme.
 //!
 //! The compositor reads the input devices and sends each event to one window.
 //! The key events go to the window that has the focus. The pointer events go to
@@ -26,9 +26,7 @@ pub struct NotifyConfigChangedRequest {}
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyConfigChangedResponse {}
 
-/// Selects the shape of the cursor for the time that the pointer is on the
-/// window of the client. The shape is [`CursorShape::Arrow`] until the first
-/// request.
+/// The cursor has the shape while the pointer is on the surface of the client.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetCursorRequest {
     pub shape: CursorShape,

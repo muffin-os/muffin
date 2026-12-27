@@ -4,8 +4,11 @@ use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use std::{env, io};
+use std::{env, fmt, io};
 
+use compositor_protocol::seat::{
+    CursorShape, SeatRequest, SeatResponse, SetCursorRequest, SetCursorResponse,
+};
 use compositor_protocol::window::{
     ConfigureEvent, DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse,
     FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse, OpenWindowRequest,
@@ -78,6 +81,7 @@ pub struct Window {
     title: String,
     has_unsaved_changes: bool,
     commands: Vec<WindowCommand>,
+    cursor_shape: CursorShape,
 }
 
 impl Window {
@@ -113,6 +117,7 @@ impl Window {
             title,
             has_unsaved_changes: false,
             commands: Vec::new(),
+            cursor_shape: CursorShape::default(),
         })
     }
 
@@ -157,6 +162,21 @@ impl Window {
             other => return Err(unexpected(other)),
         }
         self.commands = commands;
+        Ok(())
+    }
+
+    /// `Window::set_cursor` selects the shape of the cursor above the window. It
+    /// sends only a change.
+    pub fn set_cursor(&mut self, shape: CursorShape) -> io::Result<()> {
+        if self.cursor_shape == shape {
+            return Ok(());
+        }
+        let request = SeatRequest::SetCursor(SetCursorRequest { shape });
+        match call_seat(&mut self.connection, request)? {
+            SeatResponse::SetCursor(SetCursorResponse {}) => {}
+            other => return Err(unexpected(other)),
+        }
+        self.cursor_shape = shape;
         Ok(())
     }
 
@@ -275,7 +295,11 @@ fn call(connection: &mut Connection, request: WindowRequest) -> io::Result<Windo
     connection.call(&Request::Window(request))?.try_into()
 }
 
-fn unexpected(response: WindowResponse) -> io::Error {
+fn call_seat(connection: &mut Connection, request: SeatRequest) -> io::Result<SeatResponse> {
+    connection.call(&Request::Seat(request))?.try_into()
+}
+
+fn unexpected(response: impl fmt::Debug) -> io::Error {
     io::Error::other(format!("unexpected response {response:?}"))
 }
 

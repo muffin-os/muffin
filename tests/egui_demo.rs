@@ -3,8 +3,7 @@
 //! It clicks the button and the checkbox, and turns the wheel over the scroll
 //! area. Then it types into the text field and presses Esc. Esc reaches egui,
 //! which removes the focus from the text field. Then the host captures the screen through VNC
-//! and ends the run with a QMP `quit`. The compositor sends all this input to
-//! the window of the demo, which has the focus because it is the only window.
+//! and ends the run with a QMP `quit`.
 //!
 //! The serial lines of the demo show that each input reaches the widget.
 //! The test writes the screen as `egui-demo.png` into the undeclared test
@@ -167,12 +166,15 @@ fn inject(injector: &mut Injector, lines: &mut Lines, vnc_socket: &Path) -> Resu
     lines.wait_for("egui-demo: first_row=")?;
 
     injector.move_to(lines.widget("text")?.centre())?;
+    lines.wait_for("shape=text pixels=ok")?;
     injector.click()?;
     lines.wait_for("egui-demo: text_focus=true")?;
     for c in TYPED.chars() {
         injector.type_key(&c.to_string())?;
     }
     lines.wait_for(&format!("egui-demo: text={TYPED}"))?;
+    injector.move_to(lines.widget("button")?.centre())?;
+    lines.wait_for("shape=arrow pixels=ok")?;
 
     injector.type_key("esc")?;
     lines.wait_for("egui-demo: text_focus=false")?;

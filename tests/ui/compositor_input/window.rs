@@ -103,10 +103,3 @@ pub fn run(
         app.next_frame(|ui| window.ui(ui))?;
     }
 }
-
-fn notify_config_changed() -> io::Result<()> {
-    let request = SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {});
-    let SeatResponse::NotifyConfigChanged(NotifyConfigChangedResponse {}) =
-        call(&connect()?, request)?;
-    Ok(())
-}
