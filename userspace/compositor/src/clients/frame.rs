@@ -1,6 +1,5 @@
-use std::path::Path;
-use std::time::{Duration, Instant};
-use std::{fmt, io, mem};
+use std::time::Instant;
+use std::{io, mem};
 
 use compositor_frame::picture::{Caption, Look, Parts};
 use compositor_frame::{CloseTooltip, FramePainter, FrameSizes};
@@ -95,9 +94,7 @@ impl WindowFrame {
 
     pub fn set_tile<T: Texture>(&mut self, tile: Rect, stack: &mut SurfaceStack<T>) {
         self.tile = tile;
-        if let Some(backdrop) = surface.backdrop() {
-            stack.set_place(backdrop, tile);
-        }
+        stack.set_place(&self.backdrop, tile);
     }
 
     pub fn restyle(&mut self, sizes: FrameSizes) {
@@ -138,22 +135,21 @@ impl WindowFrame {
         screen: &mut Screen,
     ) -> io::Result<()> {
         let look = (!self.is_full_screen).then_some(look);
-        let size = self.picture_size();
-        let has_size = surface.backdrop().is_some_and(|backdrop| {
-            let texture = screen.scene().surfaces().get(backdrop).texture();
-            (texture.width(), texture.height()) == size
-        });
-        if has_size && self.drawn.is_some_and(|drawn| drawn.has_look(look)) {
+        let tile_size = texture_size(self.tile);
+        let texture = screen.scene().surfaces().get(&self.backdrop).texture();
+        let has_tile_size = (texture.width(), texture.height()) == tile_size;
+        if has_tile_size
+            && self
+                .valid_picture
+                .is_some_and(|picture| picture.look() == look)
+        {
             return Ok(());
         }
         if !has_tile_size {
             self.replace_backdrop(surface, screen)?;
         }
-        let Some(backdrop) = surface.backdrop() else {
-            return Ok(());
-        };
-        let texture = screen.scene().surfaces().get(backdrop).texture();
-        self.drawn = Some(match look {
+        let texture = screen.scene().surfaces().get(&self.backdrop).texture();
+        self.valid_picture = Some(match look {
             Some(look) => Picture::Frame {
                 look,
                 parts: painter.draw_frame(texture, caption, look)?,
@@ -297,76 +293,6 @@ impl Decorations {
             && let Some(outline) = outline
         {
             print_place("drop-outline", outline);
-        }
-    }
-
-    /// The user pressed a key.
-    pub fn press_key(&mut self) {
-        self.tooltip.press_key();
-    }
-
-    pub fn next_deadline(&self, config: &Config) -> Option<Instant> {
-        self.tooltip.deadline(tooltip_delay(config))
-    }
-
-    fn remove_tooltip(&mut self, screen: &mut Screen) {
-        if let Some(ShownTooltip { surface, .. }) = self.shown_tooltip.take() {
-            screen.scene_mut().surfaces_mut().remove(surface);
-        }
-    }
-
-    fn show_tooltip(
-        &mut self,
-        close_button: Rect,
-        config: &Config,
-        screen: &mut Screen,
-    ) -> io::Result<()> {
-        // The tooltip of a button of `muffin_ui` also has two spaces between the name and the
-        // shortcut.
-        let text = format!(
-            "{}  {}",
-            Action::CloseWindow.label(),
-            format::shortcut(config.shortcuts().get(Action::CloseWindow))
-        );
-        let screen_size = (screen.width(), screen.height());
-        let (width, height) = self.painter.tooltip_size(&text, screen_size);
-        let anchor = AnchorRect {
-            x: close_button.x.cast_signed(),
-            y: close_button.y.cast_signed(),
-            width: close_button.width,
-            height: close_button.height,
-        };
-        let placement = PopupPlacement {
-            anchor,
-            side: Side::Below,
-            gap: config.pixels(Length::Space4),
-            width,
-            height,
-        };
-        let place = placement::place(&placement, (0, 0), screen_size);
-        let scene = screen.scene_mut();
-        let surface = scene
-            .add(place, Layer::Tooltip, Opacity::OPAQUE)
-            .map_err(gfx_error)?;
-        let texture = scene.surfaces().get(&surface).texture();
-        self.painter.draw_tooltip(texture, &text)?;
-        scene.surfaces_mut().show(&surface);
-        self.shown_tooltip = Some(ShownTooltip {
-            surface,
-            close_button,
-        });
-        if self.is_printing_places {
-            print_place(format_args!("close-tooltip"), place);
-        }
-        Ok(())
-    }
-
-    pub fn set_drop_outline(&mut self, outline: Option<Rect>) {
-        self.drop_outline = outline;
-        if self.is_printing_places
-            && let Some(outline) = outline
-        {
-            print_place(format_args!("drop-outline"), outline);
         }
     }
 
