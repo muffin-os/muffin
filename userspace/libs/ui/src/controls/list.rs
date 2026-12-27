@@ -1,20 +1,7 @@
-//! The list of `docs/design/components/list.md`.
+//! The list and the table of `docs/design/components/list.md`.
 //!
-//! The program makes the rows and keeps one [`ListState`] for each list. The
-//! list changes the selection and tells which row the user opens.
-//!
-//! - A press selects a row. A double press or `Enter` opens it.
-//! - `Up` and `Down` move the selection. A typed letter moves it to the first
-//!   row that starts with that letter. `Space` selects the current row.
-//! - `Ctrl` with a press adds a row to the selection, or removes a selected row.
-//!   `Shift` with a press selects all rows between two rows. With the keyboard,
-//!   `Shift` with an arrow key changes the end of that range, `Ctrl` with an
-//!   arrow key moves only the focus, and `Ctrl`+`Space` adds or removes the
-//!   current row.
-//! - No input selects a disabled row, and the arrow keys go past it.
-//!
-//! The list is one stop for `Tab`. It is as high as all its rows. Put a list that
-//! is longer than its view into a scroll area.
+//! The list is as high as all its rows. Put a list that is longer than its view
+//! into a scroll area. The header row of a table then stays at the top of the view.
 //!
 //! ```ignore
 //! let rows = [
@@ -29,15 +16,18 @@
 //! ```
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::iter;
 use std::ops::Range;
 use std::sync::Arc;
 
+use egui::text::TextWrapping;
 use egui::{
-    Context, Event, Galley, Id, InputState, Key, Modifiers, Painter, PointerButton, Pos2, Rangef,
-    Rect, Response, Sense, Ui, Vec2, pos2, vec2,
+    Align, Context, Event, Galley, Id, InputState, Key, Modifiers, Painter, PointerButton, Pos2,
+    Rangef, Rect, Response, Sense, Ui, Vec2, pos2, vec2,
 };
 use muffin_theme::{Focus, Length, Role, TextStyle};
 
@@ -64,6 +54,7 @@ pub struct Row<'a, K> {
     label: Cow<'a, str>,
     is_file_name: bool,
     icon: Option<Icon>,
+    cells: Vec<Cell<'a>>,
     disabled_reason: Option<Cow<'a, str>>,
 }
 
@@ -74,6 +65,7 @@ impl<'a, K> Row<'a, K> {
             label: label.into(),
             is_file_name: false,
             icon: None,
+            cells: Vec::new(),
             disabled_reason: None,
         }
     }
@@ -89,6 +81,14 @@ impl<'a, K> Row<'a, K> {
     #[must_use]
     pub const fn file_name(mut self) -> Self {
         self.is_file_name = true;
+        self
+    }
+
+    /// Adds the cell of the next [`Column`]. If a row has fewer cells than the
+    /// table has columns, it shows no text in the last columns.
+    #[must_use]
+    pub fn cell(mut self, cell: Cell<'a>) -> Self {
+        self.cells.push(cell);
         self
     }
 
@@ -141,9 +141,15 @@ impl<'a, K> Row<'a, K> {
 
     fn paint_cells(&self, painter: &Painter, rect: Rect, columns: &ColumnPlaces, look: RowLook) {
         for cell_place in &columns.cells {
-            if let Some(cell) = self.cells.get(cell_place.column_index) {
-                cell_place.paint(painter, cell, rect.y_range(), look);
-            }
+            let Some(cell) = self.cells.get(cell_place.column_index) else {
+                continue;
+            };
+            let mut job = text::tabular_numbers(ctx, &cell.text, TextStyle::Body, look.cell_role());
+            // egui permits 0.5 points more than this width.
+            job.wrap = TextWrapping::truncate_at_width(cell_place.x.span() - 0.5);
+            let text = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+            let place = Rect::from_x_y_ranges(cell_place.x, rect.y_range());
+            paint_line(painter, place, cell_place.column.align(), text, look.state);
         }
     }
 
@@ -154,6 +160,116 @@ impl<'a, K> Row<'a, K> {
             _ => false,
         }
     }
+
+    fn compare_by(&self, column: SortColumn, other: &Self) -> Ordering {
+        match column {
+            SortColumn::Label => compare_ignoring_case(&self.label, &other.label),
+            SortColumn::Cell { column_index } => {
+                match (self.cells.get(column_index), other.cells.get(column_index)) {
+                    (Some(cell), Some(other)) => cell.compare(other),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    (None, None) => Ordering::Equal,
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Cell<'a> {
+    text: Cow<'a, str>,
+    sort_value: Option<f64>,
+}
+
+impl<'a> Cell<'a> {
+    /// A cell that the table sorts by its letters.
+    pub fn text(text: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            text: text.into(),
+            sort_value: None,
+        }
+    }
+
+    /// A cell that the table sorts by `sort_value`, for example a size or a date.
+    /// `text` is the value as the user sees it. The cell comes before each cell of
+    /// [`Self::text`].
+    pub fn value(sort_value: f64, text: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            text: text.into(),
+            sort_value: Some(sort_value),
+        }
+    }
+
+    fn compare(&self, other: &Self) -> Ordering {
+        match (self.sort_value, other.sort_value) {
+            (Some(value), Some(other)) => value.total_cmp(&other),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => compare_ignoring_case(&self.text, &other.text),
+        }
+    }
+}
+
+fn compare_ignoring_case(a: &str, b: &str) -> Ordering {
+    let a = a.chars().flat_map(char::to_lowercase);
+    a.cmp(b.chars().flat_map(char::to_lowercase))
+}
+
+/// A column of a table, other than the first column. The first column has the
+/// labels of the rows.
+#[derive(Debug, Clone, Copy)]
+pub struct Column<'a> {
+    title: &'a str,
+    width: f32,
+    is_number: bool,
+    is_least_important: bool,
+}
+
+impl<'a> Column<'a> {
+    /// A column with its text at the left. `width` is in points, without the
+    /// distance to the next column. The first column of the table gets the rest
+    /// of the width.
+    #[must_use]
+    pub const fn text(title: &'a str, width: f32) -> Self {
+        Self {
+            title,
+            width,
+            is_number: false,
+            is_least_important: false,
+        }
+    }
+
+    /// A column with its title and its text at the right. `width` is as for
+    /// [`Self::text`].
+    #[must_use]
+    pub const fn number(title: &'a str, width: f32) -> Self {
+        Self {
+            is_number: true,
+            ..Self::text(title, width)
+        }
+    }
+
+    /// The table shows the column only in a window of [`WidthClass::Wide`].
+    #[must_use]
+    pub const fn least_important(mut self) -> Self {
+        self.is_least_important = true;
+        self
+    }
+
+    const fn align(&self) -> Align {
+        if self.is_number {
+            Align::Max
+        } else {
+            Align::Min
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Table<'a> {
+    label_title: &'a str,
+    columns: &'a [Column<'a>],
 }
 
 /// The state of one list. The program keeps it from frame to frame.
@@ -205,8 +321,7 @@ enum ScrollRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum SortColumn {
     Label,
-    /// The index of a [`Column`].
-    Cell(usize),
+    Cell { column_index: usize },
 }
 
 #[derive(Debug, Clone)]
@@ -332,7 +447,8 @@ impl<K: RowKey> ListState<K> {
     }
 
     /// The keys of the selected rows in the order of `rows`, which are the rows
-    /// that the program gives to the list.
+    /// that the program gives to the list. The order stays the same when the
+    /// user sorts the list.
     pub fn selected<'r>(&self, rows: &'r [Row<K>]) -> impl Iterator<Item = &'r K> {
         rows.iter()
             .map(|row| &row.key)
@@ -531,22 +647,22 @@ impl SelectionEffect {
     }
 }
 
-/// The rows of a list. A position is an index in `rows`.
-struct Items<'a, K> {
+struct SortedRows<'a, K> {
     rows: &'a [Row<'a, K>],
+    sorted_indexes: Option<Vec<usize>>,
     is_list_enabled: bool,
 }
 
 impl<'a, K: RowKey> SortedRows<'a, K> {
     fn new(rows: &'a [Row<'a, K>], sort_column: Option<SortColumn>, is_list_enabled: bool) -> Self {
-        let order = sort_column.map(|column| {
-            let mut order: Vec<usize> = (0..rows.len()).collect();
-            order.sort_by(|&a, &b| rows[a].compare_by(column, &rows[b]));
-            order
+        let sorted_indexes = sort_column.map(|column| {
+            let mut indexes: Vec<usize> = (0..rows.len()).collect();
+            indexes.sort_by(|&a, &b| rows[a].compare_by(column, &rows[b]));
+            indexes
         });
         Self {
             rows,
-            order,
+            sorted_indexes,
             is_list_enabled,
         }
     }
@@ -556,7 +672,11 @@ impl<'a, K: RowKey> SortedRows<'a, K> {
     }
 
     fn row(&self, position: usize) -> &'a Row<'a, K> {
-        &self.rows[position]
+        let index = self
+            .sorted_indexes
+            .as_ref()
+            .map_or(position, |indexes| indexes[position]);
+        &self.rows[index]
     }
 
     fn position_of(&self, key: &K) -> Option<usize> {
@@ -592,8 +712,8 @@ impl<'a, K: RowKey> SortedRows<'a, K> {
 
 #[derive(Debug, Clone)]
 pub struct ListOutput<K> {
-    /// The response of the area with the rows. Call its `request_focus` to give
-    /// the list the focus.
+    /// The response of the area with the rows, without the header row. Call its
+    /// `request_focus` to give the list the focus.
     pub response: Response,
     /// The row that the user opened with a double press or with `Enter`.
     pub opened: Option<K>,
@@ -602,7 +722,7 @@ pub struct ListOutput<K> {
     pub is_selection_changed: bool,
 }
 
-/// A list with the rows of the program.
+/// A list, or a table after [`Self::columns`].
 #[derive(Debug, Clone, Copy)]
 #[must_use = "`show` adds the list to the window"]
 pub struct List<'a, K> {
@@ -703,21 +823,24 @@ impl<'a, K: RowKey> List<'a, K> {
     pub fn show(self, ui: &mut Ui, state: &mut ListState<K>) -> ListOutput<K> {
         let ctx = ui.ctx().clone();
         state.forget_missing_rows(self.rows);
-        let message = self.rows.is_empty().then(|| {
-            let mut job = text::job(&ctx, self.empty_message, TextStyle::Body, Role::TextMuted);
-            job.wrap.max_width = ui.available_width() - 2.0 * length(&ctx, Length::Space12);
-            ctx.fonts_mut(|fonts| fonts.layout_job(job))
-        });
-        let area = Area::allocate(ui, self.rows.len(), message.as_deref());
+        let contents = self.lay_out_contents(ui);
+        let area = Area::allocate(ui, &contents, self.table);
 
-        let body = Control::new(self.id, area.list)
+        let body = Control::new(self.id, area.uncovered_body)
             .activated_by_enter()
             .act_on_press(ui);
+        if let Some(pressed_column) = self.show_header(ui, &area, state.sort_column) {
+            state.sort_column = Some(pressed_column);
+            if body.has_focus {
+                state.show_current();
+            }
+        }
+        if body.arrival.is_some() {
+            state.show_current();
+        }
+
         let is_enabled = body.state != State::Disabled;
-        let items = Items {
-            rows: self.rows,
-            is_list_enabled: is_enabled,
-        };
+        let rows = SortedRows::new(self.rows, state.sort_column, is_enabled);
         let mut output = ListOutput {
             response: body.response,
             opened: None,
@@ -744,7 +867,10 @@ impl<'a, K: RowKey> List<'a, K> {
         if state.must_show_current
             && let Some(position) = current
         {
-            ui.scroll_to_rect(area.row(position), None);
+            // The header row covers the top of the view.
+            let mut target = area.row(position);
+            target.min.y -= area.header_height;
+            ui.scroll_to_rect(target, None);
         }
 
         let row_with_ring = current_position.filter(|_| shows_focus);
@@ -757,8 +883,8 @@ impl<'a, K: RowKey> List<'a, K> {
                 self.show_empty_message(ui, &area, message);
             }
         }
-        if has_focus && ring.is_none() {
-            focus_ring::inside(ui.painter(), area.list, Element::NoFill);
+        if shows_focus && row_with_ring.is_none() {
+            focus_ring::inside(ui.painter(), area.uncovered_body, Element::NoFill);
         }
         output
     }
@@ -859,81 +985,25 @@ impl<'a, K: RowKey> List<'a, K> {
         }
     }
 
-    /// Shows the header row. Returns the column of the title that the user
-    /// pressed.
     fn show_header(
         &self,
         ui: &Ui,
-        table: Table,
         area: &Area,
         sort_column: Option<SortColumn>,
     ) -> Option<SortColumn> {
-        let ctx = ui.ctx();
-        let line = Rect::from_min_max(
-            pos2(area.list.left(), area.header.bottom()),
-            area.body.right_top(),
-        );
+        let line = area.header.as_ref()?.line();
         ui.painter()
-            .rect_filled(line, 0.0, style::color(ctx, Role::Border));
+            .rect_filled(line, 0.0, style::color(ui.ctx(), Role::Border));
 
-        let half_gap = length(ctx, Length::Space16) / 2.0;
-        let cells = &area.columns.cells;
-        let end_before = |next: usize| {
-            let next = cells.get(next).map(|cell| cell.range.min - half_gap);
-            next.unwrap_or(area.list.right())
-        };
-        let label = (
-            SortColumn::Label,
-            table.label_title,
-            Rangef::new(area.list.left(), end_before(0)),
-            area.columns.label,
-            Align::Min,
-        );
-        let titles = cells.iter().enumerate().map(|(position, cell)| {
-            (
-                SortColumn::Cell(cell.index),
-                table.columns[cell.index].title,
-                Rangef::new(cell.range.min - half_gap, end_before(position + 1)),
-                cell.range,
-                cell.align,
-            )
-        });
-
-        let mut pressed = None;
-        for (column, title, target, place, align) in iter::once(label).chain(titles) {
-            let target = Rect::from_x_y_ranges(target, area.header.y_range()).intersect(area.list);
-            if !target.is_positive() {
-                // The window is too narrow for this column.
-                continue;
-            }
-            let control = Control::new(self.id.with(("header", column)), target)
-                .in_group(self.id.with("header"), sort_column == Some(column))
-                .act_on_press(ui);
-            if control.is_activated {
-                pressed = Some(column);
-            }
-            if control.arrival.is_some() {
-                ui.scroll_to_rect(target, None);
-            }
-            audit_control(ctx, title, control.state, None);
-
-            let painter = ui.painter().with_clip_rect(area.list);
-            if let Some(fill) = Element::NoFill.fill(ctx, control.state) {
-                let radius = style::appearance(ctx).corner_radius();
-                painter.rect_filled(target, radius, fill);
-            }
-            let role = match control.state {
-                State::Default => Role::TextMuted,
-                state => Element::NoFill.text_role(state),
-            };
-            let text = text::cut_end(ctx, title, TextStyle::Caption, role, place.span());
-            let row = Rect::from_x_y_ranges(place, area.header.y_range());
-            paint_text(&painter, row, align, text, control.state);
-            if control.has_focus {
-                focus_ring::inside(&painter, target, Element::NoFill);
+        let mut pressed_column = None;
+        for title in area.titles() {
+            let is_sorted = sort_column == Some(title.column);
+            let control = title.show(ui, self.id, area.list, is_sorted);
+            if control.is_some_and(|control| control.is_activated) {
+                pressed_column = Some(title.column);
             }
         }
-        pressed
+        pressed_column
     }
 
     fn show_rows(
@@ -946,7 +1016,8 @@ impl<'a, K: RowKey> List<'a, K> {
         row_with_ring: Option<usize>,
     ) {
         let ctx = ui.ctx();
-        let painter = ui.painter().with_clip_rect(area.body);
+        let painter = ui.painter().with_clip_rect(area.uncovered_body);
+        let view = painter.clip_rect();
         let cursor = ui
             .input(|input| input.pointer.latest_pos())
             .map(|cursor| area.scale.pixel_center(cursor));
@@ -973,7 +1044,7 @@ impl<'a, K: RowKey> List<'a, K> {
             } else {
                 RowLook::Disabled { is_selected }
             };
-            paint_row(&painter, rect, row, look);
+            row.paint_in_columns(&painter, rect, &area.columns, look);
 
             let reason = row.disabled_reason.as_deref();
             audit_control(ctx, &row.label, look.state(), reason);
@@ -990,37 +1061,151 @@ impl<'a, K: RowKey> List<'a, K> {
             kind: TextKind::Message,
             text: self.empty_message.to_owned(),
         });
-        let padding = style::appearance(ctx).length(Length::Space4);
-        let place = pos2(area.columns.label_x.min, area.body_top() + padding);
         let painter = ui.painter().with_clip_rect(area.uncovered_body);
-        message.paint(&painter, area.body_text_min());
+        painter.galley(place, message, style::color(ctx, Role::TextMuted));
     }
 }
 
-/// The place of a list in one frame.
-struct Area {
-    /// All rows, also the parts that a scroll area hides.
-    list: Rect,
-    row_height: f32,
+struct Title<'a> {
+    column: SortColumn,
+    text: &'a str,
+    target: Rect,
+    text_place: Rect,
+    align: Align,
 }
 
-impl Area {
-    fn allocate(ui: &mut Ui, row_count: usize, message: Option<&Galley>) -> Self {
+impl Title<'_> {
+    fn show(&self, ui: &Ui, list_id: Id, list_rect: Rect, is_sorted: bool) -> Option<Interaction> {
+        let ctx = ui.ctx();
+        let is_cut_off_by_window = !self.target.is_positive();
+        if is_cut_off_by_window {
+            return None;
+        }
+        let control = Control::new(list_id.with(("header", self.column)), self.target)
+            .in_group(list_id.with("header"), is_sorted)
+            .act_on_press(ui);
+        if control.arrival.is_some() {
+            ui.scroll_to_rect(self.target, None);
+        }
+        audit_control(ctx, self.text, control.state, None);
+
+        let painter = ui.painter().with_clip_rect(list_rect);
+        if let Some(fill) = Element::NoFill.fill(ctx, control.state) {
+            let radius = style::appearance(ctx).corner_radius();
+            painter.rect_filled(self.target, radius, fill);
+        }
+        let role = match control.state {
+            State::Default => Role::TextMuted,
+            state => Element::NoFill.text_role(state),
+        };
+        let width = self.text_place.width();
+        let text = text::cut_end(ctx, self.text, TextStyle::Caption, role, width);
+        paint_line(&painter, self.text_place, self.align, text, control.state);
+        if control.has_focus {
+            focus_ring::inside(&painter, self.target, Element::NoFill);
+        }
+        Some(control)
+    }
+}
+
+fn horizontal_padding(appearance: &Appearance) -> f32 {
+    appearance.length(Length::Space12)
+}
+
+enum Contents {
+    Rows { count: usize },
+    EmptyMessage(EmptyMessage),
+}
+
+impl Contents {
+    fn height(&self, row_height: f32, scale: GlobalScale) -> f32 {
+        match self {
+            Self::Rows { count } => *count as f32 * row_height,
+            Self::EmptyMessage(message) => scale.round(message.height()).max(row_height),
+        }
+    }
+}
+
+struct EmptyMessage {
+    galley: Arc<Galley>,
+    vertical_padding: f32,
+}
+
+impl EmptyMessage {
+    fn height(&self) -> f32 {
+        self.galley.size().y + 2.0 * self.vertical_padding
+    }
+
+    fn paint(self, painter: &Painter, min: Pos2) {
+        let color = style::color(painter.ctx(), Role::TextMuted);
+        let text_min = min + vec2(0.0, self.vertical_padding);
+        painter.galley(text_min, self.galley, color);
+    }
+}
+
+struct Header<'a> {
+    label_title: &'a str,
+    titles: Rect,
+    height: f32,
+}
+
+impl Header<'_> {
+    fn line(&self) -> Rect {
+        let bottom = self.titles.top() + self.height;
+        Rect::from_min_max(self.titles.left_bottom(), pos2(self.titles.right(), bottom))
+    }
+}
+
+struct Area<'a> {
+    list: Rect,
+    header: Option<Header<'a>>,
+    uncovered_body: Rect,
+    row_height: f32,
+    columns: ColumnPlaces<'a>,
+    scale: GlobalScale,
+}
+
+impl<'a> Area<'a> {
+    fn allocate(ui: &mut Ui, contents: &Contents, table: Option<Table<'a>>) -> Self {
         let appearance = style::appearance(ui.ctx());
         let scale = appearance.scale();
         let row_height = appearance.length(Length::SizeRow);
-        let height = message.map_or(row_count as f32 * row_height, |message| {
-            let padding = 2.0 * appearance.length(Length::Space4);
-            scale.round(message.size().y + padding).max(row_height)
-        });
-        let (_, space) = ui.allocate_space(vec2(ui.available_width(), height));
+        let header_height = if table.is_some() {
+            row_height + appearance.length(Length::LineWidth)
+        } else {
+            0.0
+        };
+        let size = vec2(
+            ui.available_width(),
+            header_height + contents.height(row_height, scale),
+        );
+        let (_, space) = ui.allocate_space(size);
         let top = scale.round(space.top());
+        let list = Rect::from_min_max(
+            pos2(scale.round(space.left()), top),
+            pos2(scale.round(space.right()), top + size.y),
+        );
+
+        // The header row stays at the top of the view until the list ends.
+        let header_top = scale
+            .round(ui.clip_rect().top())
+            .min(list.bottom() - header_height)
+            .max(top);
         Self {
-            list: Rect::from_min_max(
-                pos2(scale.round(space.left()), top),
-                pos2(scale.round(space.right()), top + height),
-            ),
+            list,
+            header: table.map(|table| Header {
+                label_title: table.label_title,
+                titles: Rect::from_x_y_ranges(list.x_range(), header_top..=header_top + row_height),
+                height: header_height,
+            }),
+            uncovered_body: list.with_min_y(header_top + header_height),
             row_height,
+            columns: ColumnPlaces::new(
+                ui.ctx(),
+                list.x_range(),
+                table.map_or(&[][..], |table| table.columns),
+            ),
+            scale,
         }
     }
 
@@ -1044,7 +1229,7 @@ impl Area {
     }
 
     fn row(&self, position: usize) -> Rect {
-        let top = self.list.top() + position as f32 * self.row_height;
+        let top = self.body_top() + position as f32 * self.row_height;
         Rect::from_min_size(
             pos2(self.list.left(), top),
             vec2(self.list.width(), self.row_height),
@@ -1056,7 +1241,7 @@ impl Area {
         if !view.is_positive() {
             return 0..0;
         }
-        let position_at = |y: f32| (y - self.list.top()) / self.row_height;
+        let position_at = |y: f32| (y - self.rows_top) / self.row_height;
         // The conversion makes a negative number zero.
         let start = position_at(view.top()).floor() as usize;
         let end = position_at(view.bottom()).ceil() as usize;
@@ -1064,28 +1249,25 @@ impl Area {
     }
 }
 
-/// The horizontal place of the text in each column.
-struct ColumnPlaces {
-    label: Rangef,
-    /// The visible columns other than the first one.
-    cells: Vec<CellPlace>,
+struct ColumnPlaces<'a> {
+    gap: f32,
+    label_x: Rangef,
+    cells: Vec<CellPlace<'a>>,
 }
 
-struct CellPlace {
-    /// The index of the [`Column`].
-    index: usize,
-    range: Rangef,
-    align: Align,
+struct CellPlace<'a> {
+    column_index: usize,
+    column: Column<'a>,
+    x: Rangef,
 }
 
-impl ColumnPlaces {
-    fn new(ctx: &Context, list: Rangef, table: Option<Table>) -> Self {
+impl<'a> ColumnPlaces<'a> {
+    fn new(ctx: &Context, list_x: Rangef, columns: &'a [Column<'a>]) -> Self {
         let appearance = style::appearance(ctx);
         let scale = appearance.scale();
-        let padding = appearance.length(Length::Space12);
+        let padding = horizontal_padding(&appearance);
         let gap = appearance.length(Length::Space16);
-        let is_wide = ctx.content_rect().width() >= MIN_WIDE_WINDOW_WIDTH;
-        let columns = table.map_or(&[][..], |table| table.columns);
+        let is_wide = WidthClass::of(ctx) == WidthClass::Wide;
         let visible = || {
             columns
                 .iter()
@@ -1103,22 +1285,18 @@ impl ColumnPlaces {
         } else {
             2.0 * appearance.length(Length::Space48)
         };
-        let label_width = list.span() - 2.0 * padding - cells_width;
-        let left = list.min + padding;
-        let label = Rangef::new(left, left + label_width.max(min_label_width));
-        let mut end = label.max;
+        let label_width = list_x.span() - 2.0 * padding - cells_width;
+        let left = list_x.min + padding;
+        let label_x = Rangef::new(left, left + label_width.max(min_label_width));
+        let mut right = label_x.max;
         let cells = visible()
-            .map(|(index, column)| {
-                let start = end + gap;
-                end = start + scale.round(column.width);
+            .map(|(column_index, column)| {
+                let left = right + gap;
+                right = left + scale.round(column.width);
                 CellPlace {
-                    index,
-                    range: Rangef::new(start, end),
-                    align: if column.is_number {
-                        Align::Max
-                    } else {
-                        Align::Min
-                    },
+                    column_index,
+                    column: *column,
+                    x: Rangef::new(left, right),
                 }
             })
             .collect();
@@ -1170,7 +1348,7 @@ impl ColumnPlaces {
 impl CellPlace<'_> {
     fn paint(&self, painter: &Painter, cell: &Cell, row_y: Rangef, look: RowLook) {
         let ctx = painter.ctx();
-        let mut job = text::tabular_numbers(ctx, &cell.text, TextStyle::Body, look.cell_role());
+        let mut job = text::numbers(ctx, &cell.text, TextStyle::Body, look.cell_role());
         // egui permits 0.5 points more than this width.
         job.wrap = TextWrapping::truncate_at_width(self.x.span() - 0.5);
         let text = ctx.fonts_mut(|fonts| fonts.layout_job(job));
@@ -1198,34 +1376,39 @@ pub enum EnabledState {
     Pressed,
 }
 
-/// Paints one row of a list with its icon and its label. A
-/// program that shows the states of a row, for example the gallery, uses this
-/// function. All other programs use [`List`].
-///
-/// # Panics
-///
-/// Panics if the program did not call [`style::apply`] before.
-pub fn paint_row<K>(painter: &Painter, rect: Rect, row: &Row<K>, look: RowLook) {
-    let ctx = painter.ctx();
-    let appearance = style::appearance(ctx);
-    let RowLook {
-        state,
-        is_selected,
-        has_focus,
-    } = look;
-    let element = if is_selected {
-        Element::Accent
-    } else {
-        Element::NoFill
-    };
-    // The mock shows that a disabled row that is selected keeps a gray fill.
-    let fill = if is_selected && state == State::Disabled {
-        Some(Role::Fill)
-    } else {
-        element.fill_role(state)
-    };
-    if let Some(fill) = fill {
-        painter.rect_filled(rect, appearance.corner_radius(), style::color(ctx, fill));
+impl RowLook {
+    const fn state(self) -> State {
+        match self {
+            Self::Enabled { state, .. } => match state {
+                EnabledState::Default => State::Default,
+                EnabledState::Hover => State::Hover,
+                EnabledState::Pressed => State::Pressed,
+            },
+            Self::Disabled { .. } => State::Disabled,
+        }
+    }
+
+    const fn is_selected(self) -> bool {
+        match self {
+            Self::Enabled { is_selected, .. } | Self::Disabled { is_selected } => is_selected,
+        }
+    }
+
+    const fn element(self) -> Element {
+        if self.is_selected() {
+            Element::Accent
+        } else {
+            Element::NoFill
+        }
+    }
+
+    const fn fill_role(self) -> Option<Role> {
+        match self {
+            // The mock of the design shows a gray fill for this state, but `Element::fill_role`
+            // gives no fill to a disabled element.
+            Self::Disabled { is_selected: true } => Some(Role::Fill),
+            _ => self.element().fill_role(self.state()),
+        }
     }
 
     const fn label_role(self) -> Role {
@@ -1283,36 +1466,21 @@ pub fn paint_row<K>(painter: &Painter, rect: Rect, row: &Row<K>, look: RowLook) 
             style::color(ctx, role),
         );
     }
-
-    let role = element.text_role(state);
-    let padding = appearance.length(Length::Space12);
-    let mut label = Rangef::new(rect.left() + padding, rect.right() - padding);
-    if let Some(icon) = row.icon {
-        let side = appearance.length(Length::SizeIcon);
-        let top = rect.top() + appearance.scale().round((rect.height() - side) / 2.0);
-        let square = Rect::from_min_size(pos2(label.min, top), Vec2::splat(side));
-        icons::paint(painter, square, icon, style::color(ctx, role));
-        label.min += side + appearance.length(Length::Space8);
-    }
-    let cut = if row.is_file_name {
-        text::cut_middle(ctx, &row.label, TextStyle::Body, role, label.span())
-    } else {
-        text::cut_end(ctx, &*row.label, TextStyle::Body, role, label.span())
-    };
-    let place = Rect::from_x_y_ranges(label, rect.y_range());
-    paint_text(painter, place, cut, state);
 }
 
-/// Paints one line of text in the vertical center of `place`. A disabled text
-/// has the dashed line.
-fn paint_text(painter: &Painter, place: Rect, text: Arc<Galley>, state: State) {
+fn paint_line(painter: &Painter, place: Rect, align: Align, text: Arc<Galley>, state: State) {
     if !place.is_positive() {
         return;
     }
     let ctx = painter.ctx();
     let scale = style::appearance(ctx).scale();
-    let top = place.top() + scale.round((place.height() - text.size().y) / 2.0);
-    let line = Rect::from_min_size(pos2(place.left(), top), text.size());
+    let space = place.size() - text.size();
+    let left = match align {
+        Align::Max => scale.round(place.left() + space.x),
+        _ => place.left(),
+    };
+    let top = place.top() + scale.round(space.y / 2.0);
+    let line = Rect::from_min_size(pos2(left, top), text.size());
     painter.galley(line.min, text, style::color(ctx, Role::Text));
     if state == State::Disabled && line.is_positive() {
         dashed::below_label(painter, line);
@@ -1350,6 +1518,10 @@ mod tests {
 
     const NAMES: [&str; 5] = ["Archive", "Pictures", "Music", "Projects", "Bin"];
     const EMPTY: &str = "There are no folders. Press Ctrl+N to make a folder.";
+    const COLUMNS: [Column; 2] = [
+        Column::text("Kind", 120.0).least_important(),
+        Column::number("Size", 80.0),
+    ];
     const CTRL: Modifiers = Modifiers {
         ctrl: true,
         command: true,
@@ -1375,8 +1547,7 @@ mod tests {
         columns: Option<&'static [Column<'static>]>,
         selection_mode: SelectionMode,
         is_list_enabled: bool,
-        /// The height of the scroll area around the list.
-        view_height: Option<f32>,
+        scroll_area: Option<ListScrollArea>,
         list: ListState<usize>,
     }
 
@@ -1422,9 +1593,29 @@ mod tests {
                 columns: None,
                 selection_mode: SelectionMode::Multiple,
                 is_list_enabled: true,
-                view_height: None,
+                scroll_area: None,
                 list: ListState::new(),
             }
+        }
+
+        fn table_with_sizes_in_different_order_than_names() -> Self {
+            let mut window = Self::new();
+            window.columns = Some(&COLUMNS);
+            let sizes = [
+                ("9 KB", 9.0),
+                ("80 KB", 80.0),
+                ("700 KB", 700.0),
+                ("5 KB", 5.0),
+            ];
+            window.rows = window
+                .rows
+                .into_iter()
+                .zip(sizes)
+                .map(|(row, (text, size))| {
+                    row.cell(Cell::text("Folder")).cell(Cell::value(size, text))
+                })
+                .collect();
+            window
         }
 
         fn disable(&mut self, key: usize) {
@@ -1477,7 +1668,11 @@ mod tests {
                 let output = if let Some(area) = self.scroll_area {
                     ScrollArea::vertical()
                         .auto_shrink(false)
-                        .show(&mut content, |ui| list.show(ui, state))
+                        .show(&mut content, |ui| {
+                            let output = list.show(ui, state);
+                            ui.allocate_space(vec2(1.0, area.space_below_list));
+                            output
+                        })
                         .inner
                 } else {
                     list.show(&mut content, state)
@@ -1850,7 +2045,7 @@ mod tests {
 
     #[test]
     fn given_cursor_when_above_a_row_then_only_that_row_has_the_hover_fill() {
-        let mut window = Window::new();
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
         window.run(vec![]);
         let position = window.place(1).center();
 
@@ -1863,6 +2058,9 @@ mod tests {
         for key in [0, 2, 3] {
             assert_eq!(frame.painted.fill(window.place(key)), None);
         }
+        assert_eq!(frame.painted.text("80 KB").1, window.color(Role::Text));
+        assert_eq!(frame.painted.text("9 KB").1, window.color(Role::TextMuted));
+        assert_eq!(frame.painted.text("Archive").1, window.color(Role::Text));
     }
 
     #[test]
@@ -2297,6 +2495,317 @@ mod tests {
     }
 
     #[test]
+    fn given_table_when_shown_then_header_row_and_columns_of_the_design() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.size.x = WIDE_WINDOW_WIDTH;
+
+        let frame = window.run(vec![]);
+
+        let line_below_titles = Rect::from_x_y_ranges(0.0..=WIDE_WINDOW_WIDTH, 28.0..=29.0);
+        assert_eq!(
+            frame.painted.fill(line_below_titles),
+            Some(window.color(Role::Border))
+        );
+        assert_eq!(window.place(0).top(), 29.0);
+        let muted = window.color(Role::TextMuted);
+        for title in ["Name", "Kind", "Size"] {
+            let (place, color) = frame.painted.text(title);
+            assert_eq!((place.top(), place.height(), color), (6.0, 16.0, muted));
+        }
+        let kind_x = Rangef::new(732.0, 852.0);
+        let size_x = Rangef::new(868.0, 948.0);
+        assert_eq!(frame.painted.text("Name").0.left(), 12.0);
+        assert_eq!(frame.painted.text("Kind").0.left(), kind_x.min);
+        assert_eq!(frame.painted.text("Folder").0.left(), kind_x.min);
+        assert_eq!(size_x.min - kind_x.max, 16.0);
+        for number in ["Size", "9 KB", "700 KB"] {
+            let right = frame.painted.text(number).0.right();
+            assert!(
+                (size_x.max - 1.0..=size_x.max + 0.6).contains(&right),
+                "{number}: {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn given_selected_row_when_shown_then_its_cells_have_the_color_of_its_label() {
+        for (focused, fill, text) in [
+            (true, Role::Accent, Role::OnAccent),
+            (false, Role::Fill, Role::Text),
+        ] {
+            let mut window = Window::table_with_sizes_in_different_order_than_names();
+            window.run(vec![]);
+            window.click(1, Modifiers::NONE);
+
+            let frame = window.run_with(RawInput {
+                time: Some(window.time_secs + SECS_LONGER_THAN_DOUBLE_PRESS),
+                focused,
+                events: vec![Event::PointerGone],
+                ..window_input()
+            });
+
+            assert_eq!(
+                frame.painted.fill(window.place(1)),
+                Some(window.color(fill))
+            );
+            assert_eq!(frame.painted.text("80 KB").1, window.color(text));
+            assert_eq!(frame.painted.text("9 KB").1, window.color(Role::TextMuted));
+        }
+    }
+
+    #[test]
+    fn given_numbers_in_cells_when_shown_then_each_digit_has_the_same_width() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        for (key, text) in [(0, "111"), (1, "000")] {
+            window.rows[key] = Row::new(key, NAMES[key])
+                .cell(Cell::text("Folder"))
+                .cell(Cell::value(1.0, text));
+        }
+
+        let frame = window.run(vec![]);
+
+        assert_eq!(
+            frame.painted.text("111").0.width(),
+            frame.painted.text("000").0.width()
+        );
+    }
+
+    #[test]
+    fn given_disabled_row_of_a_table_when_shown_then_dashed_line_below_each_text() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.size.x = WIDE_WINDOW_WIDTH;
+        window.disable(1);
+        window.run(vec![]);
+        let row = window.place(1);
+
+        let frame = window.run(vec![Event::PointerMoved(row.center())]);
+
+        assert_eq!(frame.painted.fill(row), None);
+        for text in ["Pictures", "80 KB"] {
+            assert_eq!(frame.painted.text(text).1, window.color(Role::TextDisabled));
+        }
+        let mut lines = frame.painted.dashes();
+        lines.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        let starts: Vec<_> = lines.iter().map(|line| line.left()).collect();
+        assert_eq!(starts, [12.0, 732.0, frame.painted.text("80 KB").0.left()]);
+        for line in lines {
+            assert_eq!((line.height(), line.bottom()), (1.0, row.top() + 24.0));
+        }
+    }
+
+    #[test]
+    fn given_titles_when_used_then_fill_and_ring_of_a_row() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.run(vec![]);
+        let position = pos2(600.0, 14.0);
+        let middle_of_gap_before_column = 548.0 - 16.0 / 2.0;
+        let right_edge_of_table = 640.0;
+        let title = Rect::from_x_y_ranges(
+            middle_of_gap_before_column..=right_edge_of_table,
+            0.0..=28.0,
+        );
+
+        let hover = window.run(vec![Event::PointerMoved(position)]);
+        let pressed = window.run(vec![button(position, Modifiers::NONE, true)]);
+        window.run(vec![button(position, Modifiers::NONE, false)]);
+        let gone = window.run(vec![Event::PointerGone]);
+        let focus = window.key(Key::Tab);
+
+        assert_eq!(hover.painted.fill(title), Some(window.color(Role::Fill)));
+        assert_eq!(hover.painted.text("Size").1, window.color(Role::Text));
+        assert_eq!(
+            pressed.painted.fill(title),
+            Some(window.color(Role::FillHover))
+        );
+        assert_eq!(gone.painted.fill(title), None);
+        assert_eq!(gone.painted.text("Size").1, window.color(Role::TextMuted));
+        assert_eq!(
+            focus.painted.rings(),
+            [(title, window.color(Role::AccentBorder))]
+        );
+    }
+
+    #[test]
+    fn given_long_titles_when_shown_then_cut_before_the_next_column() {
+        const LONG: [Column; 2] = [
+            Column::text("A title that is much longer than its column", 60.0),
+            Column::number("A second title that is too long", 60.0),
+        ];
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.columns = Some(&LONG);
+
+        let frame = window.run(vec![]);
+
+        let [first, second] = LONG.map(|column| frame.painted.text(column.title).0);
+        assert!(second.left() - first.right() >= 16.0, "{first} {second}");
+        assert!(second.right() <= 628.6, "{second}");
+    }
+
+    #[test]
+    fn given_long_texts_when_shown_then_cut_before_the_next_column() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.size.x = WIDE_WINDOW_WIDTH;
+        let long = "A name that is much longer than its column. ".repeat(6);
+        window.rows[0] = Row::new(0, format!("{long}.pdf"))
+            .file_name()
+            .cell(Cell::text(long.clone()))
+            .cell(Cell::value(1.0, "123 456 789 012 bytes"));
+
+        let frame = window.run(vec![]);
+
+        let mut texts: Vec<(Rect, String)> = frame
+            .painted
+            .0
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(text) => {
+                    let place = Rect::from_min_size(text.pos, text.galley.size());
+                    let drawn = text.galley.rows.iter().map(|row| row.text()).collect();
+                    (place.center().y == 43.0).then_some((place, drawn))
+                }
+                _ => None,
+            })
+            .collect();
+        texts.sort_by(|(a, _), (b, _)| a.left().total_cmp(&b.left()));
+        let [(label, name), (kind, _), (size, _)] = &texts[..] else {
+            panic!("{texts:?}");
+        };
+        assert!(name.contains('…') && name.ends_with(".pdf"), "{name}");
+        assert!(kind.left() - label.right() >= 16.0);
+        assert!(size.left() - kind.right() >= 16.0);
+        assert!(size.right() <= 948.6);
+    }
+
+    #[test]
+    fn given_window_width_when_less_than_960_then_least_important_column_hidden() {
+        for (width, is_visible) in [(WIDE_WINDOW_WIDTH, true), (WIDE_WINDOW_WIDTH - 1.0, false)] {
+            let mut window = Window::table_with_sizes_in_different_order_than_names();
+            window.size.x = width;
+
+            let frame = window.run(vec![]);
+
+            assert_eq!(frame.painted.has_text("Kind"), is_visible);
+            assert_eq!(frame.painted.has_text("Folder"), is_visible);
+            assert!(frame.painted.has_text("Size") && frame.painted.has_text("Name"));
+        }
+    }
+
+    #[test]
+    fn given_title_when_pressed_then_rows_sorted_and_selection_stays() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.run(vec![]);
+        assert_eq!(window.visible_keys(), [0, 1, 2, 3]);
+        window.click(1, Modifiers::NONE);
+
+        let size = pos2(600.0, 14.0);
+        let press = window.run(vec![
+            Event::PointerMoved(size),
+            button(size, Modifiers::NONE, true),
+        ]);
+        assert_eq!(window.visible_keys(), [3, 0, 1, 2]);
+        assert_eq!(press.painted.text("Size").1, window.color(Role::Text));
+        assert_eq!((window.selected(), window.current()), (vec![1], Some(1)));
+        assert!(
+            press.has_focus,
+            "a press on a title does not move the focus"
+        );
+        window.run(vec![button(size, Modifiers::NONE, false)]);
+        window.click(3, Modifiers::SHIFT);
+        assert_eq!(window.selected(), [0, 1, 3]);
+
+        window.rows[0] = Row::new(0, "archive")
+            .cell(Cell::text("Folder"))
+            .cell(Cell::text("Unknown"));
+        window.run(vec![]);
+        assert_eq!(window.visible_keys(), [3, 1, 2, 0]);
+
+        window.click_at(pos2(20.0, 14.0), Modifiers::NONE);
+        assert_eq!(window.visible_keys(), [0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn given_sorted_table_when_letter_typed_then_first_row_on_the_screen_selected() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.rows[3] = Row::new(3, "Projects")
+            .cell(Cell::text("Folder"))
+            .cell(Cell::value(5.0, "5 KB"));
+        window.run(vec![]);
+        window.click(2, Modifiers::NONE);
+        window.type_text("p");
+        assert_eq!(window.selected(), [1]);
+
+        window.click_at(pos2(600.0, 14.0), Modifiers::NONE);
+        assert_eq!(window.visible_keys(), [3, 0, 1, 2]);
+        window.type_text("p");
+
+        assert_eq!(window.selected(), [3]);
+    }
+
+    #[test]
+    fn given_rows_without_a_cell_when_sorted_then_at_the_end() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.rows[0] = Row::new(0, "Archive").cell(Cell::text("Folder"));
+        window.rows[2] = Row::new(2, "Music").cell(Cell::text("Folder"));
+        window.run(vec![]);
+
+        window.click_at(pos2(600.0, 14.0), Modifiers::NONE);
+
+        assert_eq!(window.visible_keys(), [3, 1, 0, 2]);
+    }
+
+    #[test]
+    fn given_sorted_table_when_tab_pressed_then_focus_on_the_title_of_the_sorted_column() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.run(vec![]);
+        window.click_at(pos2(600.0, 14.0), Modifiers::NONE);
+
+        let frame = window.key(Key::Tab);
+
+        let (ring, _) = frame.painted.rings()[0];
+        assert_eq!((ring.right(), ring.top()), (640.0, 0.0));
+        assert!(ring.left() > frame.painted.text("Name").0.right(), "{ring}");
+    }
+
+    #[test]
+    fn given_contents_below_a_table_when_scrolled_to_them_then_header_row_out_of_view() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.scroll_area = Some(ListScrollArea {
+            height: 150.0,
+            space_below_list: 1000.0,
+        });
+        window.run(vec![]);
+
+        let lines_past_table = 20.0;
+        window.turn_wheel_down(lines_past_table);
+        let frame = window.run(vec![]);
+
+        assert!(window.list.visible_rows().is_empty());
+        let (title, _) = frame.painted.text("Name");
+        assert!(title.bottom() <= 0.0, "{title}");
+    }
+
+    #[test]
+    fn given_table_when_only_keyboard_used_then_titles_and_rows_are_two_stops() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.run(vec![]);
+
+        window.key(Key::Tab);
+        let on_name = window.run(vec![]);
+        assert!(!on_name.has_focus);
+        assert_eq!(on_name.painted.rings()[0].0.min, Pos2::ZERO);
+        window.key(Key::ArrowRight);
+        assert_eq!(window.visible_keys(), [0, 1, 2, 3]);
+        window.key(Key::Space);
+        assert_eq!(window.visible_keys(), [3, 0, 1, 2]);
+
+        assert!(window.key(Key::Tab).has_focus);
+        assert_eq!(window.current(), Some(3));
+        window.key(Key::ArrowDown);
+        assert_eq!(window.selected(), [0]);
+        assert!(!window.key(Key::Tab).has_focus);
+    }
+
+    #[test]
     fn given_long_list_in_scroll_area_when_keys_used_then_current_row_visible() {
         let mut window = Window::new();
         window.scroll_area = Some(ListScrollArea::with_height(100.0));
@@ -2341,6 +2850,47 @@ mod tests {
     }
 
     #[test]
+    fn given_long_table_in_scroll_area_when_keys_used_then_row_visible_below_the_header_row() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.scroll_area = Some(ListScrollArea::with_height(150.0));
+        window.rows = (0..1000)
+            .map(|key| {
+                Row::new(key, format!("Note {key}"))
+                    .cell(Cell::text("Note"))
+                    .cell(Cell::value(-(key as f64), "1 KB"))
+            })
+            .collect();
+        window.run(vec![]);
+        assert_eq!(window.visible_keys(), [0, 1, 2, 3, 4]);
+
+        window.key(Key::Tab);
+        window.key(Key::Tab);
+        for _ in 0..20 {
+            window.key(Key::ArrowDown);
+        }
+        let frame = window.run(vec![]);
+        assert_eq!(window.place(20).height(), 28.0);
+        assert_eq!(frame.painted.text("Name").0.top(), 6.0);
+        for _ in 0..10 {
+            window.key(Key::ArrowUp);
+        }
+        window.run(vec![]);
+        let place = window.place(10);
+        assert_eq!(place.height(), 28.0);
+        assert!(place.top() >= 29.0, "{place}");
+
+        window.click_at(pos2(580.0, 14.0), Modifiers::NONE);
+        window.run(vec![]);
+        assert_eq!(window.selected(), [10]);
+        assert_eq!(window.place(10).height(), 28.0);
+        assert!(
+            window
+                .visible_keys()
+                .is_sorted_by(|above, below| above > below)
+        );
+    }
+
+    #[test]
     fn given_row_selected_by_the_program_when_shown_then_scrolled_to_it_one_time() {
         let mut window = Window::new();
         window.scroll_area = Some(ListScrollArea::with_height(60.0));
@@ -2382,6 +2932,33 @@ mod tests {
     }
 
     #[test]
+    fn given_window_lower_than_the_header_row_when_scrolled_then_no_row_visible() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.size = vec2(30.0, 20.0);
+        window.scroll_area = Some(ListScrollArea::with_height(20.0));
+        window.run(vec![]);
+
+        window.list.select(3);
+        let frame = window.settle();
+
+        assert_eq!(frame.painted.text("Name").0.top(), 6.0);
+        assert!(window.list.visible_rows().is_empty());
+    }
+
+    #[test]
+    fn given_title_out_of_the_window_when_keys_used_then_not_reached() {
+        let mut window = Window::table_with_sizes_in_different_order_than_names();
+        window.size.x = 30.0;
+        window.run(vec![]);
+
+        window.key(Key::Tab);
+        window.key(Key::ArrowRight);
+        window.key(Key::Space);
+
+        assert_eq!(window.list.sort_column, Some(SortColumn::Label));
+    }
+
+    #[test]
     fn given_window_that_is_too_small_when_shown_then_no_panic() {
         for size in [
             Vec2::ZERO,
@@ -2390,7 +2967,7 @@ mod tests {
             vec2(100.0, 60.0),
         ] {
             for is_empty in [false, true] {
-                let mut window = Window::new();
+                let mut window = Window::table_with_sizes_in_different_order_than_names();
                 window.size = size;
                 window.scroll_area = Some(ListScrollArea::with_height(size.y));
                 window.rows[0] = window.rows[0].clone().icon(Icon::Folder).file_name();
@@ -2399,7 +2976,10 @@ mod tests {
                 }
                 window.run(vec![]);
                 window.key(Key::Tab);
+                window.key(Key::Tab);
                 window.key(Key::ArrowDown);
+                window.columns = None;
+                window.run(vec![]);
             }
         }
     }
