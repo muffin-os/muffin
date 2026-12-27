@@ -1,0 +1,40 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_binary(
+    name = "screenshot",
+    srcs = [
+        "main.rs",
+        "script.rs",
+    ],
+    crate_root = "main.rs",
+    data = [
+        "//muffinos:disk",
+        "//muffinos:iso",
+        "@e2fsprogs//:debugfs",
+        "@e2fsprogs//:e2fsck",
+        "@ovmf//:x64_code",
+        "@ovmf//:x64_vars",
+    ],
+    edition = "2024",
+    rustc_env = {
+        "BOOTABLE_ISO": "$(rootpath //muffinos:iso)",
+        "DISK_IMAGE": "$(rootpath //muffinos:disk)",
+        "MUFFIN_DEBUGFS": "$(rootpath @e2fsprogs//:debugfs)",
+        "MUFFIN_E2FSCK": "$(rootpath @e2fsprogs//:e2fsck)",
+        "OVMF_X86_64_CODE": "$(rootpath @ovmf//:x64_code)",
+        "OVMF_X86_64_VARS": "$(rootpath @ovmf//:x64_vars)",
+    },
+    deps = [
+        "//tests/support",
+        "//tools/bazel_run",
+        "@user_crates//clap",
+    ],
+)
+
+rust_test(
+    name = "test",
+    crate = ":screenshot",
+    size = "small",
+)
