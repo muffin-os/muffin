@@ -156,16 +156,10 @@ fn return_to_the_bar(ui: &mut UiSession) -> Result<(), String> {
         |ui| ui.key("ret"),
         &[LAYER_SHOWN, BAR_UNFOCUSED, &row_focus_marker(5)],
     )?;
-    ui.sleep(Duration::from_secs(1))?;
-    check_absent(ui, line_count, "count=")?;
-    // The list is open or closed now. The press closes it and ends the activation of the bar.
-    ui.move_to((700, 400))?;
-    after(
-        ui,
-        |ui| ui.click(MouseButton::Left),
-        &[focus_line(NOTES, true)],
-    )
-    .map(drop)
+    ui.check_no_line(first_line_index, NOTES_FOCUSED)?;
+    ui.act_and_wait(|ui| ui.key("esc"), &[LAYER_HIDDEN, BAR_FOCUSED])?;
+    ui.act_and_wait(|ui| ui.key("esc"), &[BAR_UNFOCUSED, NOTES_FOCUSED])
+        .map(drop)
 }
 
 fn press_esc_before_the_list_has_the_keyboard(ui: &mut UiSession) -> Result<(), String> {
