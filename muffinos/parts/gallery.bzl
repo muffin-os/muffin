@@ -1,3 +1,3 @@
-"""This part holds the gallery application."""
-
-FILES = {}
+FILES = {
+    "bin/gallery": "//userspace/gallery",
+}

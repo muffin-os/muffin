@@ -1,0 +1,4 @@
+name: Gallery
+exec: /bin/gallery
+icon: image
+keywords: [components, controls, samples, icons, colors]

@@ -26,6 +26,22 @@ rust_test(
     size = "medium",
 )
 
+# The launcher reads the application file, so the test uses its parser.
+rust_test(
+    name = "application_file_test",
+    size = "small",
+    srcs = ["tests/application_file.rs"],
+    data = ["//muffinos:disk/usr/share/applications/gallery.yaml"],
+    edition = "2024",
+    env = {
+        "APPLICATION_FILE": "$(rootpath //muffinos:disk/usr/share/applications/gallery.yaml)",
+    },
+    deps = [
+        "//userspace/libs/ui",
+        "//userspace/system/launcher:core",
+    ],
+)
+
 rust_binary(
     name = "gallery",
     srcs = ["src/main.rs"],
