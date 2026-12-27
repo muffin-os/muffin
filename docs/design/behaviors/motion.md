@@ -7,7 +7,7 @@ The default themes have almost no animation. An answer to an input is always imm
 ## The rule
 
 When an input of the user changes an element, the element changes in the next frame, in one step.
-An animation between the input and the result is a delay, and this design has no delays.
+An animation between the input and the result is a delay, and the answer to an input never waits.
 
 ## What does not move
 

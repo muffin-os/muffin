@@ -15,7 +15,7 @@ The second table gives the decisions that the owner does not make. The design ma
 | Corners | The corners are square. | [Shapes and spacing](shapes-and-spacing.md) |
 | Depth | The design is flat. It uses only borders and color steps. It has no shadows. | [Shapes and spacing](shapes-and-spacing.md) |
 | Customization | A theme can change all named values. If a value can be a setting, it is a setting. | [Customization](guidelines/customization.md) |
-| Speed | There is no delay. The interface must feel faster than the user. | [Response](behaviors/response.md) |
+| Speed | The answer to a key press or a mouse press never waits. The interface must feel faster than the user. | [Response](behaviors/response.md) |
 | Motion | There is almost no motion. Only a change that the user does not cause has a fade. The fade takes 80 ms. | [Motion](behaviors/motion.md) |
 | Windows | The windows are tiled, and they use the dwindle layout. No window floats. The gap is 4 px. | [Tiling](behaviors/tiling.md) |
 | Window frame | A window has a title bar with the title and a close button. The focused window has an accent border. | [Window](components/window.md) |

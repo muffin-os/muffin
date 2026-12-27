@@ -17,7 +17,10 @@ For more detail, see [shapes and spacing](shapes-and-spacing.md) and [color pale
 
 The computer is faster than the eye, and the interface shows this speed.
 Each input gets a visible answer in the next frame.
-Nothing moves in answer to an input, and nothing waits for a timer.
+Nothing moves in answer to an input.
+
+The answer to a key press or a mouse press never waits.
+A tooltip and a progress bar are not answers to a key press or a mouse press. Thus they can wait (`time.tooltip-delay`, `time.progress-delay`).
 
 For more detail, see [response](behaviors/response.md) and [motion](behaviors/motion.md).
 
