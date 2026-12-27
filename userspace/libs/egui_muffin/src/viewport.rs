@@ -126,6 +126,8 @@ impl ViewportInput {
             // No DPI value reaches userspace.
             native_pixels_per_point: Some(1.0),
             focused: Some(self.has_focus),
+            // This is the place on the screen, in display pixels.
+            inner_rect: Some(egui::Rect::from_min_size(rect.to_screen(Pos2::ZERO), size)),
             ..ViewportInfo::default()
         };
         Ok(RawInput {
