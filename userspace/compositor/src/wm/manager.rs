@@ -1,5 +1,6 @@
 use std::mem;
 
+use compositor_protocol::layer::LayerRole;
 use compositor_protocol::seat::CursorShape;
 use compositor_seat::{PressedKey, WindowManagement};
 use gfx::api::Rect;
@@ -69,13 +70,21 @@ struct TitleBarPress {
     time: Instant,
 }
 
-/// This is what the user did with a shortcut.
+impl TitleBarPress {
+    fn is_still_at(self, point: Point, scale: f32) -> bool {
+        self.point.distance_px(point) <= MAX_STILL_PRESS_DISTANCE_UNSCALED_PX * scale
+    }
+
+    fn is_double_press_after(self, earlier: Self, scale: f32) -> bool {
+        self.window == earlier.window
+            && self.time.duration_since(earlier.time) <= MAX_DOUBLE_PRESS_INTERVAL
+            && earlier.is_still_at(self.point, scale)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutUse {
-    /// The window management did an action for the windows or the workspaces. The action can
-    /// have no effect.
-    Windows,
-    /// The user calls the layer surface with this role.
+    WindowAction,
     Role(LayerRole),
 }
 
@@ -95,7 +104,7 @@ pub struct WindowManager {
     /// The user holds the left button after the press that started the drag of a gap.
     is_dragging: bool,
     effects: Vec<Effect>,
-    has_run_action: bool,
+    used_shortcut: Option<ShortcutUse>,
 }
 
 impl WindowManager {
@@ -111,7 +120,7 @@ impl WindowManager {
             pointer: None,
             is_dragging: false,
             effects: Vec::new(),
-            has_run_action: false,
+            used_shortcut: None,
         }
     }
 
@@ -174,7 +183,6 @@ impl WindowManager {
         }
     }
 
-    /// Returns the use of the last shortcut one time.
     pub fn take_used_shortcut(&mut self) -> Option<ShortcutUse> {
         self.used_shortcut.take()
     }
@@ -230,6 +238,11 @@ impl WindowManager {
         let effects = self.controller.set_full_screen(window, is_full_screen)?;
         self.receive_effects(effects);
         Ok(())
+    }
+
+    pub fn end_full_screen(&mut self) {
+        let effects = self.controller.end_full_screen();
+        self.receive_effects(effects);
     }
 
     pub fn set_work_area(&mut self, work_area: Rect) {
@@ -295,6 +308,16 @@ impl WindowManager {
     }
 }
 
+fn called_layer_role(action: Action) -> Option<LayerRole> {
+    match action {
+        Action::OpenLauncher => Some(LayerRole::Launcher),
+        Action::ShowShortcutSheet => Some(LayerRole::ShortcutSheet),
+        Action::FocusMenuBar => Some(LayerRole::Bar),
+        Action::FocusNewestNotification => Some(LayerRole::Notification),
+        _ => None,
+    }
+}
+
 fn protocol_shape(shape: controller::CursorShape) -> CursorShape {
     match shape {
         controller::CursorShape::ResizeHorizontal => CursorShape::ResizeHorizontal,
@@ -306,12 +329,16 @@ fn protocol_shape(shape: controller::CursorShape) -> CursorShape {
 
 impl<Id: Into<WindowId>> WindowManagement<Id> for WindowManager {
     fn press_with_super(&mut self, key: PressedKey) {
-        let effects = keys::super_shortcut(key)
-            .and_then(|shortcut| self.config.shortcuts().action(shortcut))
-            .and_then(|action| self.controller.run_action(action));
-        if let Some(effects) = effects {
-            self.has_run_action = true;
-            self.add(effects);
+        let action =
+            keys::super_shortcut(key).and_then(|shortcut| self.config.shortcuts().action(shortcut));
+        let Some(action) = action else {
+            return;
+        };
+        if let Some(role) = called_layer_role(action) {
+            self.used_shortcut = Some(ShortcutUse::Role(role));
+        } else if let Some(effects) = self.controller.run_action(action) {
+            self.used_shortcut = Some(ShortcutUse::WindowAction);
+            self.receive_effects(effects);
         }
     }
 
@@ -592,7 +619,8 @@ mod tests {
         assert_eq!(desk.focused, Some(2));
         desk.press_with_super(named_key(KeyCode::LEFT));
         assert_eq!(desk.focused, Some(1));
-        assert!(desk.windows.take_has_run_action());
+        let used = desk.windows.take_used_shortcut();
+        assert_eq!(used, Some(ShortcutUse::WindowAction));
 
         desk.press_with_super(character_key('z'));
         assert_eq!(desk.windows.take_used_shortcut(), None);
@@ -602,10 +630,10 @@ mod tests {
     fn four_shortcuts_call_a_layer_surface() {
         let mut desk = Desk::with_windows(2, Config::default());
         for (key, role) in [
-            (named(KeyCode::SPACE), LayerRole::Launcher),
-            (character('/'), LayerRole::ShortcutSheet),
-            (character('n'), LayerRole::Notification),
-            (character('b'), LayerRole::Bar),
+            (named_key(KeyCode::SPACE), LayerRole::Launcher),
+            (character_key('/'), LayerRole::ShortcutSheet),
+            (character_key('n'), LayerRole::Notification),
+            (character_key('b'), LayerRole::Bar),
         ] {
             desk.press_with_super(key);
             let used = desk.windows.take_used_shortcut();
@@ -619,11 +647,11 @@ mod tests {
     fn the_end_of_the_full_screen_gives_the_window_its_place_again() {
         let mut desk = Desk::with_windows(2, Config::default());
         let place = desk.places[&2];
-        desk.windows.set_full_screen(WindowId(2), true);
-        desk.apply();
+        desk.windows.set_full_screen(WindowId(2), true).unwrap();
+        desk.apply_effects();
         assert_eq!(desk.places[&2], SCREEN);
         desk.windows.end_full_screen();
-        desk.apply();
+        desk.apply_effects();
         assert_eq!(desk.places[&2], place);
     }
 

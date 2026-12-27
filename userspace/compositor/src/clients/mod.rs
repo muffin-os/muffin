@@ -360,12 +360,7 @@ impl Clients {
             self.dismiss_layer(layer, screen);
         }
         match used_shortcut {
-            Some(ShortcutUse::WindowAction) => {
-                // We apply the effects first, so that the seat knows the new focused window
-                // when the keyboard goes back to the windows.
-                self.apply_effects(screen);
-                self.give_keyboard_to_windows(screen);
-            }
+            Some(ShortcutUse::WindowAction) => self.give_keyboard_to_windows(screen),
             Some(ShortcutUse::Role(role)) => self.press_role_shortcut(role, screen),
             None => {}
         }
@@ -390,14 +385,14 @@ impl Clients {
 
     fn close_overlays(&mut self, screen: &mut Screen) {
         self.close_menus(screen);
-        while let Some(id) = self.layers.exclusive_keyboard() {
+        while let Some(id) = self.layers.surface_with_exclusive_keyboard() {
             self.dismiss_layer(id, screen);
         }
     }
 
     fn close_menus(&mut self, screen: &mut Screen) {
         while let Some(id) = self.popups.first_menu() {
-            self.close_popups(id, screen);
+            self.close_popup_tree(id, screen);
         }
     }
 

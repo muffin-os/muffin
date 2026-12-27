@@ -86,12 +86,9 @@ impl App {
         self.frames.surface_owner_mut().set_commands(commands)
     }
 
-    /// `App::set_full_screen` starts or ends the full screen of the window. In the full
-    /// screen, the window covers the screen and the menu bar. A start has no effect when the
-    /// window does not have the focus of its workspace. The full screen also ends when a
-    /// different window of the workspace gets the focus, when the window moves to a
-    /// different workspace, with the shortcut that fills the workspace, and with the shortcut
-    /// that moves the focus to the menu bar.
+    /// In the full screen, the window covers the screen and the menu bar. A start has no effect
+    /// when the window does not have the focus of its workspace. The compositor also ends the
+    /// full screen itself, for example when a different window of the workspace gets the focus.
     /// [`App::window_rect`] shows the change after a later frame.
     pub fn set_full_screen(&mut self, is_full_screen: bool) -> io::Result<()> {
         self.frames

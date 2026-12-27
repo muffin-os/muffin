@@ -16,11 +16,10 @@
 //!
 //! The keyboard goes to the first of these that is present:
 //!
-//! 1. The last shown of the visible surfaces with [`KeyboardMode::Exclusive`] that no
-//!    window in the full screen covers.
-//! 2. The activated surface, while it is visible. [`KeyboardMode::OnActivation`]
-//!    tells when the activation of a surface starts and ends.
-//! 3. The focused window.
+//! 1. The open menu that opened last.
+//! 2. The visible surface with [`KeyboardMode::Exclusive`] that appeared last.
+//! 3. The visible surface with [`KeyboardMode::OnActivation`] that was activated last.
+//! 4. The focused window.
 //!
 //! A surface below a window in the full screen does not get the keyboard.
 //!
@@ -71,19 +70,28 @@ pub enum Layer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyboardMode {
     Never,
-    /// An [`ActivateEvent`] activates the surface. The activation ends when the
-    /// surface hides or closes, when the client sends [`ReleaseKeyboardRequest`],
-    /// when a window gets a press, when the user opens a window, when the user does a
-    /// shortcut for the windows or the workspaces, when a window in the full screen covers
-    /// the surface, and when a different surface with this mode gets an [`ActivateEvent`].
-    /// The activated surface has the keyboard while it is visible, no surface with
-    /// [`KeyboardMode::Exclusive`] is visible, and no popup takes the keyboard.
+    /// An [`ActivateEvent`] activates the surface. The surface takes the keyboard at that
+    /// time, or at its `Show` when it was hidden and no visible surface was activated after
+    /// it. Then the open menus close, and the visible surfaces with
+    /// [`KeyboardMode::Exclusive`] hide if no window covers them.
+    ///
+    /// Three types of surfaces can take the keyboard from this surface later: a menu, a
+    /// surface with [`KeyboardMode::Exclusive`], and a surface with this mode that gets an
+    /// [`ActivateEvent`]. When that surface hides or closes, the keyboard goes back to this
+    /// surface.
+    ///
+    /// The activation of the surface ends in these cases:
+    ///
+    /// - The surface hides or closes, or a window in the full screen covers it.
+    /// - A window gets a press, or the user opens a window.
+    /// - The user does a shortcut for the windows or the workspaces.
+    /// - A client sends [`FocusWindowRequest`](crate::shell::FocusWindowRequest). With the
+    ///   exception of [`LayerRole::Bar`], this is also true for
+    ///   [`GoToWorkspaceRequest`](crate::shell::GoToWorkspaceRequest).
+    /// - A client sends [`ReleaseKeyboardRequest`], which can also end the activation of
+    ///   different surfaces.
     OnActivation,
-    /// The surface has the keyboard for the full time that it is visible, with the
-    /// exception of the time in which a popup takes the keyboard or a window in the full
-    /// screen covers the surface. When more surfaces with this mode are visible, only the
-    /// last shown one has the keyboard. A shortcut for the windows or the workspaces hides
-    /// each surface with this mode that no window covers.
+    /// The surface takes the keyboard when it appears.
     Exclusive,
 }
 
@@ -198,7 +206,7 @@ pub struct ReleaseKeyboardResponse {}
 /// client opened or showed last gets it. The request has no effect when no surface has the role,
 /// or when a window in the full screen covers the surface.
 ///
-/// Each client can send this request, also a client without a surface.
+/// A client without a surface can also send this request.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivateRoleRequest {
     pub role: LayerRole,

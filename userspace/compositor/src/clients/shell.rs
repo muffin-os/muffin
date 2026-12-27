@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use compositor_protocol::layer::LayerRole;
 use compositor_protocol::shell::{
     CloseWindowRequest, CloseWindowResponse, FocusWindowRequest, FocusWindowResponse,
     GoToWorkspaceRequest, GoToWorkspaceResponse, RunActionRequest, RunActionResponse,

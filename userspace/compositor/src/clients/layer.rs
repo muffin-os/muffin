@@ -46,12 +46,11 @@ impl Clients {
                 Ok(())
             }
             LayerRequest::ReleaseKeyboard(ReleaseKeyboardRequest {}) => {
-                self.check_layer(id)?;
-                self.respond(
-                    id,
-                    LayerResponse::ReleaseKeyboard(ReleaseKeyboardResponse {}),
-                );
-                self.end_activation(id, screen);
+                self.require_layer_surface(id)?;
+                let response = ReleaseKeyboardResponse {};
+                self.respond_layer(id, LayerResponse::ReleaseKeyboard(response));
+                self.update_seat(screen, |seat, surfaces| seat.release_keyboard(id, surfaces));
+                self.waiting_keys.end_wait_for(Awaited::HiddenLayer(id));
                 Ok(())
             }
             LayerRequest::ActivateRole(ActivateRoleRequest { role, activation }) => {
@@ -156,19 +155,17 @@ impl Clients {
         self.update_seat(screen, |seat, surfaces| seat.end_activation(id, surfaces));
     }
 
-    pub(super) fn end_activation(&mut self, id: ClientId, screen: &Screen) {
-        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
-        let events = self.seat.end_activation(id, &surfaces);
-        self.send(events);
+    pub(super) fn is_last_activated_when_visible(&self, id: ClientId, screen: &Screen) -> bool {
+        self.seat
+            .is_last_activated_when_visible(id, &self.surfaces(screen))
     }
 
-    /// The user pressed the shortcut that calls the role `role`. A shortcut of the system
-    /// works in each application, so a window that covers the surface leaves the full screen.
     pub(super) fn press_role_shortcut(&mut self, role: LayerRole, screen: &mut Screen) {
+        // A shortcut of the system works in each application, also in the full screen.
         let target = self.layers.activation_target(role);
         if target.is_some_and(|id| self.layers.is_covered(id)) {
             self.windows.end_full_screen();
-            self.update_screen(screen);
+            self.update_screen_and_seat(screen);
         }
         let activation = ActivateEvent {
             action: None,

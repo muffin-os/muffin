@@ -109,10 +109,10 @@ const FIRST_SERIAL: InputSerial = InputSerial(1);
 /// `Seat` selects the surfaces that have the pointer and the keyboard.
 ///
 /// The keyboard goes to the first of these that is present: the popup that takes the
-/// keyboard, the layer surface with the exclusive keyboard, the activated layer surface,
-/// and the focused window. The last three stay selected while one before them has the
-/// keyboard. Thus the keyboard goes back when a popup closes and when a layer surface
-/// becomes hidden.
+/// keyboard, the layer surface with the exclusive keyboard, the last activated layer
+/// surface that is visible, and the focused window. The last three stay selected while one
+/// before them has the keyboard. Thus the keyboard goes back when a popup closes and when a
+/// layer surface becomes hidden.
 ///
 /// The functions without a result only change the selection. [`Seat::surfaces_changed`]
 /// returns the events that follow from it.
@@ -122,8 +122,9 @@ pub struct Seat<Id> {
     keyboard: Keyboard,
     keyboard_focus: Option<KeyboardFocus<Id>>,
     focused_window: Option<Id>,
-    /// A role activation selected this layer surface. It can be hidden.
-    activated_layer: Option<Id>,
+    /// Role activations selected these layer surfaces. The list has each surface one time, in
+    /// the sequence of the activations, with the newest at the end. Each one can be hidden.
+    activated_layers: Vec<Id>,
     /// This surface has the keyboard. It has the event `Focus` with `true`.
     keyboard_focus: Option<Id>,
     /// The surface with the keyboard has the press of these keys and not their
@@ -146,9 +147,6 @@ impl<Id: Copy + Eq> Seat<Id> {
             pointer,
             pointer_focus: None,
             keyboard: Keyboard::new(),
-            unmodified_keyboard: Keyboard::new(),
-            focused_window: None,
-            activated_layer: None,
             keyboard_focus: None,
             focused_window: None,
             activated_layers_oldest_first: Vec::new(),
@@ -257,10 +255,13 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.focused_window = window;
     }
 
-    /// Ends each activation of a layer surface. The events follow from
-    /// [`Seat::surfaces_changed`].
-    pub fn clear_activation(&mut self) {
-        self.activated_layer = None;
+    pub fn end_all_activations(&mut self) {
+        self.activated_layers_oldest_first.clear();
+    }
+
+    pub fn retain_activations(&mut self, should_keep: impl Fn(Id) -> bool) {
+        self.activated_layers_oldest_first
+            .retain(|&layer| should_keep(layer));
     }
 
     /// Selects the surfaces again after a surface opened, closed, moved, or changed its
@@ -283,19 +284,32 @@ impl<Id: Copy + Eq> Seat<Id> {
         if self.pointer_surface() == Some(closed) {
             self.leave_pointer_focus(&mut events);
         }
-        for selected in [&mut self.focused_window, &mut self.activated_layer] {
-            selected.take_if(|surface| *surface == closed);
-        }
-        if self.keyboard_focus == Some(closed) {
+        self.focused_window.take_if(|window| *window == closed);
+        self.remove_activation(closed);
+        if self.keyboard_surface() == Some(closed) {
             self.give_keyboard_to(None, &mut events);
         }
         events
     }
 
-    /// Selects `layer` for the keyboard until a different activation, a press in a
-    /// window, [`Seat::clear_activation`], [`Seat::end_activation`], or
-    /// [`Seat::surface_closed`]. A hidden surface gets the keyboard when it becomes
-    /// visible.
+    /// Returns `true` when `layer` has an activation and no layer surface that is visible now
+    /// has a later one.
+    #[must_use]
+    pub fn is_last_activated_when_visible(
+        &self,
+        layer: Id,
+        surfaces: &impl Surfaces<Id = Id>,
+    ) -> bool {
+        let last = self
+            .activated_layers_oldest_first
+            .iter()
+            .rfind(|&&other| other == layer || surfaces.is_visible_layer(other));
+        last == Some(&layer)
+    }
+
+    /// Selects `layer` for the keyboard. A hidden layer surface gets the keyboard when it becomes
+    /// visible. A later activation of a different surface does not end this one, so the keyboard
+    /// can go back to `layer`.
     pub fn activate(
         &mut self,
         layer: Id,
@@ -304,12 +318,25 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.remove_activation(layer);
         self.activated_layers_oldest_first.push(layer);
         let mut events = Vec::new();
-        self.activated_layer = Some(layer);
         self.update_keyboard_focus(surfaces, &mut events);
         events
     }
 
-    /// Takes the keyboard from `layer` when an activation gave it.
+    /// The client of `layer` gives the keyboard back. When an activation gave it to the
+    /// visible `layer`, the user goes back to the focused window, so each activation ends. In
+    /// all other cases, this is the same as [`Seat::end_activation`].
+    pub fn release_keyboard(
+        &mut self,
+        layer: Id,
+        surfaces: &impl Surfaces<Id = Id>,
+    ) -> Vec<(Id, SeatEvent)> {
+        if surfaces.is_visible_layer(layer) && self.is_last_activated_when_visible(layer, surfaces)
+        {
+            self.end_all_activations();
+        }
+        self.end_activation(layer, surfaces)
+    }
+
     pub fn end_activation(
         &mut self,
         layer: Id,
@@ -317,8 +344,6 @@ impl<Id: Copy + Eq> Seat<Id> {
     ) -> Vec<(Id, SeatEvent)> {
         self.remove_activation(layer);
         let mut events = Vec::new();
-        self.activated_layer
-            .take_if(|activated| *activated == layer);
         self.update_keyboard_focus(surfaces, &mut events);
         events
     }
@@ -417,7 +442,7 @@ impl<Id: Copy + Eq> Seat<Id> {
         // The window gets the keyboard before the press.
         if let Some(window) = pressed.filter(|&surface| surfaces.is_window(surface)) {
             self.focused_window = Some(window);
-            self.activated_layer = None;
+            self.activated_layers.clear();
             self.update_keyboard_focus(surfaces, events);
             windows.press_window(window);
         }
@@ -556,8 +581,8 @@ impl<Id: Copy + Eq> Seat<Id> {
         surfaces: &impl Surfaces<Id = Id>,
         events: &mut Vec<(Id, SeatEvent)>,
     ) {
-        let activated_layer = self
-            .activated_layers
+        let last_activated_layer = self
+            .activated_layers_oldest_first
             .iter()
             .copied()
             .rfind(|&layer| surfaces.is_visible_layer(layer));
@@ -707,7 +732,7 @@ mod tests {
         kind: Kind::Notification,
         left: 0,
         top: 500,
-        size: 50,
+        side: 50,
     };
     const LAUNCHER: Surface = Surface {
         name: "launcher",
@@ -736,6 +761,13 @@ mod tests {
         kind: Kind::Bar,
         left: 0,
         top: 0,
+        size: 50,
+    };
+    const NOTIFICATION: Surface = Surface {
+        name: "notification",
+        kind: Kind::Bar,
+        left: 0,
+        top: 500,
         size: 50,
     };
     const LAUNCHER: Surface = Surface {
@@ -1547,6 +1579,89 @@ mod tests {
         assert_eq!(
             desk.open(BAR),
             [("lower", focus(false)), ("bar", focus(true))]
+        );
+    }
+
+    #[test]
+    fn the_keyboard_goes_back_to_the_surface_that_was_activated_before() {
+        let ends: [fn(&mut Desk) -> Events; 2] = [
+            |desk| {
+                desk.remove_from_screen("notification");
+                desk.seat.end_activation("notification", &desk.surfaces)
+            },
+            |desk| desk.close("notification"),
+        ];
+        for end in ends {
+            let mut desk = Desk::with_two_windows();
+            desk.open(BAR);
+            desk.open(NOTIFICATION);
+            desk.seat.activate("bar", &desk.surfaces);
+            assert_eq!(
+                desk.seat.activate("notification", &desk.surfaces),
+                [("bar", focus(false)), ("notification", focus(true))]
+            );
+            assert_eq!(
+                end(&mut desk),
+                [("notification", focus(false)), ("bar", focus(true))]
+            );
+        }
+    }
+
+    #[test]
+    fn a_hidden_surface_that_releases_the_keyboard_does_not_take_it_from_the_bar() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        desk.seat.activate("bar", &desk.surfaces);
+        assert_eq!(desk.seat.activate("notification", &desk.surfaces), []);
+        assert!(
+            desk.seat
+                .is_last_activated_when_visible("notification", &desk.surfaces)
+        );
+        assert_eq!(
+            desk.seat.release_keyboard("notification", &desk.surfaces),
+            []
+        );
+        assert_eq!(desk.open(NOTIFICATION), [], "the activation ended");
+        assert_eq!(desk.type_key(KEY_A), [("bar", Some('a'))]);
+    }
+
+    #[test]
+    fn a_visible_surface_that_releases_the_keyboard_gives_it_to_the_window() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        desk.open(NOTIFICATION);
+        desk.seat.activate("notification", &desk.surfaces);
+        desk.seat.activate("bar", &desk.surfaces);
+        assert!(
+            !desk
+                .seat
+                .is_last_activated_when_visible("notification", &desk.surfaces)
+        );
+        assert_eq!(
+            desk.seat.release_keyboard("bar", &desk.surfaces),
+            [("bar", focus(false)), ("lower", focus(true))]
+        );
+
+        desk.seat.activate("notification", &desk.surfaces);
+        desk.seat.activate("bar", &desk.surfaces);
+        assert_eq!(
+            desk.seat.release_keyboard("notification", &desk.surfaces),
+            [],
+            "the bar has the keyboard"
+        );
+    }
+
+    #[test]
+    fn only_the_kept_activations_stay() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        desk.open(NOTIFICATION);
+        desk.seat.activate("bar", &desk.surfaces);
+        desk.seat.activate("notification", &desk.surfaces);
+        desk.seat.retain_activations(|layer| layer == "bar");
+        assert_eq!(
+            desk.update(),
+            [("notification", focus(false)), ("bar", focus(true))]
         );
     }
 

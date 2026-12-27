@@ -11,43 +11,10 @@
 //! 4. The client draws a frame with [`NewBufferRequest`], [`DamageRequest`], and
 //!    [`FinishRequest`]. The popup is then on the screen.
 //!
-//! The parent is a window, a visible layer surface, or an open popup with
-//! [`PopupKind::Menu`]. The `Destroy` of the `window` area removes the popup, and also
-//! the end of its connection does. The compositor sends no `Ping` for a popup.
-//!
-//! # How a popup closes
-//!
-//! The compositor closes a popup and sends [`ClosedEvent`] in these cases:
-//!
-//! - The user presses outside the popups. This closes each popup with
-//!   [`PopupKind::Menu`], and no surface gets the press or its release. A press is
-//!   outside when no popup has the pointer. A child popup is a part of its parent
-//!   popup: a press in one of the two closes neither.
-//! - The parent closes or hides, or a window in the full screen covers it.
-//! - The focused window changes, also when no window has the focus after that. This closes
-//!   each popup with [`PopupKind::Menu`] that is not on the new focused window.
-//! - The user does a shortcut for the windows or the workspaces. This closes each popup
-//!   with [`PopupKind::Menu`].
-//! - A different popup takes its place, as [`PopupKind`] tells.
-//! - The parent cannot have the popup when `OpenPopup` arrives, because the parent
-//!   closed, is hidden, or is below a window in the full screen.
-//!
-//! A closed popup is not on the screen, gets no input, and does not appear again. Its
-//! connection stays. The client can still send each request about the popup. Thus a
-//! request that crosses the event is not an error.
-//!
-//! The compositor does not close a popup at Esc. The popup with the keyboard gets the
-//! key, and its client closes it.
-//!
-//! # Keyboard
-//!
-//! The open popup with [`PopupKind::Menu`] that opened last has the keyboard, also
-//! before a layer surface with an exclusive keyboard and before the first frame of the
-//! popup. When it closes, the keyboard goes back to its parent popup. After the last
-//! popup, the keyboard goes to the surface that the [`layer`](crate::layer) area gives.
-//!
-//! The compositor ends the connection when a client without a popup sends a request
-//! about its popup.
+//! [`ConfigureEvent`]: crate::window::ConfigureEvent
+//! [`NewBufferRequest`]: crate::window::NewBufferRequest
+//! [`DamageRequest`]: crate::window::DamageRequest
+//! [`FinishRequest`]: crate::window::FinishRequest
 
 use serde::{Deserialize, Serialize};
 

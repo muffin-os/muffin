@@ -138,8 +138,8 @@ pub struct SubscribeResponse {
     pub state: ShellState,
 }
 
-/// Shows the workspace. The launcher or the shortcut sheet hides, and the open menus close.
-/// A menu bar that has the keyboard keeps it.
+/// The request does not end the activation of the menu bar, so that the user can go to one more
+/// workspace from there.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GoToWorkspaceRequest {
     #[serde(with = "workspace_number")]
