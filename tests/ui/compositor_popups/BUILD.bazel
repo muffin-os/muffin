@@ -1,0 +1,91 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_library(
+    name = "popup_size",
+    srcs = ["popup_size.rs"],
+    edition = "2024",
+    deps = ["//userspace/libs/theme"],
+)
+
+rust_library(
+    name = "client",
+    srcs = ["client.rs"],
+    crate_name = "popup_client",
+    edition = "2024",
+    target_compatible_with = ["@platforms//os:none"],
+    deps = [
+        ":popup_size",
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+[
+    rust_binary(
+        name = name,
+        srcs = [name + ".rs"],
+        edition = "2024",
+        platform = "//platforms:x86_64-unknown-muffin",
+        deps = [
+            ":client",
+            "//tests/support/guest",
+            "//userspace/libs/egui_muffin",
+            "//userspace/libs/theme",
+            "@user_crates//egui",
+        ],
+    )
+    for name in [
+        "bar",
+        "launcher",
+        "window",
+    ]
+]
+
+rust_library(
+    name = "steps",
+    testonly = True,
+    srcs = ["steps.rs"],
+    crate_name = "popup_steps",
+    edition = "2024",
+    deps = [
+        ":popup_size",
+        "//tests/support",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+[
+    ui_test(
+        name = name,
+        files = {
+            "bin/popups-" + client: ":" + client
+            for client in clients
+        },
+        services = ["popups-" + client for client in clients],
+        deps = [
+            ":popup_size",
+            ":steps",
+            "//tests/support/look",
+            "//userspace/libs/theme",
+        ],
+    )
+    for name, clients in {
+        "child": ["window"],
+        "edge": ["window"],
+        "on_bar": [
+            "bar",
+            "window",
+        ],
+        "on_launcher": [
+            "launcher",
+            "window",
+        ],
+        "outside": ["window"],
+        "tooltip": ["window"],
+    }.items()
+]
