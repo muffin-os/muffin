@@ -7,7 +7,7 @@ use egui_muffin::{
 };
 use muffin_ui::theme_source::ThemeSource;
 use muffin_ui::{audit, probe, runtime, style};
-use shortcut_sheet::{Sheet, expect_keyboard, install_expected_keyboard};
+use shortcut_sheet::{Sheet, SurfaceChange, SurfaceState};
 
 const NAME: &str = "shortcut-sheet";
 
@@ -42,23 +42,14 @@ fn run() -> io::Result<()> {
         })?;
         probe::frame_shown(&ctx, app.surface_rect());
 
-        if is_closed {
-            app.hide()?;
-        }
-        if app.take_activation().is_some() {
-            if app.is_visible() {
-                app.hide()?;
-            } else {
-                should_show = true;
-            }
-        }
-        if was_visible && !app.is_visible() {
-            sheet.reset(&ctx);
-        }
-        if should_show && sheet.is_ready() {
-            should_show = false;
-            expect_keyboard(&ctx);
-            app.show();
+        let surface = SurfaceState {
+            is_visible: app.is_visible(),
+            was_called_since_last_frame: app.take_activation().is_some(),
+        };
+        match sheet.finish_frame(&ctx, surface) {
+            Some(SurfaceChange::Show) => app.show(),
+            Some(SurfaceChange::Hide) => app.hide()?,
+            None => {}
         }
         if app.take_config_changed() {
             style::apply(&ctx, source.load());

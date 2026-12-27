@@ -84,6 +84,89 @@ struct Window {
     time_secs: f64,
 }
 
+struct Program {
+    window: Window,
+    surface: Surface,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Hidden,
+    VisibleAfterNextFrame,
+    Visible,
+}
+
+impl Program {
+    fn with_hidden_sheet() -> Self {
+        let theme = Theme::built_in(Base::Light);
+        Self {
+            window: Window::hidden_and_ready(
+                ONE_COLUMN_THAT_SCROLLS_SIZE,
+                Settings::default(),
+                theme,
+            ),
+            surface: Surface::Hidden,
+        }
+    }
+
+    fn with_visible_sheet() -> Self {
+        let mut program = Self::with_hidden_sheet();
+        program.frame_with_call(Vec::new());
+        program.wait_until_visible_with_keyboard();
+        program
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Option<SurfaceChange> {
+        self.run_frame(events, false)
+    }
+
+    fn frame_with_call(&mut self, events: Vec<Event>) -> Option<SurfaceChange> {
+        self.run_frame(events, true)
+    }
+
+    fn run_frame(
+        &mut self,
+        events: Vec<Event>,
+        was_called_since_last_frame: bool,
+    ) -> Option<SurfaceChange> {
+        if self.surface == Surface::VisibleAfterNextFrame {
+            self.surface = Surface::Visible;
+        }
+        self.window.frame(events);
+        let surface = SurfaceState {
+            is_visible: self.surface == Surface::Visible,
+            was_called_since_last_frame,
+        };
+        let change = self.window.sheet.finish_frame(&self.window.ctx, surface);
+        match change {
+            Some(SurfaceChange::Show) => self.surface = Surface::VisibleAfterNextFrame,
+            Some(SurfaceChange::Hide) => self.surface = Surface::Hidden,
+            None => {}
+        }
+        change
+    }
+
+    fn wait_until_visible_with_keyboard(&mut self) {
+        for _ in 0..4 {
+            self.frame(Vec::new());
+        }
+        assert_eq!(self.surface, Surface::Visible);
+        self.window.has_keyboard = true;
+        self.frame(vec![Event::WindowFocused(true)]);
+    }
+
+    #[track_caller]
+    fn assert_next_use_is_new(&mut self) {
+        self.window.has_keyboard = false;
+        self.frame(vec![Event::WindowFocused(false)]);
+        self.frame_with_call(Vec::new());
+        self.wait_until_visible_with_keyboard();
+        assert_eq!(self.window.sheet.query, "");
+        assert!(self.window.has_text(SEARCH));
+        assert!(!self.window.is_scrolled());
+    }
+}
+
 impl Window {
     fn new(size: Vec2, settings: Settings) -> Self {
         Self::with_theme(size, settings, Theme::built_in(Base::Light))
@@ -114,8 +197,7 @@ impl Window {
 
     fn hidden_and_ready(size: Vec2, settings: Settings, theme: Theme) -> Self {
         let ctx = Context::default();
-        install_expected_keyboard(&ctx);
-        style::apply(&ctx, Appearance { settings, theme });
+        let sheet = Sheet::new(&ctx, Appearance { settings, theme });
         runtime::prepare_input(&ctx);
         let mut window = Self {
             ctx,
@@ -131,21 +213,20 @@ impl Window {
         window
     }
 
-    /// Draws frames until the sheet is ready. Returns their number.
-    fn prepare(&mut self) -> usize {
-        for count in 1..10 {
-            self.run(Vec::new());
-            if self.sheet.is_ready() {
-                return count;
+    fn run_frames_until_ready(&mut self) -> usize {
+        const MAX_FRAME_COUNT: usize = 9;
+        for frame_count in 1..=MAX_FRAME_COUNT {
+            self.frame(Vec::new());
+            if self.sheet.visibility.preparation() == Preparation::Ready {
+                return frame_count;
             }
         }
         panic!("the sheet does not become ready");
     }
 
-    /// Draws the first visible frame.
-    fn appear(&mut self) {
-        expect_keyboard(&self.ctx);
-        self.run(Vec::new());
+    fn draw_first_visible_frame(&mut self) {
+        Keyboard::set_expected(&self.ctx, true);
+        self.frame(Vec::new());
     }
 
     fn get_keyboard(&mut self) {
@@ -831,9 +912,9 @@ fn given_used_sheet_when_reset_then_first_frame_is_new() {
     window.key(Key::End, Modifiers::NONE);
 
     window.sheet.reset(&window.ctx);
-    assert!(!window.sheet.is_ready());
-    window.set_keyboard(false);
-    let frame_count = 1 + window.prepare();
+    assert!(window.sheet.visibility.preparation() != Preparation::Ready);
+    window.lose_keyboard();
+    let frame_count = 1 + window.run_frames_until_ready();
 
     assert!(frame_count <= 3, "{frame_count} frames");
     let shown: Vec<_> = window
@@ -895,4 +976,120 @@ fn given_blinking_caret_when_hidden_then_no_frame_without_an_event() {
     window.run_frames_until_ready();
     window.frame(Vec::new());
     assert_eq!(window.repaint_delay, Duration::MAX);
+}
+
+#[test]
+fn given_second_call_in_the_first_visible_frame_when_letter_follows_then_empty_search() {
+    let mut program = Program::with_hidden_sheet();
+    assert_eq!(
+        program.frame_with_call(Vec::new()),
+        Some(SurfaceChange::Show)
+    );
+    assert_eq!(
+        program.frame_with_call(Vec::new()),
+        Some(SurfaceChange::Hide)
+    );
+
+    program.window.has_keyboard = true;
+    let letter = Event::Text("x".to_owned());
+    program.frame(vec![Event::WindowFocused(true), letter]);
+
+    program.assert_next_use_is_new();
+}
+
+#[test]
+fn given_letters_that_arrive_late_when_sheet_hides_then_only_new_letters_in_the_search() {
+    let press = |key: Key| {
+        let letter = Event::Text(key.name().to_lowercase());
+        vec![key_event(key, Modifiers::NONE, true), letter]
+    };
+    let mut program = Program::with_visible_sheet();
+    program.frame(press(Key::C));
+    assert_eq!(program.window.sheet.query, "c");
+
+    // The letters arrive in the frames of the two calls and after them, because the program is
+    // slow.
+    assert_eq!(
+        program.frame_with_call(press(Key::T)),
+        Some(SurfaceChange::Hide)
+    );
+    program.frame_with_call(press(Key::R));
+    for _ in 0..6 {
+        program.frame(press(Key::L));
+    }
+    assert_eq!(program.surface, Surface::Visible);
+    assert_eq!(program.window.sheet.query, "");
+    let late_escape = vec![escape()];
+    assert_eq!(program.frame(late_escape), None);
+
+    let mut late_letter_before_keyboard = press(Key::N);
+    late_letter_before_keyboard.extend([false, true].map(Event::WindowFocused));
+    program.frame(late_letter_before_keyboard);
+    program.frame(press(Key::P));
+    assert_eq!(program.window.sheet.query, "p");
+}
+
+#[test]
+fn given_called_sheet_when_it_appears_then_accent_before_it_gets_the_keyboard() {
+    let mut program = Program::with_hidden_sheet();
+    let accent = OutlineAndCaretColors::all(program.window.color(Role::AccentBorder));
+
+    program.frame_with_call(Vec::new());
+    program.frame(Vec::new());
+
+    assert_eq!(program.surface, Surface::Visible);
+    assert_eq!(program.window.outline_and_caret_colors(), accent);
+}
+
+fn letter() -> Vec<Event> {
+    vec![Event::Text("o".to_owned())]
+}
+
+fn escape() -> Event {
+    key_event(Key::Escape, Modifiers::NONE, true)
+}
+
+#[test]
+fn given_sheet_that_escape_closes_when_called_again_then_next_use_is_new() {
+    let mut program = Program::with_visible_sheet();
+    program.frame(letter());
+
+    let change = program.frame(vec![escape()]);
+
+    assert_eq!(change, Some(SurfaceChange::Hide));
+    program.assert_next_use_is_new();
+}
+
+#[test]
+fn given_sheet_that_a_call_hides_when_called_again_then_next_use_is_new() {
+    let mut program = Program::with_visible_sheet();
+    program.frame(letter());
+
+    let change = program.frame_with_call(Vec::new());
+
+    assert_eq!(change, Some(SurfaceChange::Hide));
+    program.assert_next_use_is_new();
+}
+
+#[test]
+fn given_sheet_that_the_compositor_hides_when_called_again_then_next_use_is_new() {
+    let mut program = Program::with_visible_sheet();
+    program.frame(letter());
+
+    program.surface = Surface::Hidden;
+    assert_eq!(program.frame(Vec::new()), None);
+
+    program.assert_next_use_is_new();
+}
+
+#[test]
+fn given_escape_and_call_in_one_frame_when_sheet_hides_then_it_appears_again_and_is_new() {
+    let mut program = Program::with_visible_sheet();
+    program.frame(letter());
+
+    let change = program.frame_with_call(vec![escape()]);
+
+    assert_eq!(change, Some(SurfaceChange::Hide));
+    program.wait_until_visible_with_keyboard();
+    assert_eq!(program.window.sheet.query, "");
 }
