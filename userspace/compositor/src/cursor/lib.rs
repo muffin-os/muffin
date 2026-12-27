@@ -2,6 +2,9 @@
 //! state and makes the picture of each cursor shape. It has no device code, so
 //! it builds and tests on the host.
 
+mod figure;
+#[cfg(test)]
+mod pictures;
 pub mod pointer;
 pub mod sprite;
 

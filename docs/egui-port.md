@@ -269,7 +269,7 @@ The compositor sends each input event to one window. The rules are in `userspace
 - A press gives the focus to the window. The same press also goes to the content.
 - A key event goes only to the focused window. A key together with `Super` goes to no window.
 - The first window gets the focus when it opens. When the focused window closes, the top window gets the focus.
-- The cursor above a window has the shape that the client asks for with `SetCursor`. It disappears when the user types text into a window, and it appears again when the mouse moves. Each shape has the picture of the arrow.
+- The cursor above a window has the shape that the client asks for with `SetCursor`. It disappears when the user types text into a window, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
 - A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
 
 These parts are still open:
