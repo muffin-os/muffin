@@ -36,7 +36,7 @@ pub trait Texture {
 #[derive(Debug)]
 pub struct Surface<T> {
     texture: T,
-    rect: Rect,
+    place: Rect,
     layer: Layer,
     opacity: Opacity,
     is_visible: bool,
@@ -49,7 +49,12 @@ impl<T: Texture> Surface<T> {
         let (width, height) = texture.size_px();
         Self {
             texture,
-            rect,
+            place: Rect {
+                x,
+                y,
+                width,
+                height,
+            },
             layer,
             opacity,
             is_visible: false,
@@ -83,16 +88,22 @@ impl<T> Surface<T> {
         &self.texture
     }
 
-    /// Returns the part of `rect` that is inside the surface. Both rectangles
-    /// are relative to the top-left corner of the surface.
-    #[must_use]
-    pub fn clip(&self, rect: Rect) -> Option<Rect> {
-        let bounds = Rect {
-            x: 0,
-            y: 0,
-            ..self.rect
-        };
-        intersection(rect, bounds)
+    fn screen_rect_of(&self, texture_rect: Rect) -> Rect {
+        Rect {
+            x: self.place.x.saturating_add(texture_rect.x),
+            y: self.place.y.saturating_add(texture_rect.y),
+            ..texture_rect
+        }
+    }
+
+    fn visible_rect_in(&self, screen_rect: Rect) -> Option<Rect> {
+        self.is_visible
+            .then(|| self.place.intersection(screen_rect))
+            .flatten()
+    }
+
+    fn takes_input_at(&self, pixel: Rect) -> bool {
+        self.is_visible && self.layer.takes_input() && self.place.intersects(pixel)
     }
 
     fn hides_all_below_in(&self, screen_rect: Rect) -> bool {
@@ -261,14 +272,13 @@ impl<T> SurfaceStack<T> {
     /// Puts a surface at `place` on the screen. The texture starts at the
     /// top-left corner of `place`, and the edges of `place` cut it off. A texture
     /// that is smaller than `place` covers only a part of it.
-    pub fn set_place(&mut self, id: &SurfaceId, place: Rect) {
+    pub fn set_place(&mut self, id: &SurfaceId, place: Rect)
+    where
+        T: Texture,
+    {
         let before = self.rect_on_screen(id);
         let surface = self.get_mut(id);
-        let clipped_place = Rect {
-            width: place.width.min(surface.texture_bounds.width),
-            height: place.height.min(surface.texture_bounds.height),
-            ..place
-        };
+        let clipped_place = surface.place_cut_to_texture(place);
         if surface.place == clipped_place {
             return;
         }
@@ -281,9 +291,13 @@ impl<T> SurfaceStack<T> {
         self.changed_rects.extend(self.rect_on_screen(id));
     }
 
-    /// `texture_rect` is relative to the top-left corner of the texture.
     pub fn mark_changed(&mut self, id: &SurfaceId, texture_rect: Rect) {
-        let screen_rect = self.get(id).screen_rect_of(texture_rect);
+        let surface = self.get(id);
+        let screen_rect = Rect {
+            x: surface.place.x.saturating_add(texture_rect.x),
+            y: surface.place.y.saturating_add(texture_rect.y),
+            ..texture_rect
+        };
         let changed = self
             .rect_on_screen(id)
             .and_then(|visible| screen_rect.intersection(visible));
@@ -604,6 +618,33 @@ mod tests {
 
         stack.set_place(&id, rect(10, 10, 0, 20));
         assert_eq!(stack.take_changed(), [large]);
+        assert_eq!(names_in(&stack, SCREEN), ["background"]);
+        assert_eq!(stack.rect_on_screen(&id), None);
+    }
+
+    #[test]
+    fn a_place_smaller_than_the_texture_cuts_the_surface_off() {
+        let mut stack = stack_with_visible_background();
+        let large = rect(10, 10, 30, 20);
+        let small = rect(10, 10, 12, 20);
+        let id = show_new(&mut stack, "window", large, Layer::Window);
+        let _ = stack.take_changed_rects();
+
+        stack.set_place(&id, small);
+        assert_eq!(stack.take_changed_rects(), [large, small]);
+        let right_of_place = rect(22, 10, 18, 20);
+        assert_eq!(names_in(&stack, right_of_place), ["background"]);
+        assert_eq!(stack.input_target_at((21, 10)), Some(&id));
+        assert_ne!(stack.input_target_at((22, 10)), Some(&id));
+
+        stack.mark_changed(&id, rect(10, 0, 20, 5));
+        assert_eq!(stack.take_changed_rects(), [rect(20, 10, 2, 5)]);
+
+        stack.set_place(&id, rect(10, 10, 60, 60));
+        assert_eq!(stack.take_changed_rects(), [small, large]);
+
+        stack.set_place(&id, rect(10, 10, 0, 20));
+        assert_eq!(stack.take_changed_rects(), [large]);
         assert_eq!(names_in(&stack, SCREEN), ["background"]);
         assert_eq!(stack.rect_on_screen(&id), None);
     }

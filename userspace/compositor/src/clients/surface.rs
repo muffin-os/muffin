@@ -73,13 +73,9 @@ impl ClientSurface {
         if let Some(unused) = self.next.take() {
             screen.scene_mut().surfaces_mut().remove(unused.id);
         }
-        self.damage = None;
-        let buffer = screen
-            .scene_mut()
-            .add_at(self.rank, self.rect, self.layer, Opacity::OPAQUE)
-            .map_err(gfx_error)?;
-        let buffer = self.next.insert(buffer);
-        Ok(screen.scene().surfaces().get(buffer).texture())
+        let id = add_hidden_picture(self.place, self.layer, self.rank, screen)?;
+        let next = self.next.insert(Buffer { id, damage: None });
+        Ok(screen.scene().surfaces().get(&next.id).texture())
     }
 
     pub fn is_finished_buffer(&self, id: &SurfaceId) -> bool {
@@ -98,10 +94,8 @@ impl ClientSurface {
         (self.place.x, self.place.y)
     }
 
-    /// This function moves the buffers to the new place, which cuts them off at its
-    /// edges. It returns the event for the client when the place changes. A smaller
-    /// buffer keeps its size until the client finishes a new one.
-    pub fn set_rect<T: Texture>(
+    /// Returns the event for the client when the place changes.
+    pub fn set_place<T: Texture>(
         &mut self,
         place: Rect,
         stack: &mut SurfaceStack<T>,
@@ -111,7 +105,7 @@ impl ClientSurface {
         }
         self.place = place;
         for buffer in self.finished.iter().chain(&self.next) {
-            stack.move_to(buffer, (rect.x, rect.y));
+            stack.set_place(&buffer.id, place);
         }
         Some(self.configure_event())
     }
@@ -163,12 +157,8 @@ impl ClientSurface {
     }
 
     pub fn configure_event(&self) -> ConfigureEvent {
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = self.rect;
+        let Rect { x, y, .. } = self.place;
+        let (width, height) = texture_size(self.place);
         ConfigureEvent {
             content: ScreenRect {
                 x,
