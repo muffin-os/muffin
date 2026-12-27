@@ -23,9 +23,12 @@ use crate::document::{Document, LineId, LineSelection, Motion, Position};
 // `docs/design/mocks/overview-light.svg` draws the caret of a terminal with this height.
 const CARET_HEIGHT_POINTS: f32 = 16.0;
 
-/// While the user drags the mouse above or below the view, the view moves in one second by its
-/// distance from the mouse times this number.
-const DRAG_SCROLL_RATE: f32 = 10.0;
+const DRAG_SCROLL_RATE_PER_SECOND: f32 = 10.0;
+
+const MAX_DRAG_SCROLL_STEP_SECONDS: f32 = 0.1;
+
+// The end of the contents can be a part of a pixel outside the view.
+const MAX_ROUNDING_ERROR_POINTS: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollTarget {
@@ -234,104 +237,7 @@ impl View {
         response
     }
 
-    /// Returns the height of the contents.
-    fn show_contents(
-        &mut self,
-        ui: &mut Ui,
-        area: Rect,
-        response: &Response,
-        document: &mut Document,
-        work: Option<&Work>,
-    ) -> f32 {
-        let appearance = style::appearance(ui.ctx());
-        let padding = appearance.length(Length::Space12);
-        let width = (ui.available_width() - 2.0 * padding).max(1.0);
-        let row_height = row_height(&appearance);
-        self.rows.update(ui, document, width);
-        self.page_row_count = ((area.height() / row_height) as usize).max(1);
-        let vertical_padding = vertical_padding(&appearance, area.height());
-        let height = self.rows.count() as f32 * row_height + 2.0 * vertical_padding;
-        let (_, contents) = ui.allocate_space(vec2(ui.available_width(), height));
-        let layout = Layout {
-            origin: contents.min + vec2(padding, vertical_padding),
-            row_height,
-            width,
-        };
-
-        self.follow_mouse(ui, &layout, response, document);
-        let visible = ui.clip_rect().intersect(area);
-        let caret = self.paint(ui, &layout, visible, document);
-        if let Some(work) = work {
-            let bar_height = appearance.length(Length::SizeProgress);
-            let gap = appearance.length(Length::Space4);
-            let bottom = contents.bottom() - vertical_padding;
-            // In a low view, the bar is at the end of the contents and can cover the last row.
-            let top = (bottom + gap).min(contents.bottom() - bar_height);
-            let place = Rect::from_min_size(pos2(layout.origin.x, top), vec2(width, bar_height));
-            let mut bar_ui = ui.new_child(UiBuilder::new().max_rect(place));
-            if let Some(shown) =
-                work.show(&mut bar_ui, ProgressBar::new("Command", Progress::Unknown))
-            {
-                probe::widget(ui.ctx(), "progress", shown.response.rect);
-            }
-        }
-
-        let removed_rows = mem::take(&mut self.rows.removed_row_count);
-        // The row of the caret has this space above and below the caret.
-        let row_margin = (row_height - caret.height()) / 2.0;
-        let (caret, end) = if area.height() < row_height {
-            // A view that is lower than a row can still have space for the full caret.
-            (caret, caret)
-        } else {
-            let end = contents.with_min_y(contents.bottom() - vertical_padding);
-            let margin = vec2(0.0, row_margin + vertical_padding);
-            (caret.expand2(margin), end)
-        };
-        let hidden_height = if self.size.y < row_height {
-            row_margin
-        } else {
-            0.0
-        };
-        let place = match self.target.take() {
-            Some(Target::Start) => Some(contents.with_max_y(contents.top() + vertical_padding)),
-            Some(Target::End) => Some(end),
-            Some(Target::Caret) => Some(caret),
-            Some(Target::SelectionHead) => {
-                let row = self.rows.row_of(ui, document, document.selection_head());
-                let top = layout.row_top(row);
-                let place = contents.with_min_y(top).with_max_y(top + row_height);
-                Some(place.expand2(vec2(0.0, vertical_padding)))
-            }
-            None if self.was_at_end(area.top() - contents.top(), hidden_height) => {
-                let is_changed = (area.size(), height) != (self.size, self.content_height);
-                is_changed.then_some(end)
-            }
-            None => {
-                if removed_rows > 0 {
-                    // When the oldest lines go, the lines below them move up. We move the
-                    // contents down by the same height, so the user sees the same text.
-                    ui.scroll_with_delta(vec2(0.0, removed_rows as f32 * row_height));
-                }
-                None
-            }
-        };
-        if let Some(place) = place {
-            ui.scroll_to_rect(place, None);
-        }
-        height
-    }
-
-    /// Tells if the view was at the end of the contents in the last frame, and the user did
-    /// not move it up. `offset` is the place after the mouse wheel and the keys of this
-    /// frame. A part of the contents with the height `hidden_height` can be below a view that
-    /// is at the end.
-    fn was_at_end(&self, offset: f32, hidden_height: f32) -> bool {
-        let shown_end = self.offset + self.size.y + hidden_height;
-        let was_at_end = shown_end >= self.content_height - 0.5;
-        was_at_end && offset >= self.offset - 0.5
-    }
-
-    fn follow_mouse(
+    fn apply_mouse(
         &mut self,
         ui: &Ui,
         layout: &Layout,
@@ -361,21 +267,23 @@ impl View {
         let Some(pointer) = pointer else {
             return;
         };
-        let position = || self.rows.position_at(ui, layout, document, pointer);
-        if let Some(modifiers) = press {
-            let position = position();
-            document.press(position, modifiers.shift);
+        let position_at = |pointer| self.rows.position_at(ui, layout, document, pointer);
+        if let Some(modifiers) = press_modifiers {
+            let position = position_at(pointer);
+            if modifiers.shift {
+                document.press_with_shift(position);
+            } else {
+                document.press(position);
+            }
         } else if response.triple_clicked_by(PointerButton::Primary) {
             let position = position_at(pointer);
             document.select_line_at(position.line);
         } else if response.double_clicked_by(PointerButton::Primary) {
             let position = position_at(pointer);
             document.select_word_at(position);
-        } else if self.is_selecting && area.is_positive() {
-            // If the mouse is above or below the view, the selection ends at the edge that the
-            // user sees.
-            let y = pointer.y.clamp(area.top(), area.bottom());
-            let position = position_at(pos2(pointer.x, y));
+        } else if self.is_mouse_selecting && response.rect.is_positive() {
+            let visible_y = pointer.y.clamp(response.rect.top(), response.rect.bottom());
+            let position = position_at(pos2(pointer.x, visible_y));
             document.drag(position);
         }
     }

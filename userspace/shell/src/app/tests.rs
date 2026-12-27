@@ -1033,6 +1033,111 @@ fn given_mouse_wheel_when_button_held_then_selection_continues() {
     assert!(copied.lines().count() > 25, "{copied}");
 }
 
+const DRAG_POINTS_ABOVE_VIEW: f32 = 20.0;
+const DRAG_SCROLL_RATE_PER_SECOND: f32 = 10.0;
+
+fn assert_scrolled_by_drag_above_view(scrolled_points: f32, frame_count: u8) {
+    let points_per_second = DRAG_SCROLL_RATE_PER_SECOND * DRAG_POINTS_ABOVE_VIEW;
+    let expected = points_per_second * f32::from(frame_count) / FRAMES_PER_SECOND;
+    assert!(
+        (scrolled_points - expected).abs() < 8.0,
+        "{scrolled_points}"
+    );
+}
+
+#[test]
+fn given_drag_in_the_view_when_button_held_then_contents_stay() {
+    let mut window = Window::new();
+    window.run_echo_commands(40);
+    let start = window.place_before("39", 2);
+    window.move_to(start);
+    window.press(start);
+
+    window.move_to(window.area().center());
+    window.settle();
+
+    assert_eq!(window.repaint_delay, Duration::MAX);
+    assert!(window.has_caret_in_view());
+}
+
+#[test]
+fn given_drag_above_the_view_when_button_held_then_contents_move_to_their_start() {
+    let mut window = Window::new();
+    window.run_echo_commands(40);
+    let area = window.area();
+    let start = window.place_before("39", 2);
+    window.move_to(start);
+    window.press(start);
+    let old = window.text("/> echo 35").pos.y;
+
+    let above = pos2(area.center().x, area.top() - DRAG_POINTS_ABOVE_VIEW);
+    window.run_frame(vec![Event::PointerMoved(above)]);
+    for _ in 1..30 {
+        window.run_frame(Vec::new());
+    }
+    let scrolled_points = window.text("/> echo 35").pos.y - old;
+    assert_scrolled_by_drag_above_view(scrolled_points, 30);
+    assert_eq!(window.repaint_delay, Duration::ZERO);
+    let document = &window.app.document;
+    let head_line = document
+        .line(document.selection_head_or_caret().line)
+        .unwrap()
+        .to_string();
+    assert!(window.has_text(&head_line), "{head_line}");
+
+    window.run_until_idle();
+    assert!(window.has_text("/> echo 0"));
+    window.release(above);
+    window.settle();
+    let copied = window.copy_selection();
+    assert!(copied.starts_with("/> echo 0\n0\n"), "{copied}");
+    assert!(copied.ends_with("\n39"), "{copied}");
+}
+
+#[test]
+fn given_drag_below_the_view_when_button_held_then_contents_move_to_their_end() {
+    let mut window = Window::new();
+    window.run_echo_commands(40);
+    window.press_key("Ctrl+Home");
+    let start = window.place_before("/> echo 0", 3);
+    window.move_to(start);
+    window.press(start);
+
+    let below = pos2(start.x, window.area().bottom() + 300.0);
+    window.run_frame(vec![Event::PointerMoved(below)]);
+    window.run_until_idle();
+    assert!(window.has_caret_in_view());
+    window.settle();
+    assert_eq!(window.repaint_delay, Duration::MAX);
+    window.release(below);
+
+    let copied = window.copy_selection();
+    assert!(copied.starts_with("echo 0\n0\n"), "{copied}");
+    assert!(copied.ends_with("\n39\n/> "), "{copied}");
+}
+
+#[test]
+fn given_drag_above_the_view_when_oldest_lines_go_then_only_the_drag_moves_the_text() {
+    let mut window = window_at_start_of_full_output();
+    window.press_key("Ctrl+End");
+    let area = window.area();
+    let start = window.place_before("999", 1);
+    window.move_to(start);
+    window.press(start);
+    let old = window.text("990").pos.y;
+
+    let above = pos2(area.center().x, area.top() - DRAG_POINTS_ABOVE_VIEW);
+    window.app.document.push_output(Line::output("new"));
+    window.run_frame(vec![Event::PointerMoved(above)]);
+    for _ in 1..30 {
+        window.app.document.push_output(Line::output("new"));
+        window.run_frame(Vec::new());
+    }
+
+    let scrolled_points = window.text("990").pos.y - old;
+    assert_scrolled_by_drag_above_view(scrolled_points, 30);
+}
+
 #[test]
 fn given_selection_when_shortcuts_pressed_then_cut_paste_and_select_all() {
     let mut window = Window::new();
