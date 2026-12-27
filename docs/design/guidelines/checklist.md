@@ -46,5 +46,6 @@ A view is ready when each answer is yes.
 | The view adapts to the width of the window, and it works in a window that fills the screen. | [Application layout](app-layout.md) |
 | The menu titles are nouns, and no title is `File`, `Edit`, `View`, or `Tools`. | [Menu structure](menu-structure.md) |
 | Each label follows the forms for labels, and each word has one meaning. | [Writing](writing.md) |
+| The label of a command is a verb. Only an item that opens a view, or that is on or off, can have a name as its label. | [Writing](writing.md) |
 | A disabled control gives the reason. | [States](../behaviors/states.md) |
 | An empty view says why it is empty and what the user can do. | [List](../components/list.md) |

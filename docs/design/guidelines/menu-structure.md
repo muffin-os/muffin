@@ -16,7 +16,8 @@ A menu title is a noun. It is the name of the object on which the commands in th
 
 ## The rule
 
-A menu title is the object. A menu item is the action. The user reads the two together as one phrase: `Note` › `Rename`.
+A menu title is the object. A command in the menu is the action, and its label is a verb. The user reads the two together as one phrase: `Note` › `Rename`.
+An item that opens a view can be the name of the view: `Settings`. An item that is on or off is the name of the function: `Sidebar`.
 The menus go from the largest object to the smallest object.
 
 | Position | Title | Its commands act on | Typical items |
