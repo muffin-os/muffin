@@ -12,14 +12,14 @@ The base decisions are:
 
 egui 0.37.0 builds for `//platforms:x86_64-unknown-muffin` and shows interactive windows in the compositor. The shell (`userspace/shell`) uses egui for its UI. The demo `userspace/egui-demo` is on the main disk, but no service starts it.
 
-The egui code is in the crate `userspace/libs/egui_muffin`. The crate has a surface part, an input part and a painter part. The painter draws with virgl primitives in `gfx`. The compositor reads the input devices and selects the surfaces that get the input events. A surface is a window or a layer surface of the system, for example the menu bar. An app gets its events from the compositor socket and does not open `/dev/input/eventN`.
+The egui code is in the crate `userspace/libs/egui_muffin`. The crate has a surface part, an input part and a painter part. The painter draws with virgl primitives in `gfx`. The compositor reads the input devices and selects the surfaces that get the input events. A surface is a window, a layer surface of the system, for example the menu bar, or a popup, for example a menu. An app gets its events from the compositor socket and does not open `/dev/input/eventN`.
 
 ```mermaid
 flowchart LR
     app["egui app (shell, egui-demo)"] --> window
     app --> painter
     subgraph egui_muffin["userspace/libs/egui_muffin"]
-        window["surface (window or layer surface)"]
+        window["surface (window, layer surface, or popup)"]
         input["input"]
         painter["painter"]
     end
@@ -221,7 +221,7 @@ The files in `userspace/libs/egui_muffin/src` are as follows:
 - `input.rs` has `InputMapper`. `InputMapper` maps the seat events of the compositor to `egui::Event`. The compositor gives the text of a key, its character without Shift, and the modifier keys. The character without Shift selects the egui key. Thus Ctrl and the key that types `c` copy in each keyboard layout. Ctrl+C/X/V give `Copy`, `Cut` and `Paste`. `ViewportInput` puts the clipboard text of the compositor into `Paste` immediately before its frame. Esc maps to `Key::Escape` and gives no text.
 - `cursor.rs` selects the cursor shape for the icon of egui.
 - `mesh.rs` has the vertex layout, the RGBA to `0xAARRGGBB` conversion and the clip rectangle to scissor conversion.
-- `painter.rs` has `Painter` with `MAX_TEXTURE_SIDE = 2048`. For each frame, it uploads the texture deltas. It packs all meshes into one vertex buffer and one `u32` index buffer. It records one `submit` with one `draw_indexed` for each mesh. Then it drains `textures_delta.free`, and the drop releases the GPU resources. `set_target` selects a new window texture and keeps the egui textures.
+- `painter.rs` has `Painter` with `MAX_TEXTURE_SIDE = 2048`. For each frame, it uploads the texture deltas. For each surface, it packs all meshes into one vertex buffer and one `u32` index buffer, and it records one `submit` with one `draw_indexed` for each mesh. After the last surface, it drains `TexturesDelta::free`, and the drop releases the GPU resources. `set_target` selects a new window texture and keeps the egui textures.
 - `app.rs` has `App`, and `layer_app.rs` has `LayerApp`.
 - `viewport.rs` has `ViewportInput`. It sets the focus state of egui from `Focus` and builds the `RawInput` of one surface.
 - `textures.rs` collects the texture changes of all passes of a frame, in the sequence of the passes.

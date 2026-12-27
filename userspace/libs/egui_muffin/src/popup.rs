@@ -58,7 +58,7 @@ pub struct Popup {
     pub id: Id,
     pub kind: PopupKind,
     /// The popup is next to this rectangle of the parent.
-    pub anchor_px: Rect,
+    pub anchor: Rect,
     pub side: Side,
     pub gap_px: u32,
     /// The compositor makes a popup that is larger than the screen smaller.
