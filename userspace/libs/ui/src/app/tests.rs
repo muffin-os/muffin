@@ -2703,6 +2703,64 @@ fn given_small_window_when_shown_then_cut_off_and_usable() {
 }
 
 #[test]
+fn given_window_that_cuts_off_controls_when_tab_pressed_then_each_stop_is_visible() {
+    for &scale in Scale::ALL {
+        let mut window = Window::at_scale(scale, vec2(75.0, 300.0));
+        let search = window.notes.search_id();
+        let is_visible = |window: &Window, control| {
+            let response = window.ctx.read_response(control).unwrap();
+            response.interact_rect.is_positive()
+        };
+        assert!(!is_visible(&window, search), "{scale:?}");
+
+        for keys in ["Tab", "Shift+Tab"] {
+            let mut stops = Vec::new();
+            for _ in 0..6 {
+                window.tap_keys(keys);
+                let focused = window.focused().unwrap();
+                assert!(is_visible(&window, focused), "{scale:?} {keys}");
+                stops.push(focused);
+            }
+            assert!(stops.contains(&editor()), "{scale:?} {keys}");
+        }
+    }
+}
+
+#[test]
+fn given_control_with_the_focus_when_smaller_window_cuts_it_off_then_visible_control_has_it() {
+    for &scale in Scale::ALL {
+        let window = || Window::at_scale(scale, NARROW);
+        let resize = |window: &mut Window, size: Vec2| {
+            window.size_pixels = size * scale.factor();
+            window.run_until_frame_loop_waits();
+        };
+
+        let mut narrow = window();
+        let search = narrow.notes.search_id();
+        narrow.focus(search);
+        resize(&mut narrow, vec2(75.0, 300.0));
+        assert_eq!(narrow.focused(), Some(editor()), "{scale:?}");
+
+        let height_that_shows_only_the_toolbar = 60.0;
+        let mut low = window();
+        low.focus(editor());
+        resize(&mut low, vec2(400.0, height_that_shows_only_the_toolbar));
+        let focused = low.ctx.read_response(low.focused().unwrap()).unwrap();
+        let toolbar = low.notes.areas.toolbar.unwrap();
+        assert!(toolbar.contains_rect(focused.rect), "{scale:?}");
+        assert!(focused.interact_rect.is_positive(), "{scale:?}");
+
+        let height_that_shows_no_control = 20.0;
+        let mut lower = window();
+        lower.focus(editor());
+        resize(&mut lower, vec2(400.0, height_that_shows_no_control));
+        assert_eq!(lower.focused(), Some(editor()), "{scale:?}");
+        resize(&mut lower, NARROW);
+        assert_eq!(lower.focused(), Some(editor()), "{scale:?}");
+    }
+}
+
+#[test]
 fn given_long_paragraph_when_shown_in_a_wide_window_then_lines_of_80_characters_at_the_left() {
     let words = "The market closes at 18:00 on Saturday. ".repeat(20);
     let wide = "MWMW MWMWM ".repeat(60);

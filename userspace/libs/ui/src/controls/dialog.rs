@@ -207,10 +207,11 @@ impl<'a> Dialog<'a> {
     ///
     /// When the dialog opens, the first control of the contents that is visible and
     /// enabled has the focus. If the contents have no such control, the view with the
-    /// text has it if it scrolls, or else the primary button. If that button is
-    /// disabled, `Cancel` has the focus. If the contents request the focus for a
-    /// control, that control has it. Request it when the contents start with a list
-    /// or with a scroll view of their own.
+    /// text has it if it is visible and scrolls, or else the primary button. If that
+    /// button is disabled, `Cancel` has the focus. If the contents request the focus for
+    /// a control, that control has it. Request it when the contents start with a list
+    /// or with a scroll view of their own. If the window has no space for the contents but
+    /// shows the buttons, a button has the focus.
     pub const fn primary(title: &'a str, action: &'a str) -> Self {
         Self::new(Kind::Primary, title, action)
     }
@@ -326,9 +327,17 @@ impl<'a> Dialog<'a> {
         probe::widget(&ctx, PROBE_NAME, rect);
 
         self.record(&ctx);
-        if !open.has_first_focus && !ctx.will_discard() {
-            self.give_first_focus(&ctx, body.first_control, &action, &cancel);
-            OpenDialog::note_first_focus(&ctx);
+        if !open.has_first_focus {
+            if !ctx.will_discard() {
+                self.give_first_focus(&ctx, body.first_control, &action, &cancel);
+                OpenDialog::note_first_focus(&ctx);
+            }
+        } else if is_focus_cut_off(ui) {
+            // The window can become so low that the dialog has no space for its contents.
+            let button = self.first_button(&action, &cancel);
+            if !keys::is_cut_off(&ctx, button.response.id) {
+                give_focus(button);
+            }
         }
         if self.running.is_some()
             && ctx.memory(|memory| memory.focused().is_none())
@@ -425,8 +434,11 @@ impl<'a> Dialog<'a> {
             // egui rounds the size of the contents only to a part of a point, so we
             // round the bottom to display pixels.
             bottom: appearance.scale().round(view.response.rect.bottom() - ring),
-            first_control: control.or(view.vertical.map(|_| view.response.id)),
-            scrollbar: view.vertical,
+            focus: BodyFocus {
+                first_focusable: first_focusable
+                    .or_else(|| is_view_focusable.then_some(view.response.id)),
+                focused_control,
+            },
         }
     }
 
@@ -521,6 +533,41 @@ impl<'a> Dialog<'a> {
             .or(self.action_disabled_reason)
     }
 
+    fn first_focus_button(&self, buttons: &DialogButtons) -> Id {
+        let button = match self.kind {
+            Kind::Primary if self.current_disabled_reason().is_none() => &buttons.action,
+            Kind::Primary | Kind::Danger => &buttons.cancel,
+        };
+        button.response.id
+    }
+
+    fn place_focus(&self, ui: &Ui, focus: DialogFocus, body: &BodyFocus, buttons: &DialogButtons) {
+        let ctx = ui.ctx();
+        match focus {
+            DialogFocus::NotGiven if ctx.will_discard() => {}
+            DialogFocus::NotGiven => {
+                self.give_first_focus(ui, body.first_focusable, buttons);
+                OpenDialog::note_focus_given(ctx, body.focused_control);
+            }
+            DialogFocus::Given { .. } => {
+                OpenDialog::note_focus_given(ctx, body.focused_control);
+                // A window can become so low that the dialog has no space for its contents.
+                let first_focus_button = self.first_focus_button(buttons);
+                if is_focus_cut_off(ui) && !keys::is_cut_off(ctx, first_focus_button) {
+                    give_focus(ctx, first_focus_button);
+                }
+            }
+        }
+        if self.running.is_some()
+            && ctx.memory(|memory| memory.focused().is_none())
+            && OverlayHost::is_top(ctx, ui.layer_id())
+        {
+            // The program can disable the control with the focus while the command runs. The
+            // user must still be able to stop the command with `Space`.
+            give_focus(ctx, buttons.cancel.response.id);
+        }
+    }
+
     fn give_first_focus(
         &self,
         ctx: &Context,
@@ -528,13 +575,12 @@ impl<'a> Dialog<'a> {
         action: &Interaction,
         cancel: &Interaction,
     ) {
-        let is_enabled = self.reason_of_disabled_action().is_none();
-        let first_button = if is_enabled { action } else { cancel };
+        let first_button = self.first_button(action, cancel).response.id;
         let control = match self.kind {
-            Kind::Danger => cancel.response.id,
+            Kind::Danger => first_button,
             // The contents requested the focus.
             Kind::Primary if ctx.memory(|memory| memory.focused().is_some()) => return,
-            Kind::Primary => first_control.unwrap_or(first_button.response.id),
+            Kind::Primary => first_control.unwrap_or(first_button),
         };
         ctx.memory_mut(|memory| memory.request_focus(control));
         // The control shows its focus ring in the next frame.
@@ -853,11 +899,7 @@ impl FixedPlaces {
 struct AddedBody<R> {
     shown: ShownBody<R>,
     bottom: f32,
-    focus: BodyFocus,
-}
-
-struct BodyFocus {
-    first_focusable: Option<Id>,
+    first_control: Option<Id>,
     focused_control: Option<FocusedControl>,
 }
 
@@ -1013,14 +1055,12 @@ fn paint_fill_and_border(painter: &Painter, rect: Rect, fill: ShapeIdx, border_w
     );
 }
 
-/// Tells if a control of the dialog with the `Ui` `ui` has the focus and is cut off. Call
-/// this function after the dialog adds its controls.
-fn is_focus_cut_off(ui: &Ui) -> bool {
-    let ctx = ui.ctx();
+fn is_focus_cut_off(dialog: &Ui) -> bool {
+    let ctx = dialog.ctx();
     let focus = ctx.memory(|memory| memory.focused());
     let control = focus.and_then(|focus| ctx.read_response(focus));
     control.is_some_and(|control| {
-        control.layer_id == ui.layer_id() && keys::is_cut_off(ctx, control.id)
+        control.layer_id == dialog.layer_id() && keys::is_cut_off(ctx, control.id)
     })
 }
 
@@ -2231,6 +2271,41 @@ mod tests {
                 let text = frame.dialog().body.text.unwrap();
                 let frame = program.press_key(Key::ArrowDown);
                 assert_eq!(frame.dialog().body.text.unwrap().top(), text.top() - 28.0);
+            }
+        }
+    }
+
+    fn set_area_height(program: &mut Program, scale: Scale, height: f32) {
+        program.area = area_below_menu_row(vec2(WINDOW.x, height));
+        let window = WINDOW.max(program.area.max.to_vec2()) * scale.factor();
+        program.input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, window));
+    }
+
+    #[test]
+    fn given_no_space_for_the_contents_when_shown_then_visible_button_has_the_focus() {
+        let export = Dialog::primary(TITLE, "Export").text(TEXT);
+        for &scale in Scale::ALL {
+            for (dialog, button, other) in [
+                (export, "action", "cancel"),
+                (
+                    export.action_disabled_reason(Some(REASON)),
+                    "cancel",
+                    "cancel",
+                ),
+                (Dialog::danger(QUESTION, "Delete"), "cancel", "action"),
+            ] {
+                let mut program = Program::at_scale(scale, dialog).with_form();
+                set_area_height(&mut program, scale, 60.0);
+                assert_eq!(program.settle().focus(), button, "{scale:?}");
+                for expected in [other, button, other, button] {
+                    program.press_key(Key::Tab);
+                    assert_eq!(program.settle().focus(), expected, "{scale:?}");
+                }
+
+                set_area_height(&mut program, scale, 340.0);
+                program.press_tab_until("name");
+                set_area_height(&mut program, scale, 60.0);
+                assert_eq!(program.settle().focus(), button, "{scale:?}");
             }
         }
     }

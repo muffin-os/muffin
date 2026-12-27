@@ -61,10 +61,7 @@ use crate::audit::MenuOutline;
 use crate::controls::menu::{CommandId, Menu, MenuRow};
 use crate::icons::Icon;
 use crate::overlay::OverlayHost;
-use crate::style::Appearance;
-use crate::{format, menu_structure, style, text};
-
-const SIDEBAR_LABEL: &str = "Sidebar";
+use crate::{menu_structure, style, text};
 
 /// `S` is the state of the application. A window has one frame.
 #[must_use = "`show` adds the frame to the window"]
@@ -546,21 +543,8 @@ struct FrameState {
     view: View,
     sidebar: SidebarVisibility,
     search: Option<CommandSearch>,
-    /// The menus of the last frame.
-    menus: Vec<Menu>,
-    shown: Option<Shown>,
-    /// The control that has the focus when no menu and no dialog is open.
-    last_focus: Option<Id>,
-    /// The areas changed in the last pass, which egui discarded. The next pass moves the
-    /// focus if it is necessary, and it needs the value of `last_focus` from before.
-    waits_for_next_pass: bool,
-    /// The last control that was gone, so that the frame searched for a different one.
-    /// The frame does not keep the title of the command search here.
-    hidden_focus: Option<Id>,
-    /// The first control that was gone since a page took the place of the document.
-    document_focus: Option<Id>,
-    /// A page opened, and none of its controls had the focus since then.
-    needs_page_focus: bool,
+    last_menus: Vec<Menu>,
+    focus: FocusKeeper,
 }
 
 impl FrameState {
@@ -615,17 +599,18 @@ impl FrameState {
     }
 
     /// Moves the focus if its control is gone, for example together with an area or with
-    /// the menu row. The first of these controls that the window shows and that can get the
-    /// focus gets it:
+    /// the menu row, or if the window is too small and cuts off all of the control. If a
+    /// scroll area can show the control, it does not count as cut off. The first of these
+    /// controls that the window shows and that can get the focus gets it:
     ///
-    /// 1. The control that was gone the last time.
-    /// 2. After a page, the first control that was gone since the page took the place of
-    ///    the document.
+    /// 1. The control that was gone or cut off the last time.
+    /// 2. After a page, the first control that was gone or cut off since the page took the
+    ///    place of the document.
     /// 3. The first control of `new_area`.
     /// 4. The first control of `space`, which is the window without the menu row.
     ///
-    /// If the control that is gone is the title of the command search, only the fourth one
-    /// applies.
+    /// If the control that is gone or cut off is the title of the command search, only the
+    /// fourth one applies.
     ///
     /// The comment in the body gives the cases of a control that the program removes or
     /// adds itself, in which the function does not act.
@@ -663,15 +648,18 @@ impl FrameState {
                 widget_of(*control).is_none_or(|widget| widget.layer_id == ui.layer_id())
             })
             .or(self.last_focus);
-        if let Some(widget) = focused.and_then(widget_of) {
+        let is_cut_off = focused.is_some_and(|control| keys::is_cut_off(ctx, control));
+        if let Some(widget) = focused.and_then(widget_of).filter(|_| !is_cut_off) {
             // The menu row does not belong to the page.
             if widget.rect.top() >= space.top() {
                 self.needs_page_focus = false;
             }
             return;
         }
-        let is_shown_and_focusable =
-            |control: &Id| widget_of(*control).is_some_and(|widget| can_have_focus(&widget));
+        let is_shown_and_focusable = |control: &Id| {
+            widget_of(*control).is_some_and(|widget| can_have_focus(&widget))
+                && !keys::is_cut_off(ctx, *control)
+        };
         let target = match focused {
             Some(control) => {
                 // When a menu, a dialog, or a visit to the menu row ends, the control from
@@ -682,7 +670,7 @@ impl FrameState {
                 let was_shown =
                     ctx.viewport(|viewport| viewport.prev_pass.widgets.get(control).is_some());
                 let is_new = self.last_focus != Some(control);
-                if !is_changed && (was_shown || is_new) {
+                if !is_changed && !is_cut_off && (was_shown || is_new) {
                     return;
                 }
                 let document_focus = if shown.page == Page::Document {

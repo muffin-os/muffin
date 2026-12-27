@@ -2,27 +2,13 @@
 //! `docs/design/behaviors/focus.md`. They replace the rules by which egui moves
 //! the focus.
 //!
-//! - `Tab` and `Shift`+`Tab` move the focus from the top left to the bottom
-//!   right. A disabled control is not a stop.
-//! - An arrow key moves the focus inside a group. A group is one stop.
-//! - `Space` activates the control with the focus.
-//! - `Enter` activates the primary button of the view, or the link with the
-//!   focus.
-//!
-//! When a rule uses a key, no control gets the press of that key.
-//!
-//! egui moves the focus in the order in which the program adds the controls,
-//! moves it to each control near an arrow key, and removes it after `Esc` or a
-//! click. This module replaces these rules. It uses the focus of egui, so
-//! `Response::request_focus` gives a control the focus as usual.
-//!
-//! This module moves the focus at the start of a frame. `egui_muffin` makes
-//! each press and each release of a key the first event of its frame. Thus the
-//! text before `Tab` goes to the control that had the focus, and the text after
-//! `Esc` goes to the control that gets the focus again.
-//!
-//! While an overlay has the keyboard, the keys apply only to the controls in
-//! the overlay. See [`crate::overlay`].
+//! - `Tab` does not stop at a disabled control. It also does not stop at a
+//!   control that a small window cuts off completely, unless a scroll area can
+//!   show it.
+//! - When a rule uses the press of a key, the input of egui does not have that
+//!   press.
+//! - While an overlay has the keyboard, the keys apply only to the controls in
+//!   that overlay. See [`crate::overlay`].
 
 use std::sync::Arc;
 use std::{iter, mem};
@@ -97,6 +83,19 @@ pub fn arrival(ctx: &Context, control: Id) -> Option<Arrival> {
     ViewportKeys::with(ctx, |keys| keys.arrival(control))
 }
 
+pub(crate) fn activity(ctx: &Context, control: Id) -> Activity {
+    ViewportKeys::with(ctx, |keys| keys.activity(control))
+}
+
+/// Tells if the window cuts off all of `control` and no scroll area can show it. The
+/// result is `false` until the program adds the control in this pass.
+pub(crate) fn is_cut_off(ctx: &Context, control: Id) -> bool {
+    let keys = ctx.plugin_or_default::<Keys>();
+    let mut keys = keys.lock();
+    let mut stops = keys.viewports.get(ctx.viewport_id()).stops.iter();
+    stops.any(|stop| stop.id == control && stop.is_cut_off)
+}
+
 /// Adds a stop to this pass and tells what the keys do with it.
 ///
 /// If a key gave the focus to the stop, the scroll area around it scrolls until
@@ -123,43 +122,8 @@ pub(crate) fn has_rows(ctx: &Context, control: Id) -> bool {
     })
 }
 
-/// Tells if `control` added a stop in this pass for which `condition` is true.
-fn is_stop_where(ctx: &Context, control: Id, condition: impl Fn(&Stop) -> bool) -> bool {
-    let keys = ctx.plugin_or_default::<Keys>();
-    let mut keys = keys.lock();
-    let mut stops = keys.viewports.get(ctx.viewport_id()).stops.iter();
-    stops.any(|stop| stop.id == control && condition(stop))
-}
-
-/// Adds a stop to this pass and tells what the keys do with it.
-///
-/// If a key gave the focus to the stop, the scroll area around it scrolls until
-/// the stop is visible. If that area is in a different scroll area, the outer
-/// area does not scroll, because egui gives the request only to the inner one. A
-/// [`ScrollView`](crate::controls::scrollbar::ScrollView) also moves the views
-/// around it.
-pub(crate) fn register(ui: &Ui, stop: Stop) -> Activity {
-    let ctx = ui.ctx();
-    if arrival(ctx, stop.id).is_some() {
-        ui.scroll_to_rect(stop.rect.expand(focus_ring::outset(ctx)), None);
-    }
-    let keys = ctx.plugin_or_default::<Keys>();
-    let mut keys = keys.lock();
-    let keys = keys.viewports.get_or_default(ctx.viewport_id());
-    let activity = Activity {
-        is_down: keys.held.is_some_and(|held| held.control == stop.id),
-        change: Change {
-            is_press: keys.pressed.contains(&stop.id),
-            is_release: keys.released.contains(&stop.id),
-        },
-    };
-    keys.stops.push(stop);
-    activity
-}
-
-/// The membership of a control in a group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct GroupMember {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct GroupMembership {
     pub group: Id,
     pub is_current: bool,
 }
@@ -191,9 +155,23 @@ pub(crate) struct Stop {
     id: Id,
     layer: LayerId,
     rect: Rect,
-    /// The `Ui` that has the control, and all `Ui`s around it.
-    ui: Arc<UiStack>,
+    ui_stack: Arc<UiStack>,
+    is_cut_off: bool,
     keys: StopKeys,
+}
+
+fn is_scroll_area(ui: &UiStack) -> bool {
+    ui.kind() == Some(UiKind::ScrollArea)
+}
+
+fn can_scroll_into_view(ui_stack: &UiStack) -> bool {
+    let mut views = ui_stack
+        .iter()
+        .filter(|ui| is_scroll_area(ui))
+        .map(|area| area.max_rect)
+        .peekable();
+    // A scroll area without space never shows a part of its contents.
+    views.peek().is_some() && views.all(|view| view.is_positive())
 }
 
 impl Stop {
@@ -203,7 +181,8 @@ impl Stop {
             id: response.id,
             layer: response.layer_id,
             rect: response.rect,
-            ui: Arc::clone(ui.stack()),
+            ui_stack: Arc::clone(ui.stack()),
+            is_cut_off: !is_visible && !can_scroll_into_view(ui.stack()),
             keys,
         }
     }
@@ -262,12 +241,12 @@ impl Stop {
         Self { keys, ..self }
     }
 
-    /// Moves this stop, which is gone, as the contents of its scroll area moved.
-    /// The user can scroll the area, and egui also moves the contents when they
-    /// become shorter. `stops` are the stops that the user sees now.
-    fn moved_with_contents(self, stops: &[&Self]) -> Self {
-        let distance = self
-            .ui
+    fn moved_with_contents_of_scroll_area(self, shown_stops: &[&Self]) -> Self {
+        // The user can scroll the area after this stop is gone, and egui also moves
+        // the contents when they become shorter. The stops that the user sees know
+        // the new place of the contents.
+        let offset = self
+            .ui_stack
             .iter()
             .filter(|ui| is_scroll_area(ui))
             .find_map(|before| {
@@ -457,22 +436,7 @@ impl ViewportKeys {
         }
     }
 
-    /// The stops that the keys can reach: all stops, or the stops in the
-    /// overlay that has the keyboard.
-    fn reachable(&self, overlay: Option<LayerId>) -> impl Iterator<Item = &Stop> {
-        self.shown_stops
-            .iter()
-            .filter(move |stop| overlay.is_none_or(|layer| stop.layer == layer))
-    }
-
-    /// Applies one event. Returns `false` if the controls do not get the event.
-    fn apply(
-        &mut self,
-        ctx: &Context,
-        event: &Event,
-        overlay: Option<LayerId>,
-        focus: &mut Option<Id>,
-    ) -> Delivery {
+    fn apply_event(&mut self, ctx: &Context, event: &Event, focus: &mut Option<Id>) -> Delivery {
         match *event {
             // `Space` gives a key event and a text event. A control can act on the
             // key and give the focus to a text input. If we keep the text event,
@@ -605,7 +569,7 @@ impl ViewportKeys {
 
     fn tab_target(&self, ctx: &Context, step: Step, focus: Option<Id>) -> Option<Id> {
         let mut stops: Vec<&Stop> = self
-            .reachable_stops(overlay)
+            .stops_in_keyboard_layer(ctx)
             .filter(|stop| !stop.is_cut_off)
             .collect();
         let is_reachable = |id| stops.iter().any(|stop| stop.id == id);
@@ -662,12 +626,14 @@ impl ViewportKeys {
         let members = self
             .shown_stops
             .iter()
-            .filter(|stop| stop.group_id() == Some(group));
-        let members = sort_members(ctx, members);
-        let position = members.iter().position(|stop| stop.id == focus)?;
-        let target = match step {
-            Step::Next => position + 1,
-            Step::Previous => position.checked_sub(1)?,
+            .filter(|stop| stop.group() == member.group())
+            .filter(|stop| !stop.is_cut_off || stop.id == member.id)
+            .collect();
+        let members = in_reading_order(ctx, members);
+        let index = members.iter().position(|stop| stop.id == member.id)?;
+        let target_index = match step {
+            Step::Next => index + 1,
+            Step::Previous => index.checked_sub(1)?,
         };
         members.get(target_index).map(|stop| stop.id)
     }
@@ -874,7 +840,9 @@ mod tests {
 
     use super::*;
     use crate::states::{Control, State};
-    use crate::style::tests::{appearance_with, context, frame, window_input};
+    use crate::style::tests::{
+        WINDOW, appearance_with, context, frame, key_event, window_input_with,
+    };
 
     const CONTROL_SIZE: Vec2 = vec2(80.0, 28.0);
     const INPUT_SIZE: Vec2 = vec2(200.0, 28.0);
@@ -1124,6 +1092,17 @@ mod tests {
     }
 
     #[test]
+    fn given_scroll_area_without_space_when_tab_pressed_then_its_controls_are_not_stops() {
+        assert_tab_order(&["above", "below"], |ui| {
+            add_next(ui, "above");
+            scroll_area("rows", 0.0)
+                .min_scrolled_height(0.0)
+                .show(ui, |ui| add_tall_column(ui, &["hidden"]));
+            add_next(ui, "below");
+        });
+    }
+
+    #[test]
     fn given_scroll_areas_side_by_side_when_tab_pressed_then_one_after_the_other() {
         let names = ["left 1", "left 2", "right 1", "right 2"];
         for (scrolled_left, scrolled_right) in [(0.0, 0.0), (150.0, 0.0), (0.0, 150.0)] {
@@ -1208,6 +1187,27 @@ mod tests {
             ]
             .map(Some)
         );
+    }
+
+    #[test]
+    fn given_control_outside_the_window_when_keys_pressed_then_it_is_not_a_stop() {
+        let items = [
+            item("first", 10.0, 10.0),
+            item("outside", WINDOW.x, 10.0),
+            in_group(false, item("member", 10.0, 50.0)),
+            in_group(true, item("member outside", WINDOW.x, 50.0)),
+            item("partly visible", WINDOW.x - 1.0, 90.0),
+            item("below", 10.0, WINDOW.y),
+        ];
+        let ctx = new_window(&items);
+
+        let forward = focus_after_each_event(&ctx, &items, vec![press(Key::Tab); 4]);
+        let expected = ["first", "member", "partly visible", "first"];
+        assert_eq!(forward, expected.map(Some));
+        let backward = focus_after_each_event(&ctx, &items, vec![shift_tab(); 2]);
+        assert_eq!(backward, ["partly visible", "member"].map(Some));
+        let arrow = focus_after_each_event(&ctx, &items, [press(Key::ArrowRight)]);
+        assert_eq!(arrow, [Some("member")]);
     }
 
     #[test]
