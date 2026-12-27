@@ -268,7 +268,7 @@ mod tests {
 
     // From `docs/design/theme/contrast.md`.
     #[expect(clippy::approx_constant, reason = "a ratio of 6.28 is not TAU")]
-    const RATIOS: [(Role, Role, f64, f64); 47] = [
+    const RATIOS: [(Role, Role, f64, f64); 49] = [
         (Role::Text, Role::Surface, 14.94, 13.88),
         (Role::Text, Role::SurfaceRaised, 13.88, 10.94),
         (Role::Text, Role::SurfaceSunken, 16.04, 15.61),
@@ -303,6 +303,8 @@ mod tests {
         (Role::BorderStrong, Role::Surface, 5.00, 6.48),
         (Role::BorderStrong, Role::SurfaceRaised, 4.64, 5.11),
         (Role::BorderStrong, Role::SurfaceSunken, 5.37, 7.29),
+        (Role::BorderStrong, Role::Fill, 4.04, 3.88),
+        (Role::BorderStrong, Role::FillHover, 3.28, 2.93),
         (Role::BorderStrong, Role::FillPressed, 2.17, 2.17),
         (Role::AccentBorder, Role::Surface, 4.50, 10.29),
         (Role::AccentBorder, Role::SurfaceRaised, 4.18, 8.11),
