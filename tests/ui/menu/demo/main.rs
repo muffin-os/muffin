@@ -13,9 +13,9 @@ const PART_SIZE: Vec2 = vec2(240.0, 28.0);
 // Only the first two titles and the `more` icon fit into this width.
 const NARROW_ROW_WIDTH: f32 = 160.0;
 
-/// All titles fit into this width. A submenu does not fit at the right of the menu
-/// `Note` when a row with this width is at the right edge of the screen.
-const ROW_AT_THE_EDGE: f32 = 260.0;
+// All titles fit into this width. When a row with this width is at the right edge of the
+// screen, the submenu of the menu `Note` does not fit at the right of its menu.
+const ROW_WIDTH_AT_RIGHT_EDGE: f32 = 260.0;
 
 const SETTINGS: Shortcut = ctrl(KeyCharacter::new(',').unwrap());
 const QUIT: Shortcut = ctrl(KeyCharacter::new('Q').unwrap());

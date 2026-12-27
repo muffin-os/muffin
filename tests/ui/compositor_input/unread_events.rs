@@ -35,8 +35,8 @@ fn type_until_disconnected(ui: &mut UiSession) -> Result<(), String> {
 fn a_silent_client_does_not_stop_the_compositor() {
     UiRun::new("unread_events", host_env!())
         .run(|ui| {
-            ui.wait_for("input-second: widget")?;
-            let second = ui.widget("second")?;
+            ui.wait_for("app=input-silent")?;
+            let (left, top) = ui.widget("input-first")?.top_left();
             for _ in 0..CHORDS_FOR_FULL_SOCKET {
                 ui.chord(&CHORD)?;
             }
@@ -44,7 +44,7 @@ fn a_silent_client_does_not_stop_the_compositor() {
             ui.check_no_line(0, DISCONNECTED)?;
             // The silent window opened at the right after the first window printed its place, but
             // the top-left corner did not move.
-            ui.move_to((first.x + 1, first.y + 2))?;
+            ui.move_to((left + 1, top + 2))?;
             ui.wait_for("input-first: pointer=1,2")?;
 
             type_until_disconnected(ui)?;

@@ -1,7 +1,7 @@
 use muffin_theme::{Base, Role};
 use popup_steps::{
     SCREEN, below, check_absent, check_menu, color, menu_at, open_menu, place_line, press_key,
-    type_text, wait_for_all, wait_for_window,
+    type_text, wait_for_all, wait_for_window, window_in,
 };
 use test_look::{Look, Screen};
 use test_support::host_env;
@@ -20,7 +20,8 @@ fn a_press_outside_closes_the_menu_and_has_no_other_effect() {
             let probe = ScreenProbe::new(&image);
             check_menu(&probe, menu)?;
             // The window keeps its focused look below its own menu.
-            probe.fill(below(menu), color(Role::Accent, Focus::Focused))?;
+            let below_menu = below(menu, window_in(SCREEN));
+            probe.fill(below_menu, color(Role::Accent, Focus::Focused))?;
 
             let moved_menu = menu_right_of(menu);
             ui.act_and_wait(

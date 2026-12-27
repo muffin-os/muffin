@@ -7,10 +7,8 @@
 //! 3. The client sends [`NewBufferRequest`] and gets a buffer of that size.
 //! 4. The client draws into the buffer and sends [`DamageRequest`] and [`FinishRequest`].
 //!
-//! The compositor can send `Configure` again at any time. The client then does
-//! the steps 3 and 4 again. The old buffer stays on the screen until the
-//! `Finish` for the new buffer. Such a `Configure` comes when a layer surface
-//! changes the work area, because `OpenWindow` gives a place in the work area.
+//! The compositor can send `Configure` again at any time, for example when a different window
+//! opens and takes a part of the space. The client then does the steps 3 and 4 again.
 //!
 //! `Configure`, `NewBuffer`, `Damage`, `Finish` and `Destroy` are also for a layer surface and for
 //! a popup.
@@ -28,6 +26,7 @@ use std::os::unix::net::UnixStream;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Request;
 use crate::seat::InputSerial;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,9 +38,9 @@ pub struct DisplayInfoResponse {
     pub height: u32,
 }
 
-/// Asks for a window above all older windows. The window replaces the surface
-/// that the client has. The compositor decides its size and its place on the screen
-/// and sends them with [`ConfigureEvent`] after the response.
+/// Asks for a window. The window replaces the surface that the client has. It gets a place
+/// on the visible workspace, and the other windows there can get new places. The compositor
+/// sends its size and its place on the screen with [`ConfigureEvent`] after the response.
 ///
 /// The window has no buffer yet. It is on the screen after the first `Finish`
 /// that follows a [`NewBufferRequest`] and a `Damage`.
@@ -53,9 +52,25 @@ pub struct OpenWindowRequest {
     pub app_id: String,
     /// The name of the icon of the application, for example `terminal`.
     pub icon: String,
-    /// The compositor can give a different size. The two sides are in pixels.
+    /// The compositor does not use the preferred size, because the windows fill the
+    /// workspace. The two sides are in pixels.
     pub preferred_width: u32,
     pub preferred_height: u32,
+    pub cause: WindowCause,
+}
+
+/// Tells why a client opens a window. A window that the user opens gets the focus. A
+/// window that a program opens by itself does not take the focus from a different
+/// window. It appears with a fade, if the settings do not reduce the motion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowCause {
+    /// The user started the program, and this is its first window. A later window of the same
+    /// connection has the effect of [`WindowCause::Program`].
+    ProgramStart,
+    /// The program answers this input of the user. An unknown serial has the effect of
+    /// [`WindowCause::Program`].
+    Input(InputSerial),
+    Program,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

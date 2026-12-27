@@ -1,15 +1,16 @@
-//! This test shows two windows that overlap. The client of the upper window
-//! ends, and the client of the lower window destroys its window. After each
+//! This test shows two windows. The buffer of the lower window also has the pixels below
+//! the upper window, because the lower window filled the screen before. The client of the
+//! upper window ends, and the client of the lower window destroys its window. After each
 //! step, the test examines each pixel of the screen.
+
+use std::time::Duration;
 
 use muffin_theme::{Rgb, Role};
 use test_support::host_env;
-use test_support::screen::{Rect, ScreenProbe};
-use test_support::ui::{DEFAULT_SCREEN_SIZE, UiRun};
+use test_support::probe_line::WidgetLine;
+use test_support::screen::{Rect, Rgb};
+use test_support::ui::{DEFAULT_SCREEN, UiRun};
 use test_support::vnc::Image;
-
-const LOWER: &str = "scene-lower";
-const UPPER: &str = "scene-upper";
 
 #[derive(Clone, Copy)]
 struct Window {
@@ -24,8 +25,17 @@ impl Window {
     }
 }
 
-/// This function checks each pixel except the one below the pointer. The last
-/// window of `windows` is on top.
+/// This function waits until the lower window printed its place beside the upper window.
+fn wait_for_two_windows(ui: &mut UiSession) -> Result<(), String> {
+    ui.wait_for("scene-upper: widget")?;
+    let is_place_of_lower = |line: &&String| line.contains("scene-lower: widget");
+    while ui.transcript().iter().filter(is_place_of_lower).count() < 2 {
+        ui.sleep(LINE_POLL_INTERVAL)?;
+    }
+    Ok(())
+}
+
+/// This function checks each pixel except the one below the pointer.
 fn check_screen(image: &Image, windows: &[Window]) -> Result<(), String> {
     let background = scene_colors::color(Role::Desktop);
     let probe = ScreenProbe::new(image);
@@ -36,7 +46,7 @@ fn check_screen(image: &Image, windows: &[Window]) -> Result<(), String> {
         }
         let expected = windows
             .iter()
-            .rfind(|window| window.contains(point))
+            .find(|window| window.contains(point))
             .map_or(background, |window| window.color);
         probe.pixel(point, [expected.red, expected.green, expected.blue])?;
     }
@@ -47,7 +57,22 @@ fn check_screen(image: &Image, windows: &[Window]) -> Result<(), String> {
 fn a_window_that_closes_leaves_no_pixels() {
     UiRun::new("compositor_scene", host_env!())
         .run(|ui| {
-            ui.wait_for("scene-upper: widget")?;
+            let look = Look::built_in(Base::Light);
+            let content_line = |program, tile| {
+                WidgetLine::of_surface(program, look.window_content(tile)).to_string()
+            };
+            let two = const { NonZeroU32::new(2).unwrap() };
+            let tiles = look.equally_wide_tiles(DEFAULT_SCREEN, two);
+            let [left_tile, right_tile] = tiles[..] else {
+                return Err(format!("not two tiles: {tiles:?}"));
+            };
+            ui.wait_for_lines(
+                0,
+                &[
+                    content_line(LOWER, left_tile),
+                    content_line(UPPER, right_tile),
+                ],
+            )?;
             let lower = Window {
                 rect: ui.widget("lower")?,
                 color: scene_colors::lower(),

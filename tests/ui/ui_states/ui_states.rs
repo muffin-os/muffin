@@ -13,15 +13,9 @@ use test_support::{check_eq, host_env};
 // theme. With `ANTIALIASED_TOLERANCE`, the text of the key `Super` ends before this letter.
 const THIN_LETTER_TOLERANCE: u8 = 100;
 
-/// With this tolerance, a pixel that a letter covers by one half or more has the
-/// color of the text. The fill of a caption does not have it.
-const LETTER_TOLERANCE: u8 = 150;
-
-/// The pointer covers no part of the demo for each picture of all states.
-const PARKED_POINTER: (i32, i32) = (
-    DEFAULT_SCREEN_SIZE.0 as i32 - 1,
-    DEFAULT_SCREEN_SIZE.1 as i32 - 1,
-);
+// The window of the program that takes the focus gets one half of the width. The other half has
+// space for the content of the demo.
+const SCREEN_SIZE: (u32, u32) = (1600, 800);
 
 const MAX_EDGE_WIDTH: u32 = 3;
 const FREE_WIDTH_BEFORE_LABEL: u32 = 8;
@@ -351,15 +345,12 @@ fn check_press_keeps_focus(ui: &mut UiSession, look: &Look) -> Result<(), String
     )
 }
 
-/// The strip takes the focus. After the shot, it closes and the demo gets the
-/// focus again.
+/// The strip is a new program, so its window takes the focus. After the shot, it closes
+/// and the demo gets the focus again.
 fn check_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
     ui.key("f6")?;
-    ui.wait_for("ui-states-strip: ready")?;
-    let strip = ui.widget("strip")?;
-    ui.move_to(strip.center())?;
-    ui.click(MouseButton::Left)?;
     ui.wait_for("ui-states: window focus=false")?;
+    ui.wait_for("ui-states-strip: ready")?;
     let look = Look::new(base, Focus::Unfocused);
     check_all_states(ui, name, &look)?;
     ui.key("esc")?;
@@ -370,6 +361,7 @@ fn check_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(),
 fn controls_have_the_design_of_each_state_and_obey_the_mouse_and_the_keyboard() {
     let (width, height) = SCREEN_SIZE;
     UiRun::new("ui_states", host_env!())
+        .screen_size(width, height)
         .run(|ui| {
             ui.wait_for("ui-states: ready")?;
             let light = Look::built_in(Base::Light);

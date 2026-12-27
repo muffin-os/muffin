@@ -122,11 +122,9 @@ impl CursorShape {
     }
 }
 
-/// This is the number of an input of the user. A client gives it back in a request that
-/// answers the input, for example in [`OpenWindowRequest`]. A later input has a larger
-/// number.
-///
-/// [`OpenWindowRequest`]: crate::window::OpenWindowRequest
+/// The number of one input of the user: a press, a repeat, or a release of a key, or a press or a
+/// release of a mouse button. A later input has a larger number. A client gives the number back in
+/// [`WindowCause::Input`](crate::window::WindowCause::Input).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct InputSerial(pub u64);
 
@@ -177,6 +175,8 @@ pub struct KeyEvent {
     /// The state after the change of the key. A canceled key has no modifier key here, also when
     /// the user still holds one.
     pub modifiers: Modifiers,
+    /// The cancel of a key is not an input of the user, so it has the serial of the last input.
+    pub serial: InputSerial,
 }
 
 /// The position is relative to the top-left corner of the surface. While a button is down, it can
@@ -193,6 +193,7 @@ pub struct PointerButtonEvent {
     pub button: MouseButton,
     pub state: ButtonState,
     pub modifiers: Modifiers,
+    pub serial: InputSerial,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

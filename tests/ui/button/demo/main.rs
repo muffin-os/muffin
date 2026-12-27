@@ -3,7 +3,7 @@
 //!
 //! The program prints the position of each button and a line for each command.
 //! F5 selects the dark theme in the settings file. F6 starts `button-strip`,
-//! which can take the focus from this window. F7 prints the audit records of the
+//! which takes the focus from this window. F7 prints the audit records of the
 //! buttons. F8 disables the buttons of the first row, or enables them again.
 
 use std::process::{Command, exit};
@@ -21,8 +21,6 @@ use test_guest::{WindowReport, exit_on_error, handle_test_keys};
 const NAME: &str = "button";
 const LEFT_MARGIN: f32 = 24.0;
 
-/// The top edges of the rows. The strip covers a part of the space between the
-/// second row and the third row.
 const KINDS_TOP: f32 = 24.0;
 const SIZES_TOP: f32 = 100.0;
 const FORM_TOP: f32 = 200.0;

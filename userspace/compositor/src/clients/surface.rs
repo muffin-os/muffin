@@ -10,9 +10,13 @@ use gfx::backend::virtio::VirtioTexture;
 
 use crate::gfx_error;
 
-/// This is what the user sees of a surface that has a finished buffer.
+/// This is what the user sees of a surface. The user sees nothing of a surface that has
+/// no finished buffer.
 pub enum Appearance {
     Hidden,
+    /// The surface has no finished buffer yet. The fade of this time starts with the first
+    /// one, because the user sees nothing before it.
+    WaitsForFade(Duration),
     FadesIn(Fade),
     Opaque,
 }
@@ -84,11 +88,6 @@ impl ClientSurface {
             .is_some_and(|buffer| buffer.id == *id)
     }
 
-    /// The surface with the highest rank is above all other surfaces of its layer.
-    pub fn rank(&self) -> Rank {
-        self.rank
-    }
-
     /// This function returns the position of the top-left corner on the screen.
     pub fn origin(&self) -> (u32, u32) {
         (self.place.x, self.place.y)
@@ -110,21 +109,26 @@ impl ClientSurface {
         Some(self.configure_event())
     }
 
-    /// This function makes the last finished buffer visible. A `fade_time` that is not
-    /// zero starts a fade. The function returns an error when the client has no
-    /// finished buffer.
-    pub fn show<T>(&mut self, fade_time: Duration, stack: &mut SurfaceStack<T>) -> io::Result<()> {
-        let buffer = self
-            .finished
-            .as_ref()
-            .ok_or_else(|| io::Error::other("the client has no finished buffer"))?;
-        self.appearance = if fade_time.is_zero() {
-            Appearance::Opaque
-        } else {
-            Appearance::FadesIn(Fade::new(Instant::now(), fade_time))
+    pub fn has_finished_buffer(&self) -> bool {
+        self.finished.is_some()
+    }
+
+    /// This function makes the surface visible. A `fade_time` that is not zero starts a
+    /// fade. Without a finished buffer, the surface appears when the client finishes the
+    /// first one.
+    pub fn show<T>(&mut self, fade_time: Duration, stack: &mut SurfaceStack<T>) {
+        self.appearance = match &self.finished {
+            _ if fade_time.is_zero() => Appearance::Opaque,
+            Some(_) => Appearance::FadesIn(Fade::new(Instant::now(), fade_time)),
+            None => Appearance::WaitsForFade(fade_time),
         };
-        show_buffer(buffer, &self.appearance, stack);
-        Ok(())
+        if let Some(buffer) = &self.finished {
+            show_buffer(buffer, &self.appearance, stack);
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        matches!(self.visibility, Visibility::Hidden)
     }
 
     pub fn hide<T>(&mut self, stack: &mut SurfaceStack<T>) {
@@ -135,9 +139,9 @@ impl ClientSurface {
     }
 
     pub fn next_fade_step(&self) -> Option<Instant> {
-        match &self.appearance {
-            Appearance::FadesIn(fade) => Some(fade.next_step()),
-            Appearance::Hidden | Appearance::Opaque => None,
+        match &self.visibility {
+            Visibility::FadesIn(fade) => Some(fade.next_step()),
+            Visibility::Hidden | Visibility::Opaque => None,
         }
     }
 
@@ -231,11 +235,10 @@ impl ClientSurface {
     }
 
     /// This function removes the buffers from the screen.
-    pub fn close(self, screen: &mut Screen) -> io::Result<()> {
+    pub fn close<T>(self, stack: &mut SurfaceStack<T>) {
         for buffer in self.finished.into_iter().chain(self.next) {
-            screen.scene_mut().surfaces_mut().remove(buffer);
+            stack.remove(buffer);
         }
-        screen.refresh().map_err(gfx_error)
     }
 }
 

@@ -1,6 +1,3 @@
-//! This client has a window that prefers the size of the screen. One control is near the
-//! top-left corner, and one is in the bottom-right corner.
-
 use std::io;
 
 use egui::{Vec2, pos2};

@@ -1,10 +1,6 @@
-//! This test opens a menu at a control in the bottom-right corner of the screen. There is
-//! no space below the control, so the menu is above it, and it moves to the left. The
-//! child menu has no space at the right, so it is at the left.
-
-use muffin_theme::Length;
+use popup_size::menu_size;
 use popup_steps::{
-    SCREEN, check_menu, length, menu_at, open_menu, place_line, press_key, wait_for_window,
+    check_menu, menu_at, menu_left_of, open_menu, popup_line, type_a_into_ready_window,
 };
 use test_support::host_env;
 use test_support::ui::{DEFAULT_SCREEN, UiRun};
@@ -15,10 +11,10 @@ fn a_menu_at_the_screen_edge_moves_onto_the_screen() {
         .run(|ui| {
             type_a_into_ready_window(ui)?;
             let corner = ui.widget("corner")?;
-            let size = menu_at((0, 0));
-            let menu = menu_at((
-                SCREEN.x_end() - size.width as i32,
-                SCREEN.y_end() - (length(Length::SizeRow) + size.height) as i32,
+            let (width, height) = menu_size();
+            let above_corner = menu_at((
+                DEFAULT_SCREEN.x_end() - width as i32,
+                corner.y - height as i32,
             ));
             open_menu(ui, "window", "corner", above_corner)?;
             let child_at_left = menu_left_of(above_corner);

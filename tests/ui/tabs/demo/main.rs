@@ -1,5 +1,6 @@
-use egui::{Key, Pos2, Ui, Vec2, pos2, vec2};
+use egui::{Key, Ui, Vec2, vec2};
 use muffin_theme::{Role, TextStyle};
+use muffin_ui::controls::checkbox::Look;
 use muffin_ui::controls::tabs::{Tab, TabStrip};
 use muffin_ui::{probe, runtime, text};
 use test_guest::{PictureGrid, WindowReport, exit_on_error, handle_test_keys, show_at};

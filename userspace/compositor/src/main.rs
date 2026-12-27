@@ -200,7 +200,7 @@ impl Compositor {
             Event::Client(event) => self.clients.handle(event, &mut self.screen),
             Event::Input(batch) => {
                 for input in batch {
-                    self.clients.route_input(input.event, &mut self.screen)?;
+                    self.clients.route_input(input.event, &mut self.screen);
                 }
                 Ok(())
             }

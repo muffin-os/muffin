@@ -2,12 +2,12 @@ use event_steps::focus_source_after_both_windows_open;
 use muffin_theme::{Base, Length, Role};
 use test_look::{Look, Screen, check_shot};
 use test_support::host_env;
-use test_support::screen::{Rect, ScreenProbe};
-use test_support::ui::{UiRun, UiSession};
+use test_support::screen::Rect;
+use test_support::ui::UiRun;
 
-/// This is the distance of the cursor from the bottom-left corner of the window.
-/// The place has no text and is not below the other window.
-const INSET_PIXELS: i32 = 40;
+// The text of `source` is far from its bottom-left corner, and this corner stays at its place
+// when `target` opens at the right.
+const CURSOR_INSET_FROM_BOTTOM_LEFT_PIXELS: i32 = 40;
 
 fn check_visible_cursor(screen: &Screen, cursor: Rect) -> Result<(), String> {
     for role in [Role::CursorFill, Role::CursorOutline] {

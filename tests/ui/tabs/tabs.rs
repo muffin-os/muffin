@@ -459,35 +459,11 @@ fn check_audit_records(ui: &mut UiSession) -> Result<(), String> {
     Ok(())
 }
 
-/// The demo can print its line before or after the first line of the neighbor,
-/// so `wait_for` cannot find it in each case.
-fn wait_for_window_without_focus(ui: &mut UiSession) -> Result<(), String> {
-    loop {
-        let last_line = ui
-            .transcript()
-            .iter()
-            .rfind(|line| line.contains("tabs-demo: window focus="));
-        if last_line.is_some_and(|line| line.contains("focus=false")) {
-            return Ok(());
-        }
-        ui.sleep(POLL_TIME)?;
-    }
-}
-
-/// The neighbor takes the focus. After the shot, it closes and the demo gets the
-/// focus again.
-fn check_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
-    ui.key("f6")?;
-    ui.wait_for("tabs-neighbor: ready")?;
-    let neighbor = ui.widget("neighbor")?;
-    ui.move_to(neighbor.center())?;
-    ui.click(MouseButton::Left)?;
-    wait_for_window_without_focus(ui)?;
-    let look = Look::new(base, Focus::Unfocused);
-    check_all_states(ui, name, &look, true)?;
-    ui.key("esc")?;
-    ui.wait_for("tabs-demo: window focus=true")?;
-    ui.move_to(PARKED_POINTER)
+fn check_window_without_focus(ui: &mut UiSession, shot: &str, base: Base) -> Result<(), String> {
+    let look = Look::built_in(base).with_focus(Focus::Unfocused);
+    ui.without_focus("tabs-demo", |ui| {
+        check_pictures_and_strip(ui, shot, &look, PicturedState::Focus)
+    })
 }
 
 #[test]

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use compositor_protocol::seat::SeatEvent;
+use compositor_protocol::window::WindowEvent;
 use compositor_protocol::{Event, Response, ServerMessage, write_message};
 use kernel_abi::{IoVec, MsgHdr, PollEvents, PollFd};
 
@@ -35,6 +36,8 @@ impl Outbox {
         }
     }
 
+    /// The caller adds the response before each event that the request causes. A client that
+    /// uses `compositor_protocol::call` loses the events that arrive before the response.
     pub fn push_response(&mut self, response: Response) {
         self.waiting
             .push_back(Item::Message(ServerMessage::Response(response)));
@@ -44,6 +47,8 @@ impl Outbox {
     /// the new one. Thus a slow client gets, for example, the last position of the pointer
     /// and not each one.
     pub fn push_event(&mut self, event: Event) {
+        // A slow client would otherwise get each old state, for example each old position of the
+        // pointer, before the current one.
         if let Some(Item::Message(ServerMessage::Event(last))) = self.waiting.back_mut()
             && event.replaces(last)
         {

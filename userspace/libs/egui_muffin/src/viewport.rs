@@ -1,7 +1,9 @@
 use std::io;
 use std::time::Duration;
 
-use compositor_protocol::seat::{FocusEvent, KeyChange, SeatEvent};
+use compositor_protocol::seat::{
+    FocusEvent, InputSerial, KeyChange, KeyEvent, PointerButtonEvent, SeatEvent,
+};
 use egui::viewport::ViewportIdPair;
 use egui::{Pos2, RawInput, Rect, ViewportInfo};
 
@@ -11,15 +13,20 @@ use crate::{InputMapper, MAX_TEXTURE_SIDE};
 
 #[derive(Default)]
 pub(crate) struct ViewportInput {
-    mapper: InputMapper,
-    /// These are the mapped events that the next frames get before the next wait.
-    pending: Vec<egui::Event>,
-    /// The compositor gave the keyboard to the surface.
-    has_keyboard: bool,
-    /// This is the focus after the last event in `pending`.
-    pending_focus: bool,
-    /// This is the focus after the events of the last frame.
-    has_focus: bool,
+    pending: PendingInput,
+    focus_after_pending: Focus,
+    frame_has_focus: bool,
+    last_input_serial: Option<InputSerial>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Focus {
+    #[default]
+    Unfocused,
+    // A menu on the surface has the keyboard. The surface keeps its focus, so that a window
+    // has its focused look below its own menu.
+    KeptBelowMenu,
+    WithKeyboard,
 }
 
 impl ViewportInput {
@@ -27,7 +34,7 @@ impl ViewportInput {
         if let SeatEvent::Key(KeyEvent { serial, .. })
         | SeatEvent::PointerButton(PointerButtonEvent { serial, .. }) = event
         {
-            self.last_input = Some(serial);
+            self.last_input_serial = Some(serial);
         }
         match event {
             SeatEvent::Focus(FocusEvent { has_focus: true }) => self.set_focus(Focus::WithKeyboard),
@@ -48,8 +55,8 @@ impl ViewportInput {
         }
     }
 
-    pub(crate) fn last_input(&self) -> Option<InputSerial> {
-        self.last_input
+    pub(crate) fn last_input_serial(&self) -> Option<InputSerial> {
+        self.last_input_serial
     }
 
     pub(crate) fn push_type_ahead(&mut self, keys: Vec<egui::Event>) {

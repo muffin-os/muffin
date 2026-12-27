@@ -1,8 +1,3 @@
-//! This client shows a high window. It covers the middle of the window of
-//! `source.rs`, and its text field is above that window.
-
-use std::process::exit;
-
 use editor::Editor;
 use muffin_theme::Role;
 

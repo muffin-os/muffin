@@ -77,13 +77,14 @@ impl OpenedSurface {
     }
 
     pub fn close(self, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
-        let surface = match self {
-            Self::Window(window) => window.into_surface(),
-            Self::Layer(surface) | Self::Popup(surface) => surface,
-        };
-        let shown = surface.rect_on_screen(screen);
-        surface.close(screen)?;
+        let shown = self.surface().rect_on_screen(screen);
+        let stack = screen.scene_mut().surfaces_mut();
+        match self {
+            Self::Window(window) => window.close(stack),
+            Self::Layer(surface) | Self::Popup(surface) => surface.close(stack),
+        }
         if is_probing && let Some(shown) = shown {
+            screen.refresh().map_err(gfx_error)?;
             print_first_pixel("closed", shown, screen)?;
         }
         Ok(())

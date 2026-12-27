@@ -4,15 +4,20 @@
 
 use std::thread;
 
+use test_support::probe_line::{BACKGROUND_MARKER, first_text_after};
+use test_support::screen::Rect;
 use test_support::{KernelTest, host_env, qmp};
 
 /// A demo frame uses a `Damage` request and a `Finish` request.
 const REQUESTS_PER_FRAME: u32 = 2;
 const SCREEN_WIDTH: u32 = 800;
 const SCREEN_HEIGHT: u32 = 600;
-/// The window of the demo is in the center of the screen, so this point is
-/// inside the window.
-const CLICK_POSITION: (i32, i32) = (SCREEN_WIDTH as i32 / 2, SCREEN_HEIGHT as i32 / 2);
+const SCREEN: Rect = Rect::of_size((SCREEN_WIDTH, SCREEN_HEIGHT));
+// The window of the demo fills the screen without the gaps at the edges. A click inside it gives
+// the demo events between its requests, although the demo does not use them. The guest can lose
+// the first of the two moves, and the pointer starts in the center of the screen. With this
+// position, the pointer then still covers no part of the first pixel of the window.
+const CLICK_POSITION: (i32, i32) = (SCREEN_WIDTH as i32 * 3 / 4, SCREEN_HEIGHT as i32 * 3 / 4);
 /// This is the frame rate of a compositor that serves one request for each
 /// client only when a mouse event wakes it.
 const MOUSE_WOKEN_FRAMES_PER_SECOND: u32 =
@@ -26,8 +31,10 @@ const MIN_FRAMES_PER_REPORT: u32 = 2 * MOUSE_WOKEN_FRAMES_PER_SECOND;
 #[test]
 fn compositor() {
     let socket = qmp::socket_path("compositor");
+    let (click_x, click_y) = CLICK_POSITION;
     let injector = {
         let socket = socket.clone();
+        let (last_x, last_y) = SCREEN.last_pixel();
         let commands = [
             // The guest stops the pointer at the edge of the screen, so a move by the full size of
             // the screen ends in the last pixel.
@@ -51,22 +58,24 @@ fn compositor() {
     report.assert_no_line_contains("FAIL");
     // The demo can connect and print before the compositor's own print lands.
     report.assert_line_contains("compositor: listening on /var/run/compositor.sock");
+    let window_size = first_text_after(&report.transcript, "compositor: new window ")
+        .expect("the compositor prints the size of the window");
     report.assert_markers_in_order(&[
         "compositor: gpu scanout 800x600",
         "compositor: frame drawn 800x600",
         &format!("{BACKGROUND_MARKER}0x"),
         "compositor: input /dev/input/event0",
         "compositor-demo: connected",
-        "compositor: new window 256x128",
+        "compositor: new window ",
         "compositor: window \"Compositor demo\" app=compositor-demo icon=window",
         "compositor-demo: window created",
-        "compositor: blit 256x128 first=0xff2060c0",
+        &format!("compositor: blit {window_size} first=0xff2060c0"),
         "frames in the last",
         "compositor-smoke: demo killed",
     ]);
-    // The demo dies without a request to the compositor. The place of its
-    // window then shows the background again.
-    let background = text_after(&report.transcript, "compositor: background ");
+    // The smoke program kills the demo, so the demo cannot ask the compositor to remove its window.
+    let background = first_text_after(&report.transcript, BACKGROUND_MARKER)
+        .expect("the compositor prints its background");
     report.assert_line_contains(&format!(
         "compositor: closed {window_size} first={background}"
     ));

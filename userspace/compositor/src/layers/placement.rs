@@ -187,12 +187,4 @@ mod tests {
         assert_eq!(end(5, 0), span(74, 1), "the surface has no length");
         assert_eq!(bounds.place(Anchor::Fill), bounds);
     }
-
-    #[test]
-    fn a_centered_window_fits_into_the_work_area() {
-        assert_eq!(center(SCREEN, (50, 41)), rect(25, 19, 50, 41));
-        assert_eq!(center(SCREEN, (0, u32::MAX)), rect(49, 0, 1, 80));
-        let below_bar = rect(0, 20, 100, 60);
-        assert_eq!(center(below_bar, (101, 40)), rect(0, 30, 100, 40));
-    }
 }

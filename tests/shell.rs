@@ -7,11 +7,13 @@
 //! has no surface with virgl. Then it types `poweroff`, which ends the run.
 //!
 //! The probe of the first blit shows that the GPU-drawn window reaches the
-//! scanout at its centered position. The test writes the screen as
+//! scanout at the place that the shell prints. The test writes the screen as
 //! `shell.png` into the undeclared test outputs.
 
 use std::{fs, thread};
 
+use test_support::probe_line::{BACKGROUND_MARKER, first_color_after, first_window_place};
+use test_support::screen::ScreenProbe;
 use test_support::{KernelTest, host_env, qmp, vnc};
 
 const SCREEN_WIDTH: u32 = 800;
@@ -61,6 +63,38 @@ fn background(transcript: &[String]) -> u32 {
     u32::from_str_radix(color, 16).expect("a color")
 }
 
+/// This is the place of a window on the screen, in pixels.
+struct WindowPlace {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+/// Parses the text `<width>x<height> at (<x>,<y>)`.
+fn parse_place(text: &str) -> Option<WindowPlace> {
+    let (size, position) = text.trim().split_once(" at ")?;
+    let (width, height) = size.split_once('x')?;
+    let (x, y) = position
+        .strip_prefix('(')?
+        .strip_suffix(')')?
+        .split_once(',')?;
+    Some(WindowPlace {
+        x: x.parse().ok()?,
+        y: y.parse().ok()?,
+        width: width.parse().ok()?,
+        height: height.parse().ok()?,
+    })
+}
+
+/// Returns the place that the first line with `marker` gives after the marker.
+fn window_place(transcript: &[String], marker: &str) -> WindowPlace {
+    transcript
+        .iter()
+        .find_map(|line| parse_place(line.split_once(marker)?.1))
+        .expect("a line with the place of the window")
+}
+
 #[test]
 fn shell() {
     let qmp_socket = qmp::socket_path("shell");
@@ -95,12 +129,14 @@ fn shell() {
         !transcript.iter().any(|line| line.contains("FAIL")),
         "a line contains FAIL"
     );
+    let window = window_place(&transcript, "shell: window ");
+    let WindowPlace { width, height, .. } = window;
     let mut lines = transcript.iter();
     for marker in [
-        "compositor: new window 480x360",
-        "compositor: window \"Shell\" app=shell icon=terminal",
-        "shell: window 480x360 at (160,120)",
-        "compositor: blit 480x360 first=0xff1b1b1b",
+        format!("compositor: new window {window_size}").as_str(),
+        "compositor: window \"shell\" app=shell icon=terminal",
+        "shell: window ",
+        format!("compositor: blit {width}x{height} first=0xff1b1b1b").as_str(),
         "shell: ready",
         "shell: /> echo hello world",
         "shell: hello world",
@@ -136,9 +172,12 @@ fn shell() {
     eprintln!("shell: screenshot {}", path.display());
     assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
     let [_, red, green, blue] = background(&transcript).to_be_bytes();
-    let outside = image.pixel(10, 10);
-    assert_eq!(outside, Some([red, green, blue]), "outside the window");
-    let colours = image.distinct_colours(160..640, 120..480);
+    // The desktop is visible in the gap between the window and the screen edge.
+    let gap = image.pixel(window.x - 1, window.y - 1);
+    assert_eq!(gap, Some([red, green, blue]), "in the gap");
+    let columns = window.x..window.x + width;
+    let rows = window.y..window.y + height;
+    let colours = image.distinct_colours(columns, rows);
     assert!(
         colours >= vnc::MIN_WINDOW_COLOURS,
         "the window has only {colours} colours"

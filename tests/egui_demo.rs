@@ -15,6 +15,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
+use test_support::probe_line::{BACKGROUND_MARKER, first_color_after, first_window_place};
+use test_support::screen::ScreenProbe;
 use test_support::vnc::{self, Image};
 use test_support::{KernelTest, host_env, qmp};
 
@@ -183,17 +185,6 @@ fn inject(injector: &mut Injector, lines: &mut Lines, vnc_socket: &Path) -> Resu
     vnc::capture(vnc_socket)
 }
 
-/// Returns the color of the background that the compositor prints with `--probe`, as
-/// `0xAARRGGBB`.
-fn background(transcript: &[String]) -> u32 {
-    let color = transcript
-        .iter()
-        .find_map(|line| line.split_once("compositor: background 0x"))
-        .map(|(_, color)| color.trim())
-        .expect("a line with the background");
-    u32::from_str_radix(color, 16).expect("a color")
-}
-
 #[test]
 fn egui_demo() {
     let qmp_socket = qmp::socket_path("egui_demo");
@@ -251,7 +242,7 @@ fn egui_demo() {
     );
     let mut lines = transcript.iter();
     for marker in [
-        "egui-demo: window 640x480 at (80,60)",
+        "egui-demo: window ",
         "egui-demo: widget button",
         "egui-demo: ready",
         "egui-demo: clicks=1",
@@ -272,9 +263,13 @@ fn egui_demo() {
     eprintln!("egui-demo: screenshot {}", path.display());
     assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
     let [_, red, green, blue] = background(&transcript).to_be_bytes();
-    let outside = image.pixel(10, 10);
-    assert_eq!(outside, Some([red, green, blue]), "outside the window");
-    let colours = image.distinct_colours(80..720, 60..540);
+    // The desktop is visible in the gap between the window and the screen edge.
+    let window = window_place(&transcript, "egui-demo: window ");
+    let gap = image.pixel(window.x - 1, window.y - 1);
+    assert_eq!(gap, Some([red, green, blue]), "in the gap");
+    let columns = window.x..window.x + window.width;
+    let rows = window.y..window.y + window.height;
+    let colours = image.distinct_colours(columns, rows);
     assert!(
         colours >= vnc::MIN_WINDOW_COLOURS,
         "the window has only {colours} colours"

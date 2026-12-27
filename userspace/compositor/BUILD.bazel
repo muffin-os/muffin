@@ -123,8 +123,6 @@ rust_test(
     deps = ["//userspace/libs/settings"],
 )
 
-# The connection of the window management to the input and to the configuration has no
-# device code, so it builds and tests on the host.
 rust_library(
     name = "wm",
     srcs = glob(["src/wm/*.rs"]),
@@ -206,5 +204,6 @@ rust_binary(
         "//userspace/libs/gfx",
         "//userspace/libs/input",
         "//userspace/libs/sys",
+        "//userspace/libs/wm",
     ],
 )

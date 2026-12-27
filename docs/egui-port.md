@@ -60,11 +60,11 @@ The frame flow is as follows:
 | `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends), the `progress` cursor, the keys that a closed menu gives to its parent, and the mesh conversions. |
 | `//userspace/shell:core_test` | host | It checks the shell command parser, the path resolution and `tree`. |
 | `//tests/support:test` | host | It checks the CRC-32 of the VNC PNG encoder. |
-| `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows that overlap. It checks each pixel of the screen after a client ends and after a client destroys its window. |
+| `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows side by side. It checks each pixel of the screen after a client ends and after a client destroys its window. |
 | `//tests/ui/compositor_scene:composition` | QEMU | It draws a scene with layers and an opacity on `/dev/render0` and checks pixels of the picture. |
-| `//tests/ui/compositor_input:compositor_input` | QEMU | It has two egui windows that cross. It checks that text goes only to the focused window, that a press moves the focus, and that pointer positions are relative to the window. It also checks `Super`, a drag out of the window, `ConfigChanged`, and the focus after a window closes. |
+| `//tests/ui/compositor_input:compositor_input` | QEMU | It has two egui windows side by side. It checks that text goes only to the focused window, that a press moves the focus, and that pointer positions are relative to the window. It also checks `Super`, a drag out of the window, `ConfigChanged`, and the focus after a window closes. |
 | `//tests/ui/compositor_input:unread_events` | QEMU | A client that does not read its events does not stop the other clients. The compositor ends its connection. |
-| `//tests/ui/window_events:configure` | QEMU | A window that is larger than the screen gets the screen size. A second buffer is visible only after its `Finish`. |
+| `//tests/ui/window_events:configure` | QEMU | A client that asks for a window larger than the screen gets the size of the screen without the gaps. A second buffer is visible only after its `Finish`. |
 | `//tests/ui/window_events:resize` | QEMU | A probe takes the place of the compositor. It sends new sizes and positions to an egui window and reads each frame back. |
 | `//tests/ui/window_events:paste` | QEMU | A text that one window copies is in a second window after a paste. The compositor gets the title and the commands of the window. |
 | `//tests/ui/window_events:no_answer` | QEMU | The compositor finds a client that does not answer, and it sees that the client continues. |
@@ -118,11 +118,11 @@ The fastbuild is fast enough for interaction. The disks with egui programs have 
 
 `//tests:egui_demo` writes `egui-demo.png` and `//tests:shell` writes `shell.png` to `bazel-testlogs/tests/<test>/test.outputs/`.
 
-The demo screenshot is 800x600. It shows the 640x480 window at (80,60) on a screen with the color `desktop`. The window has the dark, opaque egui panel. The panel has a heading, a label, the button "Clicked 1 times" and a ticked checkbox. It also has a slider, a text field with "hi", and a scroll area with rows 7-16 after the wheel. The text is sharp and anti-aliased. The colors are correct, with no R/B swap. The scroll area clips correctly, so the scissor has no y-flip error.
+The demo screenshot is 800x600. It shows the 792x592 window at (4,4) on a screen with the color `desktop`. The window has the dark, opaque egui panel. The panel has a heading, a label, the button "Clicked 1 times" and a ticked checkbox. It also has a slider, a text field with "hi", and a scroll area with rows 7-16 after the wheel. The text is sharp and anti-aliased. The colors are correct, with no R/B swap. The scroll area clips correctly, so the scissor has no y-flip error.
 
-The shell window is 480x360 at (160,120). It has an output area and an input row with the prompt.
+The shell window is also 792x592 at (4,4). It has an output area and an input row with the prompt.
 
-Both tests check that (10,10) has the color of the background that the compositor prints, and that the window has `vnc::MIN_WINDOW_COLOURS` or more colors (`tests/support/src/vnc.rs`).
+Both tests check that the gap at the corner of the window has the color of the background that the compositor prints, and that the window has `vnc::MIN_WINDOW_COLOURS` or more colors (`tests/support/src/vnc.rs`).
 
 ## 3. Components
 
@@ -200,7 +200,9 @@ A second `release` of the same resource returns `Err(Device(EINVAL))`. A `transf
 
 #### API
 
-The API is `App::open_with(options)`, `App::open(w, h)`, `App::open_for_screen(size)` and `App::next_frame(ui)`. `WindowOptions` has the title, the application id, the icon name, and the preferred size. `App::open` and `App::open_for_screen` use the name of the program as the title and the id. `App::window_rect()` gives the size and the position that the compositor decided, and `App::screen_origin()` gives only the position. The compositor can change them before each frame. Thus an app that needs the current values reads them again after the frame.
+The API is `App::open_with(options)`, `App::open(w, h)`, `App::open_for_screen(size)` and `App::next_frame(ui)`. `WindowOptions` has the title, the application id, the icon name, and the preferred size. The compositor does not use the preferred size, because the windows fill the workspace. `App::open` and `App::open_for_screen` use the name of the program as the title and the id. `App::window_rect()` gives the size and the position that the compositor decided, and `App::screen_origin()` gives only the position. The compositor can change them before each frame. Thus an app that needs the current values reads them again after the frame.
+
+`App::open_for_input(options, serial)` opens a window as the answer to an input of the user, and `App::input_serial()` of the window that got the input gives the serial. Section 4.3 tells the difference from `App::open_with`.
 
 `App::set_title(title, has_unsaved_changes)` and `App::set_commands(commands)` give the window data to the compositor. They send only a change.
 
@@ -248,11 +250,11 @@ After the start animations, the app waits without a limit. Continuous frames com
 
 ### 3.4 The shell
 
-`userspace/shell` uses `egui_muffin`. The window prefers 60% of the screen size. A bottom panel holds the prompt and a single-line `TextEdit` that always has the focus in the window. The shell gets keys only while its window has the focus. A scroll area above it shows the output, with a maximum of 1000 lines. The host-testable core is in `userspace/shell/src/core`.
+`userspace/shell` uses `egui_muffin`. The window prefers 60% of the screen size, but the compositor selects its size. A bottom panel holds the prompt and a single-line `TextEdit` that always has the focus in the window. The shell gets keys only while its window has the focus. A scroll area above it shows the output, with a maximum of 1000 lines. The host-testable core is in `userspace/shell/src/core`.
 
 ### 3.5 `egui-demo`
 
-`userspace/egui-demo` prefers a window of 640x480 pixels. The window has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change (with the window focus) and the frame times. `//muffinos:disk` contains `bin/egui-demo`, but no service starts it.
+`userspace/egui-demo` prefers a window of 640x480 pixels, but the compositor selects its size. The window has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change (with the window focus) and the frame times. `//muffinos:disk` contains `bin/egui-demo`, but no service starts it.
 
 ### 3.6 VNC screenshot helper
 
@@ -292,7 +294,7 @@ A layer surface is a part of the system that is not a window. The messages of th
 An open menu has the keyboard before all other surfaces, as section 3.9 tells. Without an open menu, the keyboard goes to the first of these that is present:
 
 1. The visible surface with the keyboard mode `Exclusive`. When there are more, the last shown one gets the keyboard.
-2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, and when a window gets a press.
+2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, when a window gets a press, and when the user opens a window.
 3. The focused window.
 
 `ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that. A client with the mode `OnActivation` that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the surface can take the keyboard at a later `Show`.
@@ -310,6 +312,7 @@ A popup is a surface next to a rectangle of its parent surface, for example a me
 - A press outside the menus closes all of them. A press is outside when no menu has the pointer. A press in the parent menu goes to that menu and does not close the child menu.
 - A tooltip takes no input. The surface below it gets the pointer.
 - When the parent closes or hides, its popups close too.
+- When a different window gets the focus, a menu closes if it is not on that window. Otherwise the menu would keep the keyboard. A menu also closes when the last window of the workspace closes. The two rules also apply to a menu of a layer surface.
 
 The compositor sends `Closed` when it closes a popup. The popup does not appear again, but the client can still send requests about it. The compositor does not close a menu at Esc. The menu that has the keyboard gets the key, and its client closes the menu.
 
@@ -336,29 +339,39 @@ The compositor selects a maximum of one surface for the pointer and a maximum of
 - A press that closes a menu or hides the launcher takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
 - A window that gets a press becomes the focused window. The same press also goes to the content. A press on a layer surface or on a popup does not change the focused window.
 - A key event goes only to the surface that has the keyboard. This is the focused window when no menu and no layer surface takes the keyboard. A key together with `Super` goes to no surface.
-- The first window becomes the focused window when it opens. When the focused window closes, the top window becomes the focused window.
+- A window that the user opens becomes the focused window. The first window of a workspace also becomes the focused window. When the focused window closes, the window that takes its space becomes the focused window.
+- A window that the user opens also ends the activation of a layer surface, and it closes a menu of a different surface. It does not hide the launcher.
 - The cursor has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
 - A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
 
 These parts are still open:
 
 - The compositor does not show which window has the focus.
-- A press does not move a window above the other windows.
-- The main disk starts `compositor-demo` and the shell at the same time. The two windows are in the center of the screen, so they overlap, and the window that opens last is on top. The window of the shell is larger. When it is on top, it covers the full window of the demo. When the window of the demo is on top, it covers only the middle of the shell. When the window of the demo opens first, the shell gets keys only after a press in its window.
+- The main disk starts `compositor-demo` and the shell at the same time. The window that opens last gets the focus. When this is the window of the demo, the shell gets keys only after a press in its window.
 
 ### 4.3 Window size and position
 
-The compositor decides the size and the position of each window that a client opens with `OpenWindow`. The messages are in `userspace/libs/compositor-protocol/src/window.rs`:
+The windows fill the work area side by side. The length `gap.window` of the theme is the gap between two windows and between a window and the edge of the work area. The global scale multiplies it. The rules for the places and for the focus are in `userspace/libs/wm`. `WindowManager` in `userspace/compositor/src/wm/` gives the events to these rules, and `userspace/compositor/src/clients/windows.rs` applies the effects.
 
-- A client sends `OpenWindow` with its preferred size. The compositor answers and then sends `Configure` with the size and the screen position.
+A client tells in `OpenWindow` why it opens the window:
+
+- With `ProgramStart`, it is the first window of the program, so the user opens it. The window splits the focused window and gets the focus. `App::open_with` sends this for the first window of the program.
+- With `Input(serial)`, the window is the answer to an input of the user. The serial comes from a key event or from an event of a mouse button. The window splits the focused window and gets the focus.
+- With `Program`, the program opens the window by itself. The window splits a window of the same application, or the largest window. It does not take the focus from a different window. It appears with a fade of the time `time.fade`. With the setting `motion.reduce`, it has no fade. `App::open_with` sends this for each later window of the program.
+
+A second `ProgramStart` on one connection and a serial that no input has are the same as `Program`.
+
+The messages are in `userspace/libs/compositor-protocol/src/window.rs`:
+
+- A client sends `OpenWindow`. The compositor answers and then sends `Configure` with the size and the screen position. When a window opens or closes, the other windows can also get a `Configure`.
 - The client asks for a buffer of the new size with `NewBuffer`. It draws only into its last buffer. The old buffer stays on the screen until the first `Finish` with damage of the new one.
-- The compositor can send `Configure` at any time. `App` then draws its next frame in the new size.
+- The compositor can send `Configure` at any time. `App` then draws its next frame in the new size. Until then, the compositor cuts off the part of the old buffer that is outside the new place.
+- The compositor draws after each request of a client and after each group of input events. Thus all windows get their new places in the same frame.
 
 The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
 
 These parts are still open:
 
-- A window of `OpenWindow` gets its preferred size and is in the center of the work area. A side that is longer than the work area gets the length of the work area. The compositor sends a new `Configure` to the window only when the work area changes.
 - The user cannot move a window or change its size.
 - The compositor prints the title, the commands, and the flag `no answer`, but the screen does not show them.
 
@@ -400,7 +413,7 @@ The output area has no text selection. The output area does not wrap long lines.
 
 ### 4.12 Smaller problems
 
-- Windows are opaque blits with no alpha blend. The compositor uses a blend only for the fade of a layer surface and for the cursor. A new window is above the older windows, and a client cannot change this order. The painter clears to an opaque color each frame.
+- Windows are opaque blits with no alpha blend. The compositor uses a blend only for a fade and for the cursor. The painter clears to an opaque color each frame.
 - `max_texture_side` is a fixed 2048, because no host limit reaches userspace and shm needs physically contiguous frames.
 - Kernel submits are synchronous. If the kernel becomes asynchronous, the painter needs two buffer sets and a fence wait.
 - `ready` in `egui-demo` comes after the first frame that moves no widget. This is a heuristic for the egui layout frames.

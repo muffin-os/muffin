@@ -386,15 +386,12 @@ fn scroll_to_last_file_and_open_it(ui: &mut UiSession, look: &Look) -> Result<()
     ui.wait_for("list: opened file 0")
 }
 
-/// The strip takes the focus. After the shot, it closes and the demo gets the
-/// focus again.
+/// The strip is a new program, so its window takes the focus. After the shot, it
+/// closes and the demo gets the focus again.
 fn check_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
     ui.key("f6")?;
-    ui.wait_for("list-strip: ready")?;
-    let strip = ui.widget("strip")?;
-    ui.move_to(strip.center())?;
-    ui.click(MouseButton::Left)?;
     ui.wait_for("list: window focus=false")?;
+    ui.wait_for("list-strip: ready")?;
     check_lists(ui, name, &Look::new(base, Focus::Unfocused))?;
     ui.key("esc")?;
     ui.wait_for("list: window focus=true")

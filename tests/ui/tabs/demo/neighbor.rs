@@ -1,5 +1,5 @@
 //! This program shows a thin window without content. It takes the focus from the
-//! window of `tabs-demo`. `Esc` closes it.
+//! window of `tabs-demo`, because it is a new program. `Esc` closes it.
 
 use std::process::exit;
 

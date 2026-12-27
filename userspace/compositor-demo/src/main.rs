@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use compositor_protocol::window::{
     DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewBufferRequest,
     NewBufferResponse, OpenWindowRequest, OpenWindowResponse, PingEvent, PongRequest, PongResponse,
-    WindowEvent, WindowRequest, WindowResponse,
+    WindowCause, WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, Event, Request};
 use gfx::api::{
@@ -225,6 +225,7 @@ fn open_window(connection: &mut Connection) -> io::Result<()> {
         icon: "window".to_owned(),
         preferred_width: PREFERRED_WIDTH,
         preferred_height: PREFERRED_HEIGHT,
+        cause: WindowCause::ProgramStart,
     });
     match call(connection, request)? {
         WindowResponse::OpenWindow(OpenWindowResponse {}) => {}

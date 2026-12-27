@@ -6,7 +6,7 @@ use test_support::ui::UiRun;
 fn the_compositor_finds_a_client_that_does_not_answer() {
     UiRun::new("no_answer", host_env!())
         .run(|ui| {
-            ui.wait_for("target: widget")?;
+            focus_source_after_both_windows_open(ui)?;
             ui.key("f9")?;
             ui.wait_for("source: hangs")?;
             ui.wait_for("compositor: window \"source\" gives no answer")?;

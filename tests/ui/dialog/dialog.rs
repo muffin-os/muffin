@@ -356,18 +356,11 @@ fn check_delete_dialog_without_focus(
     ui.without_focus("dialog", |ui| check_delete_dialog(ui, name, &look))
 }
 
-/// The strip takes the focus. After the shot, it closes and the demo gets the
-/// focus again.
-fn check_without_focus(ui: &mut UiSession, base: Base, name: &str) -> Result<(), String> {
-    ui.key("f6")?;
-    ui.wait_for("dialog-strip: ready")?;
-    let strip = ui.widget("strip")?;
-    ui.move_to(strip.center())?;
-    ui.click(MouseButton::Left)?;
-    wait_for_window_focus(ui, false)?;
-    check_question(ui, name, &Look::new(base, Focus::Unfocused))?;
-    ui.key("esc")?;
-    wait_for_window_focus(ui, true)
+fn check_records<const N: usize>(ui: &mut UiSession, records: [&str; N]) -> Result<(), String> {
+    ui.act_and_wait(|ui| ui.key("f7"), &["dialog: end of records"])?;
+    records
+        .into_iter()
+        .try_for_each(|record| ui.check_audit_record(&[record]))
 }
 
 fn run_export_through_dialog(ui: &mut UiSession, look: &Look) -> Result<(), String> {

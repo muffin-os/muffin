@@ -1,8 +1,4 @@
-//! This client shows the lower window and then starts the client of the upper
-//! window. After the end of that client, a key press makes it destroy its own
-//! window. The client then keeps its connection to the compositor.
-
-use std::process::{Command, exit};
+use std::process::Command;
 use std::{io, thread};
 
 use raw_client::RawWindow;
@@ -12,8 +8,14 @@ fn run() -> io::Result<()> {
     let mut window = ColorWindow::show("lower", scene_colors::lower(), |width, height| {
         (width / 2, height / 2)
     })?;
-    let status = Command::new("/bin/scene-upper").spawn()?.wait()?;
-    let key_presses = KeyPresses::listen()?;
+    let mut upper = Command::new("/bin/scene-upper").spawn()?;
+    // The window keeps its first buffer, which also has pixels at the place of the upper
+    // window. The compositor must not show these pixels.
+    window.wait_for_new_place()?;
+    window.print_place();
+    let status = upper.wait()?;
+    window.wait_for_new_place()?;
+    window.print_place();
     println!("scene-lower: the upper client ended with {status}");
     window.wait_for_key_press()?;
     let _connection = window.destroy()?;

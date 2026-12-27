@@ -1,17 +1,5 @@
-//! This program shows the states of the three kinds of elements, the focus ring,
-//! the dashed lines, and the key cap. The top half has each state as a picture.
-//! The bottom half has controls that the user can use.
-//!
-//! The program prints the position of each part and a line for each action. F5
-//! selects the dark theme in the settings file. F6 starts `ui-states-strip`,
-//! which can take the focus from this window.
-
-use std::process::{Command, exit};
-use std::{fs, io};
-
-use egui::{Align2, Id, Key, Pos2, Rect, Response, Ui, UiBuilder, Vec2, pos2, vec2};
-use muffin_settings::SETTINGS_PATH;
-use muffin_theme::{Base, Length, Role, TextStyle};
+use egui::{Align2, Id, Key, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
+use muffin_theme::{Length, Role, TextStyle};
 use muffin_ui::controls::key_cap;
 use muffin_ui::icons::{self, Icon};
 use muffin_ui::states::{Control, Element, Interaction, State};
@@ -34,9 +22,8 @@ const PICTURE_GRID: PictureGrid = PictureGrid {
 };
 
 const PARTS_TOP: f32 = 216.0;
-/// The two rows of controls. The strip covers the space above them.
-const CONTROLS_TOP: f32 = 312.0;
-const GROUP_TOP: f32 = 376.0;
+const BUTTONS_TOP: f32 = 312.0;
+const TABS_TOP: f32 = 376.0;
 
 #[derive(Clone, Copy)]
 struct ElementLook {

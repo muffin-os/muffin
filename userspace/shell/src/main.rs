@@ -1,5 +1,4 @@
-//! This program is a text shell in an egui window. It asks for a window with
-//! 60% of the screen size in each direction. The output area shows the
+//! This program is a text shell in an egui window. The output area shows the
 //! earlier command lines and their output, and the mouse wheel scrolls it.
 //! The text field below it always has the focus in the window. The shell gets
 //! the keys while its window has the focus. Enter runs the line.

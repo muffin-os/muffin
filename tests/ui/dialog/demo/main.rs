@@ -1,26 +1,3 @@
-//! This program shows a window with an empty menu row and a page. The page has a
-//! button for each of two dialogs: a form that exports a note, and a question
-//! before a permanent deletion.
-//!
-//! The program gives the probe the position of each part of the window that the
-//! test examines. It also prints a line for each of these events:
-//!
-//! - The theme changes between light and dark.
-//! - The window gets or loses the focus.
-//! - The focus goes to a button or to the text input, and the last line about the
-//!   focus names a different control. No line names a radio button or the checkbox.
-//! - The user activates a button of the page.
-//! - The user confirms or cancels a dialog.
-//! - F8 changes the width of the content area.
-//! - F9 ends the export.
-//!
-//! F5 selects the dark theme in the settings file. F6 starts `dialog-strip`, which
-//! can take the focus from this window. F7 prints the audit records of the window.
-//! F8 makes the content area narrow or wide. F9 ends the export if it runs.
-
-use std::process::{Command, exit};
-use std::{fs, io};
-
 use egui::{Key, Rect, Ui, UiBuilder};
 use muffin_theme::{Length, Role, TextStyle};
 use muffin_ui::controls::button::Button;

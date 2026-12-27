@@ -138,11 +138,14 @@ pub fn check_menu(probe: &ScreenProbe, place: Rect) -> Result<(), String> {
     probe.fill(below_first_row, color(Role::SurfaceRaised))
 }
 
-/// Returns the part of the screen below `place`.
-pub fn below(place: Rect) -> Rect {
+/// Returns the part of `window` that is directly below `place`.
+pub fn below(place: Rect, window: Rect) -> Rect {
+    let left = place.x.max(window.x);
+    let right = place.x_end().min(window.x_end());
     Rect {
+        x: left,
         y: place.y_end(),
-        height: SCREEN.height - place.y_end() as u32,
-        ..place
+        width: (right - left) as u32,
+        height: (window.y_end() - place.y_end()) as u32,
     }
 }

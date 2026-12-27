@@ -1,7 +1,7 @@
-//! This test has two windows that cross in the middle of the screen. The first
-//! window is wide, and the second window is high and on top. The test types text
-//! and presses mouse buttons. The lines of the windows show which window gets
-//! each event, and the screenshots show which window has the focus.
+//! This test has two windows side by side. The second window is newer, so it has the
+//! focus at the start. The test types text and presses mouse buttons. The lines of the
+//! windows show which window gets each event, and the screenshots show which window has
+//! the focus.
 
 use muffin_theme::{Base, Focus, Rgb, Role, Theme};
 use test_support::host_env;
@@ -9,20 +9,28 @@ use test_support::screen::{Rect, ScreenProbe};
 use test_support::ui::{MouseButton, UiRun, UiSession};
 use test_support::{check_eq, host_env};
 
-/// The pointer is outside the two windows for each screenshot.
+/// The pointer is outside the two windows for the screenshots.
 const PARKED_POINTER: (i32, i32) = (
     DEFAULT_SCREEN_SIZE.0 as i32 - 1,
     DEFAULT_SCREEN_SIZE.1 as i32 - 1,
 );
-/// Each window has a square with this side in its top-left corner that is not
-/// below the other window and has no text.
+/// Each window has a square with this side in its top-left corner that has no text.
 const FREE_CORNER_SIDE_PIXELS: u32 = 16;
-/// The test drags the pointer this far out of the second window.
+/// The test drags the pointer this far out of the second window into the first window.
 const DRAG_DISTANCE_PIXELS: i32 = 30;
+const PRESS_IN_FIRST: Point = (20, 40);
 
-struct WindowPlaces {
-    first: Rect,
+struct Places {
+    // The first window becomes narrower when the second one opens at its right. Its corner stays
+    // at its place.
+    first_top_left: Point,
     second: Rect,
+}
+
+/// This function returns the line that the first window prints for its one press.
+fn first_press_line() -> String {
+    let (x, y) = FIRST_PRESS_PIXELS;
+    format!("input-first: press={x},{y}")
 }
 
 /// This function checks that only one window has the accent color.
@@ -182,12 +190,16 @@ fn input_goes_to_one_window() {
                     return Err(format!("no line with {marker:?}"));
                 }
             }
-            for marker in ["FAIL", "input-first: press"] {
-                if let Some(line) = transcript.iter().find(|line| line.contains(marker)) {
-                    return Err(format!("unexpected line {line:?}"));
-                }
+            // The presses in the second window do not go to the first window.
+            let first_press = first_press_line();
+            let is_unexpected = |line: &&String| {
+                line.contains("FAIL")
+                    || (line.contains("input-first: press") && !line.contains(&first_press))
+            };
+            match transcript.iter().find(is_unexpected) {
+                Some(line) => Err(format!("unexpected line {line:?}")),
+                None => Ok(()),
             }
-            Ok(())
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }

@@ -72,10 +72,10 @@ pub enum KeyboardMode {
     Never,
     /// An [`ActivateEvent`] activates the surface. The activation ends when the
     /// surface hides or closes, when the client sends [`ReleaseKeyboardRequest`],
-    /// when a window gets a press, and when a different surface with this mode gets
-    /// an [`ActivateEvent`]. The activated surface has the keyboard while it is
-    /// visible, no surface with [`KeyboardMode::Exclusive`] is visible, and no popup
-    /// takes the keyboard.
+    /// when a window gets a press, when the user opens a window, and when a different
+    /// surface with this mode gets an [`ActivateEvent`]. The activated surface has the
+    /// keyboard while it is visible, no surface with [`KeyboardMode::Exclusive`] is
+    /// visible, and no popup takes the keyboard.
     OnActivation,
     /// The surface has the keyboard for the full time that it is visible, with the
     /// exception of the time in which a popup takes the keyboard. When more surfaces

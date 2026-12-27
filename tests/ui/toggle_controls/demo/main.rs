@@ -4,7 +4,7 @@
 //!
 //! The program prints the position of each part, and a line for each change of a
 //! value and of the focus. F5 selects the dark theme in the settings file. F6
-//! starts `toggle-controls-strip`, which can take the focus from this window. F7
+//! starts `toggle-controls-strip`, which takes the focus from this window. F7
 //! prints the audit records of the frame.
 
 use std::fmt::Debug;
@@ -45,7 +45,7 @@ const COLUMNS: [(&str, State); 5] = [
     ("disabled", State::Disabled),
 ];
 
-/// The top edge of the controls. The strip covers the space above them.
+/// The top edge of the controls.
 const CONTROLS_TOP: f32 = 336.0;
 const LEFT_COLUMN: f32 = 16.0;
 const RIGHT_COLUMN: f32 = 336.0;

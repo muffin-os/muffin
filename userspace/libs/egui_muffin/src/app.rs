@@ -35,14 +35,30 @@ impl App {
         Self::open(width, height)
     }
 
-    /// `App::open_with` opens the window as [`App::open`] does. The compositor
-    /// decides the size of the window, and [`App::window_rect`] gives it.
+    /// The first window of the program gets the focus. A later window does not take the focus
+    /// from a different window. For a window that the user asked for, use
+    /// [`App::open_for_input`].
     pub fn open_with(options: WindowOptions) -> io::Result<Self> {
-        let window = Window::open(options)?;
+        Self::with_window(Window::open(options)?)
+    }
+
+    /// The window is the answer to `input`, for example to a press on a button, and gets the
+    /// focus. The app takes `input` from [`App::last_input_serial`] of the window that got it.
+    pub fn open_for_input(options: WindowOptions, input: InputSerial) -> io::Result<Self> {
+        Self::with_window(Window::open_for_input(options, input)?)
+    }
+
+    fn with_window(window: Window) -> io::Result<Self> {
         Ok(Self {
             frames: FrameLoop::new(window)?,
             is_close_requested: false,
         })
+    }
+
+    /// `App::input_serial` returns the number of the last key event or button event of the
+    /// window and its popups. It is `None` before the first one.
+    pub fn input_serial(&self) -> Option<InputSerial> {
+        self.frames.input_serial()
     }
 
     pub fn context(&self) -> &Context {

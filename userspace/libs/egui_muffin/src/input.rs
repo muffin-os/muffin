@@ -78,6 +78,7 @@ impl InputMapper {
                 button,
                 state,
                 modifiers,
+                serial: _,
             }) => {
                 self.change_modifiers(modifiers, out);
                 // The compositor always sends a motion before a button.
@@ -140,6 +141,7 @@ impl InputMapper {
             change,
             unmodified_character: _,
             modifiers,
+            serial: _,
         } = event;
         self.change_modifiers(modifiers, out);
         let is_down = matches!(
@@ -358,6 +360,7 @@ fn physical_key(code: KeyCode) -> Option<Key> {
 
 #[cfg(test)]
 mod tests {
+    use compositor_protocol::seat::InputSerial;
     use libinput::{Event, KeyState, Keyboard};
 
     use super::*;
@@ -403,6 +406,7 @@ mod tests {
             change,
             unmodified_character: Keyboard::new().apply(press).filter(|c| !c.is_control()),
             modifiers: NO_MODIFIERS,
+            serial: InputSerial(1),
         }
     }
 
@@ -436,6 +440,7 @@ mod tests {
             button: MouseButton::Left,
             state,
             modifiers: NO_MODIFIERS,
+            serial: InputSerial(1),
         })
     }
 
@@ -470,6 +475,7 @@ mod tests {
             button: MouseButton::Right,
             state: ButtonState::Released,
             modifiers: CTRL,
+            serial: InputSerial(1),
         });
         assert_eq!(
             map(&mut mapper, release),

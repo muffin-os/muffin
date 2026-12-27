@@ -571,34 +571,9 @@ fn check_audit_records(ui: &mut UiSession) -> Result<(), String> {
     Ok(())
 }
 
-/// The demo can print its line before or after the first line of the strip, so
-/// `wait_for` cannot find it in each case.
-fn wait_for_window_without_focus(ui: &mut UiSession) -> Result<(), String> {
-    loop {
-        let last_line = ui
-            .transcript()
-            .iter()
-            .rfind(|line| line.contains("toggle-controls: window focus="));
-        if last_line.is_some_and(|line| line.contains("focus=false")) {
-            return Ok(());
-        }
-        ui.sleep(POLL_TIME)?;
-    }
-}
-
-/// The strip takes the focus. After the shot, it closes and the demo gets the
-/// focus again.
-fn check_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
-    ui.key("f6")?;
-    ui.wait_for("toggle-controls-strip: ready")?;
-    let strip = ui.widget("strip")?;
-    ui.move_to(strip.center())?;
-    ui.click(MouseButton::Left)?;
-    wait_for_window_without_focus(ui)?;
-    let look = Look::new(base, Focus::Unfocused);
-    check_all_states(ui, name, &look)?;
-    ui.key("esc")?;
-    ui.wait_for("toggle-controls: window focus=true")
+fn check_window_without_focus(ui: &mut UiSession, shot: &str, base: Base) -> Result<(), String> {
+    let look = Look::built_in(base).with_focus(Focus::Unfocused);
+    ui.without_focus("toggle-controls", |ui| check_pictures(ui, shot, &look))
 }
 
 #[test]

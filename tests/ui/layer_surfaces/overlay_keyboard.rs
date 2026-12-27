@@ -4,6 +4,7 @@
 
 use layer_steps::{
     PARKED_POINTER, SCREEN, check_absent, color, length, place_line, press_key, wait_for_clients,
+    window_in,
 };
 use muffin_theme::{Focus, Length, Role};
 use test_support::host_env;
@@ -39,9 +40,10 @@ fn an_overlay_takes_the_keyboard_from_the_window() {
             let border_width = length(Length::LineWindow);
             let border_color = color(Role::AccentBorder, Focus::Focused);
             probe.border(launcher, border_width, border_color)?;
+            let window = window_in(SCREEN);
             let above_launcher = Rect {
-                height: launcher.y as u32,
-                ..SCREEN
+                height: (launcher.y - window.y) as u32,
+                ..window
             };
             probe.fill(above_launcher, color(Role::Accent, Focus::Unfocused))?;
 

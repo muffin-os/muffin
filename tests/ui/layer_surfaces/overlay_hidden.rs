@@ -65,6 +65,9 @@ fn the_window_has_the_focus_again_after_the_overlay_hides() {
             let image = ui.shot("layers-overlay-hidden")?;
             ScreenProbe::new(&image).fill(launcher, color(Role::Accent, Focus::Focused))?;
 
+            // The pointer is in the window and outside the launcher.
+            let window = ui.widget("window")?;
+            ui.move_to((window.x, window.y))?;
             press_key(ui, "f5", &["launcher: focus=true"])?;
             let line_count = ui.transcript().len();
             ui.click(MouseButton::Left)?;

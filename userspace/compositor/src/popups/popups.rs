@@ -135,7 +135,13 @@ impl<Id: Copy + Eq> Popups<Id> {
     pub fn menu_to_close_on_press(&self, pressed: Option<Id>) -> Option<Id> {
         // The menus are one chain, so a press on one of them keeps all of them open.
         let is_on_menu = self.menus().any(|menu| pressed == Some(menu));
-        self.menus().next().filter(|_| !is_on_menu)
+        self.first_menu().filter(|_| !is_on_menu)
+    }
+
+    /// Returns the open menu that is not on a different menu.
+    #[must_use]
+    pub fn first_menu(&self) -> Option<Id> {
+        self.menus().next()
     }
 
     /// Returns the surface at the start of the chain that contains `id`. For a surface that is

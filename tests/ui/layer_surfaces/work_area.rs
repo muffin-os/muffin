@@ -2,7 +2,7 @@
 //! work area must get the new size each time.
 
 use layer_steps::{
-    PARKED_POINTER, SCREEN, color, length, place_line, press_key, wait_for_clients,
+    PARKED_POINTER, SCREEN, color, length, place_line, press_key, wait_for_clients, window_in,
     work_area_below_bar,
 };
 use muffin_theme::{Focus, Length, Role};
@@ -20,13 +20,13 @@ fn a_window_fills_the_screen_without_the_exclusive_zone_of_the_bar() {
                 height: length(Length::SizeRow),
                 ..SCREEN
             };
-            let work_area = work_area_below_bar();
+            let window = window_in(work_area_below_bar());
             press_key(
                 ui,
                 "f7",
                 &[
                     &place_line("bar", bar),
-                    &place_line("window", work_area),
+                    &place_line("window", window),
                     "bar: focus=true",
                     &WidgetLine::of_surface("bar", bar).to_string(),
                     &WidgetLine::of_surface("window", content_below_bar).to_string(),
@@ -39,22 +39,18 @@ fn a_window_fills_the_screen_without_the_exclusive_zone_of_the_bar() {
             let image = ui.shot("layers-work-area")?;
             let probe = ScreenProbe::new(&image);
             probe.fill(bar, color(Role::SurfaceRaised, Focus::Focused))?;
-            let above_pointer = Rect {
-                height: work_area.height - 1,
-                ..work_area
-            };
-            probe.fill(above_pointer, color(Role::Accent, Focus::Focused))?;
+            probe.fill(window, color(Role::Accent, Focus::Focused))?;
 
             let full_content = look.window_content(look.only_tile(DEFAULT_SCREEN));
             ui.act_and_wait(
                 |ui| ui.key("f8"),
                 &[
                     "compositor: layer bar hidden",
-                    &place_line("window", SCREEN),
+                    &place_line("window", window_in(SCREEN)),
                 ],
             )?;
             let image = ui.shot("layers-no-bar")?;
-            ScreenProbe::new(&image).fill(bar, color(Role::Accent, Focus::Focused))
+            ScreenProbe::new(&image).fill(window_in(SCREEN), color(Role::Accent, Focus::Focused))
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }

@@ -20,7 +20,6 @@ impl Clients {
         request: LayerRequest,
         screen: &mut Screen,
     ) -> io::Result<()> {
-        // The response is in the outbox before each event that the request causes.
         match request {
             LayerRequest::OpenLayerSurface(OpenLayerSurfaceRequest { options }) => {
                 let response = OpenLayerSurfaceResponse {};
@@ -31,7 +30,8 @@ impl Clients {
                 self.require_layer_surface(id)?;
                 self.respond_layer(id, LayerResponse::SetPlacement(SetPlacementResponse {}));
                 self.layers.set_placement(id, placement);
-                self.update_screen(screen)
+                self.update_screen_and_seat(screen);
+                Ok(())
             }
             LayerRequest::Show(ShowRequest {}) => {
                 let options = self.require_layer_surface(id)?;
@@ -42,7 +42,8 @@ impl Clients {
                 self.require_layer_surface(id)?;
                 self.respond_layer(id, LayerResponse::Hide(HideResponse {}));
                 self.hide_layer(id, screen);
-                self.update_screen(screen)
+                self.update_screen_and_seat(screen);
+                Ok(())
             }
             LayerRequest::ReleaseKeyboard(ReleaseKeyboardRequest {}) => {
                 self.check_layer(id)?;
@@ -103,7 +104,10 @@ impl Clients {
             ..
         } = options;
         if let Some(surface) = self.surface_mut(id) {
-            surface.show(fade_time, screen.scene_mut().surfaces_mut())?;
+            if !surface.has_finished_buffer() {
+                return Err(io::Error::other("the client has no finished buffer"));
+            }
+            surface.show(fade_time, screen.scene_mut().surfaces_mut());
         }
         println!("compositor: layer {} shown", role.name());
         if !fade_time.is_zero() {
@@ -117,10 +121,22 @@ impl Clients {
             self.finish_layer_hide(replaced, screen);
             self.push_event(replaced, Event::Layer(LayerEvent::Hidden(HiddenEvent {})));
         }
-        self.update_screen(screen)
+        match keyboard_mode {
+            KeyboardMode::Exclusive => {
+                self.waiting_keys.end_wait_for(Awaited::NewWindow);
+                // An open menu would keep the keyboard.
+                self.close_menus(screen);
+            }
+            KeyboardMode::OnActivation if self.is_last_activated_when_visible(id, screen) => {
+                self.waiting_keys.end_wait_for(Awaited::NewWindow);
+                self.close_overlays(screen);
+            }
+            KeyboardMode::OnActivation | KeyboardMode::Never => {}
+        }
+        self.update_screen_and_seat(screen);
+        Ok(())
     }
 
-    /// The change is on the screen after [`Clients::update_screen`].
     pub(super) fn hide_layer(&mut self, id: ClientId, screen: &mut Screen) {
         if self.layers.is_visible(id) {
             self.layers.hide(id);
@@ -176,20 +192,8 @@ impl Clients {
         }
     }
 
-    fn surface_mut(&mut self, id: ClientId) -> Option<&mut ClientSurface> {
-        Some(self.clients.get_mut(&id)?.top_level.as_mut()?.surface_mut())
-    }
-
-    fn respond(&mut self, id: ClientId, response: LayerResponse) {
-        if let Some(client) = self.clients.get_mut(&id) {
-            client.outbox.push_response(Response::Layer(response));
-        }
-    }
-
-    pub(super) fn push_layer_event(&mut self, id: ClientId, event: LayerEvent) {
-        if let Some(client) = self.clients.get_mut(&id) {
-            client.outbox.push_event(Event::Layer(event));
-        }
+    fn respond_layer(&mut self, id: ClientId, response: LayerResponse) {
+        self.respond(id, Response::Layer(response));
     }
 }
 

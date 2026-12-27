@@ -235,7 +235,9 @@ mod tests {
 
     use super::*;
     use crate::layer::{HiddenEvent, ShowRequest, ShowResponse};
-    use crate::seat::{FocusEvent, GetClipboardResponse, KeyChange, KeyEvent, MAX_CLIPBOARD_BYTES};
+    use crate::seat::{
+        FocusEvent, GetClipboardResponse, InputSerial, KeyChange, KeyEvent, MAX_CLIPBOARD_BYTES,
+    };
     use crate::window::{
         DamageRequest, DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse,
         ScreenRect,
@@ -397,6 +399,7 @@ mod tests {
                 is_shift_down: true,
                 ..Modifiers::default()
             },
+            serial: InputSerial(1),
         })));
         let mut bytes = Vec::new();
         write_message(&mut bytes, &message).unwrap();

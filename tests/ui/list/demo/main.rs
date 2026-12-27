@@ -1,4 +1,4 @@
-use egui::{Align2, Id, Key, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
+use egui::{Align2, Id, Key, Pos2, Rect, ScrollArea, Ui, UiBuilder, Vec2, pos2, vec2};
 use muffin_theme::{Role, TextStyle};
 use muffin_ui::controls::list::{Cell, Column, List, ListState, Row};
 use muffin_ui::icons::Icon;

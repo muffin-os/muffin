@@ -654,18 +654,11 @@ fn check_disabled_button_of_a_form(ui: &mut UiSession, look: &Look) -> Result<()
     })
 }
 
-/// The strip takes the focus. After the shots, it closes and the demo gets the
-/// focus again. `focused` is the button that shows the gray ring.
-fn check_without_focus(ui: &mut UiSession, base: Base, focused: &str) -> Result<(), String> {
-    ui.key("f6")?;
-    ui.wait_for("button-strip: ready")?;
-    let strip = ui.widget("strip")?;
-    ui.move_to(strip.center())?;
-    ui.click(MouseButton::Left)?;
-    wait_for_window_focus(ui, false)?;
-    let look = Look::new(base, Focus::Unfocused);
-    let shot = format!("{}-no-focus", look.shot_prefix());
-    check_at_rest(ui, &shot, &look, Some(focused))?;
+fn check_window_without_focus(ui: &mut UiSession, base: Base, focused: &str) -> Result<(), String> {
+    let look = Look::built_in(base).with_focus(Focus::Unfocused);
+    let prefix = shot_prefix(&look);
+    ui.without_focus("button", |ui| {
+        check_all_at_rest(ui, &format!("{prefix}-no-focus"), &look, Some(focused))?;
 
         let save = ShownButton::find(ui, SAVE)?;
         ui.move_to(save.pointer_target())?;

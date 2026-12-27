@@ -8,8 +8,7 @@ use muffin_ui::{probe, style};
 use test_guest::{FocusReport, TextReport, change_settings, exit_on_error, light_color};
 
 const TEXT_SIZE: f32 = 48.0;
-/// The text starts at the left, because the second window covers the middle of
-/// the first window.
+// The test examines the color of a corner of the window, so the text is not at the edge.
 const TEXT_MARGIN: i8 = 32;
 
 const CHANGE_SETTINGS_KEY: Key = Key::F5;

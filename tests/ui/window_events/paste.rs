@@ -8,7 +8,7 @@ fn a_copied_text_is_in_the_other_window_after_a_paste() {
         .run(|ui| {
             ui.wait_for("compositor: window \"source\" app=editor icon=window unsaved=false")?;
             ui.wait_for("compositor: window \"source\" commands=[\"save\"]")?;
-            ui.wait_for("target: widget")?;
+            focus_source_after_both_windows_open(ui)?;
             ui.type_text("muffin")?;
             ui.wait_for("source: text=muffin")?;
             ui.chord(&["ctrl", "a"])?;

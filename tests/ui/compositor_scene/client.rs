@@ -6,7 +6,8 @@ use compositor_protocol::seat::{KeyChange, KeyEvent, SeatEvent};
 use compositor_protocol::window::{
     ConfigureEvent, DamageRequest, DamageResponse, DestroyRequest, DestroyResponse,
     DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest,
-    NewBufferResponse, OpenWindowRequest, OpenWindowResponse, WindowRequest, WindowResponse,
+    NewBufferResponse, OpenWindowRequest, OpenWindowResponse, WindowCause, WindowRequest,
+    WindowResponse,
 };
 use compositor_protocol::{Connection, Event, Request};
 use egui_muffin::WindowRect;
@@ -48,16 +49,18 @@ fn unexpected(response: WindowResponse) -> io::Error {
     io::Error::other(format!("unexpected response {response:?}"))
 }
 
-fn call(connection: &mut Connection, request: WindowRequest) -> io::Result<WindowResponse> {
-    connection.call(&Request::Window(request))?.try_into()
-}
-
-/// This is a window on the screen. The compositor removes it after
-/// [`ColorWindow::destroy`] or when the client ends.
-pub struct ColorWindow {
+/// A window whose client speaks the protocol of the compositor without egui. The compositor
+/// removes the window when this value drops.
+pub struct RawWindow {
+    name: &'static str,
     connection: Connection,
     device: Rc<VirtioDevice>,
     place: ScreenRect,
+}
+
+pub struct PaintedBuffer {
+    texture: VirtioTexture,
+    fence: u64,
 }
 
 impl ColorWindow {
@@ -84,6 +87,7 @@ impl ColorWindow {
             icon: "window".to_owned(),
             preferred_width,
             preferred_height,
+            cause: WindowCause::ProgramStart,
         });
         match connection.call(&Request::Window(request))?.try_into()? {
             WindowResponse::OpenWindow(OpenWindowResponse {}) => {}
@@ -120,30 +124,50 @@ impl ColorWindow {
                 })
             })
             .map_err(gfx_error)?;
+        Ok(PaintedBuffer {
+            texture,
+            fence: fence.id(),
+        })
+    }
 
-        let damage = DamageRequest {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        };
-        match call(&mut connection, WindowRequest::Damage(damage))? {
+    pub fn check_size(&self, buffer: &PaintedBuffer) -> io::Result<()> {
+        let size = buffer.size();
+        let expected = (self.place.width, self.place.height);
+        if size == expected {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "the buffer has the size {size:?} and the window has the size {expected:?}"
+            )))
+        }
+    }
+
+    pub fn show(&mut self, buffer: &PaintedBuffer) -> io::Result<()> {
+        match self.call(WindowRequest::Damage(full_damage(&buffer.texture)))? {
             WindowResponse::Damage(DamageResponse {}) => {}
             other => return Err(unexpected(other)),
         }
-        let finish = FinishRequest { fence: fence.id() };
-        match call(&mut connection, WindowRequest::Finish(finish))? {
-            WindowResponse::Finish(FinishResponse {}) => {}
-            other => return Err(unexpected(other)),
+        let finish = FinishRequest {
+            fence: buffer.fence,
+        };
+        match self.call(WindowRequest::Finish(finish))? {
+            WindowResponse::Finish(FinishResponse {}) => Ok(()),
+            other => Err(unexpected(other)),
         }
-        let ConfigureEvent {
-            x,
-            y,
-            width,
-            height,
-        } = place;
-        println!("scene-{name}: widget {name} x={x} y={y} w={width} h={height}");
-        Ok(Self { connection })
+    }
+
+    pub fn show_color(&mut self, color: Rgb) -> io::Result<()> {
+        let buffer = self.paint_buffer(color)?;
+        self.show(&buffer)
+    }
+
+    pub fn print_place(&self) {
+        print_widget(self.name, self.name, content_place(self.place));
+    }
+
+    pub fn wait_for_new_place(&mut self) -> io::Result<()> {
+        self.place = self.connection.next_configure()?.content;
+        Ok(())
     }
 
     /// Also answers each `Ping` that arrives during the wait.

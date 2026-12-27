@@ -1,7 +1,7 @@
 use muffin_theme::{Base, Focus, Role};
 use popup_steps::{
     SCREEN, below, check_menu, color, length, menu_at, open_menu, place_line, press_key, type_text,
-    wait_for_all, wait_for_window,
+    wait_for_all, wait_for_window, window_in,
 };
 use test_look::{Look, Screen};
 use test_support::host_env;
@@ -13,11 +13,11 @@ fn the_menu_of_a_bar_gives_the_keyboard_back_to_the_window() {
     UiRun::new("on_bar", host_env!())
         .run(|ui| {
             let row = length(Length::SizeRow);
-            let work_area = Rect {
+            let window = window_in(Rect {
                 y: row as i32,
                 height: SCREEN.height - row,
                 ..SCREEN
-            };
+            });
             wait_for_all(
                 ui,
                 0,
@@ -25,7 +25,7 @@ fn the_menu_of_a_bar_gives_the_keyboard_back_to_the_window() {
                     // The bar opens this tooltip while it is hidden.
                     "tooltip: closed by the compositor",
                     "bar: widget status",
-                    &place_line("window", work_area),
+                    &place_line("window", window),
                 ],
             )?;
             type_a_into_ready_window(ui)?;
@@ -43,7 +43,7 @@ fn the_menu_of_a_bar_gives_the_keyboard_back_to_the_window() {
             let probe = ScreenProbe::new(&image);
             check_menu(&probe, menu)?;
             // The menu bar is a system overlay, so the window has the gray look.
-            probe.fill(below(menu), color(Role::Accent, Focus::Unfocused))?;
+            probe.fill(below(menu, window), color(Role::Accent, Focus::Unfocused))?;
             press_key(ui, "esc", &["menu: closed by Esc"])?;
             type_text(ui, "window", "a", "c")?;
 
@@ -57,7 +57,7 @@ fn the_menu_of_a_bar_gives_the_keyboard_back_to_the_window() {
             type_text(ui, "window", "acd", "e")?;
             ui.move_to(DEFAULT_SCREEN.center())?;
             let image = ui.shot("popups-of-closed-bar")?;
-            ScreenProbe::new(&image).fill(below(menu), color(Role::Accent, Focus::Focused))
+            ScreenProbe::new(&image).fill(below(menu, window), color(Role::Accent, Focus::Focused))
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }

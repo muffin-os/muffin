@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use std::{fmt, io, iter, mem};
 
 use compositor_protocol::Event;
-use compositor_protocol::seat::{ConfigChangedEvent, SeatEvent};
+use compositor_protocol::seat::{ConfigChangedEvent, InputSerial, SeatEvent};
 use compositor_protocol::window::WindowEvent;
 use egui::viewport::ViewportIdPair;
 use egui::{Context, FullOutput, OutputCommand, RawInput, Ui, ViewportId};
@@ -114,9 +114,11 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         &self.ctx
     }
 
-    /// This function returns the serial of the last input of the surface and its popups.
-    pub(crate) fn input_serial(&self) -> Option<InputSerial> {
-        self.input.last_input().max(self.popups.borrow().last_input)
+    pub(crate) fn last_input_serial(&self) -> Option<InputSerial> {
+        let popups = self.popups.borrow();
+        self.input
+            .last_input_serial()
+            .max(popups.last_input_serial())
     }
 
     pub(crate) fn repaint_at(&self) -> Option<Instant> {

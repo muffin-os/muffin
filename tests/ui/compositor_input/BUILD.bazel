@@ -55,12 +55,12 @@ rust_binary(
     ],
 )
 
-# `input-silent` starts `input-second`, so only `input-silent` is a service.
 ui_test(
     name = "unread_events",
     files = {
-        "bin/input-second": ":second",
-        "bin/input-silent": ":silent",
+        "bin/input-first": ":first",
+        "bin/input-second": ":silent",
     },
-    services = ["input-silent"],
+    services = ["input-first"],
+    deps = ["//kernel/unix_socket"],
 )

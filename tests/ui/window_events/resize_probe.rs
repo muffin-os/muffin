@@ -1,11 +1,3 @@
-//! This program takes the place of the compositor and has one egui client in a
-//! thread. It sends `Configure` with different sizes and positions, and it reads
-//! each frame of the client back. The real compositor sends a later `Configure`
-//! to a window only when the work area changes. This program can send each size
-//! and each position without a layer surface.
-//!
-//! The program prints `resize-probe: ok` or `resize-probe: FAIL <detail>`.
-
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::rc::Rc;

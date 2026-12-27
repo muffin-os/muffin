@@ -1,8 +1,3 @@
-//! This client shows a wide window. When the window has the focus, the client
-//! starts the client of the second window.
-
-use std::process::{Command, exit};
-
 fn main() {
     let result = input_window::run(
         "first",

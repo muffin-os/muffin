@@ -1,5 +1,5 @@
 //! This program shows a thin window without content. It takes the focus from the
-//! window of `button` when the user presses it. `Esc` closes it.
+//! window of `button`, because it is a new program. `Esc` closes it.
 
 use std::process::exit;
 
@@ -16,8 +16,6 @@ fn show(ui: &mut Ui) {
 }
 
 fn main() {
-    // The strip is thin, so it covers no button of `button` in the center of the
-    // screen.
     if let Err(error) = runtime::run(NAME, vec2(240.0, 16.0), show) {
         println!("{NAME}: FAIL {error}");
         exit(1);

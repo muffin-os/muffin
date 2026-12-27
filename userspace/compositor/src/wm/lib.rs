@@ -1,8 +1,5 @@
-//! This crate connects the window management of `muffin_wm` to the configuration of the
-//! system. [`Config`] holds the settings and the theme.
-//!
-//! The crate has no device code, so it builds and tests on the host.
-
 mod config;
+mod manager;
 
 pub use config::Config;
+pub use manager::{WindowManager, screen_rect};

@@ -2,17 +2,15 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use compositor_heartbeat::{Beat, Heartbeat};
-use compositor_layers::placement;
 use compositor_protocol::window::{
-    ConfigureEvent, DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest,
-    DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse,
-    OpenWindowRequest, OpenWindowResponse, PingEvent, PongRequest, PongResponse,
-    SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCommand,
-    WindowEvent, WindowRequest, WindowResponse,
+    DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest, DisplayInfoResponse,
+    FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse, OpenWindowRequest,
+    PingEvent, PongRequest, PongResponse, SetCommandsRequest, SetCommandsResponse, SetTitleRequest,
+    SetTitleResponse, WindowCommand, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
-use compositor_scene::stack::{Layer, SurfaceStack};
+use compositor_scene::stack::Layer;
 use gfx::api::Rect;
 
 use super::frame::WindowFrame;
@@ -66,29 +64,38 @@ impl WindowData {
 
 pub struct Window {
     data: WindowData,
-    /// The window prefers this width and height.
-    preferred_size: (u32, u32),
     surface: ClientSurface,
     heartbeat: Heartbeat,
 }
 
 impl Window {
-    /// This function opens a window in the center of the work area. The window is above
-    /// all older windows and has no buffer.
-    fn open_centered(
-        data: WindowData,
-        preferred_size: (u32, u32),
-        work_area: Rect,
-        screen: &mut Screen,
-    ) -> Self {
-        let rect = placement::center(work_area, preferred_size);
+    /// The new window is hidden and has no buffer.
+    pub fn open(request: OpenWindowRequest, rect: Rect, screen: &mut Screen) -> Self {
+        let OpenWindowRequest {
+            title,
+            app_id,
+            icon,
+            preferred_width: _,
+            preferred_height: _,
+            cause: _,
+        } = request;
         println!("compositor: new window {}x{}", rect.width, rect.height);
+        let data = WindowData {
+            title,
+            app_id,
+            icon,
+            ..WindowData::default()
+        };
+        data.print();
         Self {
             data,
-            preferred_size,
-            surface: ClientSurface::new(rect, Layer::Window, Appearance::Opaque, screen),
+            surface: ClientSurface::new(rect, Layer::Window, Appearance::Hidden, screen),
             heartbeat: Heartbeat::new(Instant::now()),
         }
+    }
+
+    pub fn title(&self) -> &str {
+        &self.data.title
     }
 
     pub fn surface(&self) -> &ClientSurface {
@@ -102,17 +109,6 @@ impl Window {
     pub fn close<T>(self, stack: &mut SurfaceStack<T>) {
         self.frame.close(stack);
         self.surface.close(stack);
-    }
-
-    /// This function moves the window into a new work area. It returns the event for
-    /// the client when the place of the window changes.
-    pub fn set_work_area<T>(
-        &mut self,
-        work_area: Rect,
-        stack: &mut SurfaceStack<T>,
-    ) -> Option<ConfigureEvent> {
-        let rect = placement::center(work_area, self.preferred_size);
-        self.surface.set_rect(rect, stack)
     }
 
     pub fn next_beat(&self) -> Option<Instant> {
@@ -136,127 +132,98 @@ impl Window {
     }
 }
 
-fn window_of(top_level: &mut Option<TopLevel>) -> io::Result<&mut Window> {
-    top_level
-        .as_mut()
-        .and_then(TopLevel::window_mut)
-        .ok_or_else(|| io::Error::other("the client has no window"))
-}
-
-fn no_surface() -> io::Error {
-    io::Error::other("the client has no surface")
-}
-
-/// This function closes the surface that the client has. The client gets a new one.
-fn close_old(
-    top_level: &mut Option<TopLevel>,
-    screen: &mut Screen,
-    is_probing: bool,
-) -> io::Result<SurfaceChange> {
-    match top_level.take() {
-        Some(old) => {
-            old.close(screen, is_probing)?;
-            Ok(SurfaceChange::Closed)
-        }
-        None => Ok(SurfaceChange::Updated),
-    }
-}
-
-/// This function answers `request` of one client. `top_level` is the surface of
-/// that client, or `None` when the client has no surface.
-pub fn answer(
-    top_level: &mut Option<TopLevel>,
-    request: WindowRequest,
-    work_area: Rect,
-    screen: &mut Screen,
-    is_probing: bool,
-) -> io::Result<Answer> {
-    let mut fd = None;
-    let mut event = None;
-    let mut change = None;
-    let response = match request {
-        WindowRequest::DisplayInfo(DisplayInfoRequest {}) => {
-            WindowResponse::DisplayInfo(DisplayInfoResponse {
-                width: screen.width(),
-                height: screen.height(),
-            })
-        }
-        WindowRequest::OpenWindow(OpenWindowRequest {
-            title,
-            app_id,
-            icon,
-            preferred_width,
-            preferred_height,
-        }) => {
-            let data = WindowData {
+impl Clients {
+    pub(super) fn serve_window(
+        &mut self,
+        id: ClientId,
+        request: WindowRequest,
+        screen: &mut Screen,
+    ) -> io::Result<()> {
+        match request {
+            WindowRequest::DisplayInfo(DisplayInfoRequest {}) => {
+                let (width, height) = screen.size();
+                let response = DisplayInfoResponse { width, height };
+                self.respond_window(id, WindowResponse::DisplayInfo(response));
+            }
+            WindowRequest::OpenWindow(request) => self.open_window(id, request, screen)?,
+            WindowRequest::SetTitle(SetTitleRequest {
                 title,
-                app_id,
-                icon,
-                ..WindowData::default()
-            };
-            change = Some(close_old(top_level, screen, is_probing)?);
-            let preferred_size = (preferred_width, preferred_height);
-            let window = Window::open_centered(data, preferred_size, work_area, screen);
-            window.data.print();
-            event = Some(Event::Window(WindowEvent::Configure(
-                window.surface.configure_event(),
-            )));
-            *top_level = Some(TopLevel::Window(window));
-            WindowResponse::OpenWindow(OpenWindowResponse {})
-        }
-        WindowRequest::SetTitle(SetTitleRequest {
-            title,
-            has_unsaved_changes,
-        }) => {
-            let window = window_of(top_level)?;
-            window.data.set_title(title, has_unsaved_changes);
-            WindowResponse::SetTitle(SetTitleResponse {})
-        }
-        WindowRequest::SetCommands(SetCommandsRequest { commands }) => {
-            window_of(top_level)?.data.set_commands(commands);
-            WindowResponse::SetCommands(SetCommandsResponse {})
-        }
-        WindowRequest::Pong(PongRequest { serial }) => {
-            window_of(top_level)?.receive_pong(serial);
-            WindowResponse::Pong(PongResponse {})
-        }
-        WindowRequest::NewBuffer(NewBufferRequest {}) => {
-            let top_level = top_level.as_mut().ok_or_else(no_surface)?;
-            let texture = top_level.surface_mut().add_buffer(screen)?;
-            fd = Some(texture.fd());
-            WindowResponse::NewBuffer(NewBufferResponse {
-                width: texture.width(),
-                height: texture.height(),
-            })
-        }
-        WindowRequest::Damage(request) => {
-            let top_level = top_level.as_mut().ok_or_else(no_surface)?;
-            top_level.surface_mut().add_damage(&request, screen)?;
-            WindowResponse::Damage(DamageResponse {})
-        }
-        WindowRequest::Finish(FinishRequest { fence }) => {
-            let top_level = top_level.as_mut().ok_or_else(no_surface)?;
-            if fence != 0 {
-                screen
-                    .wait_fence(fence)
-                    .map_err(|_| io::Error::other("fence"))?;
+                has_unsaved_changes,
+            }) => {
+                let window = self.window_mut(id)?;
+                window.data.set_title(title.clone(), has_unsaved_changes);
+                self.respond_window(id, WindowResponse::SetTitle(SetTitleResponse {}));
+                self.windows
+                    .set_title(id.into(), title)
+                    .map_err(io::Error::other)?;
+                // The snapshot of the controller has only the title of the focused window, so
+                // the controller does not tell when a different window gets a new title. The
+                // snapshot for the system clients has the title of each window.
+                self.shell.mark_snapshot_old();
+                if self.windows.has_effects() {
+                    self.update_screen_and_seat(screen);
+                }
             }
-            if top_level.finish(screen, is_probing)? {
-                change = Some(SurfaceChange::Updated);
+            WindowRequest::SetCommands(SetCommandsRequest { commands }) => {
+                self.require_window(id)?.set_commands(commands);
+                self.respond_window(id, WindowResponse::SetCommands(SetCommandsResponse {}));
             }
-            WindowResponse::Finish(FinishResponse {})
+            WindowRequest::Pong(PongRequest { serial }) => {
+                self.require_window(id)?.receive_pong(serial);
+                self.respond_window(id, WindowResponse::Pong(PongResponse {}));
+            }
+            WindowRequest::NewBuffer(NewBufferRequest {}) => {
+                let surface = self.require_opened_surface(id)?.surface_mut();
+                let texture = surface.add_buffer(screen)?;
+                let response = NewBufferResponse {
+                    width: texture.width(),
+                    height: texture.height(),
+                };
+                let response = Response::Window(WindowResponse::NewBuffer(response));
+                self.client_mut(id)?
+                    .outbox
+                    .push_response_with_fd(response, texture.fd())?;
+            }
+            WindowRequest::Damage(request) => {
+                let surface = self.require_opened_surface(id)?.surface_mut();
+                surface.add_damage(&request, screen)?;
+                self.respond_window(id, WindowResponse::Damage(DamageResponse {}));
+            }
+            WindowRequest::Finish(FinishRequest { fence }) => {
+                let is_probing = self.is_probing;
+                let surface = self.require_opened_surface(id)?;
+                if fence != 0 {
+                    screen
+                        .wait_fence(fence)
+                        .map_err(|_| io::Error::other("fence"))?;
+                }
+                let finished_buffer = surface.finish(screen, is_probing)?;
+                self.respond_window(id, WindowResponse::Finish(FinishResponse {}));
+                if finished_buffer == FinishedBuffer::Replaced {
+                    self.update_screen_and_seat(screen);
+                }
+            }
+            WindowRequest::Destroy(DestroyRequest {}) => {
+                self.require_opened_surface(id)?;
+                self.respond_window(id, WindowResponse::Destroy(DestroyResponse {}));
+                self.close_surface(id, screen)?;
+            }
         }
-        WindowRequest::Destroy(DestroyRequest {}) => {
-            let top_level = top_level.take().ok_or_else(no_surface)?;
-            top_level.close(screen, is_probing)?;
-            change = Some(SurfaceChange::Closed);
-            WindowResponse::Destroy(DestroyResponse {})
-        }
-    };
-    Ok(Answer {
-        response: Response::Window(response),
-        fd,
-        event,
-        change,
-    })
+        Ok(())
+    }
+
+    pub(super) fn require_opened_surface(
+        &mut self,
+        id: ClientId,
+    ) -> io::Result<&mut OpenedSurface> {
+        self.client_mut(id)?
+            .opened_surface
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the client has no surface"))
+    }
+
+    fn require_window(&mut self, id: ClientId) -> io::Result<&mut Window> {
+        self.window_mut(id)
+            .ok_or_else(|| io::Error::other("the client has no window"))
+    }
 }

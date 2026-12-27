@@ -33,7 +33,6 @@ impl Clients {
         request: PopupRequest,
         screen: &mut Screen,
     ) -> io::Result<()> {
-        // The response is in the outbox before each event that the request causes.
         match request {
             PopupRequest::GetSurfaceId(GetSurfaceIdRequest {}) => {
                 self.require_opened_surface(id)?;
@@ -49,7 +48,8 @@ impl Clients {
                 let response = SetPopupPlacementResponse {};
                 self.respond_popup(id, PopupResponse::SetPopupPlacement(response));
                 self.popups.set_placement(id, placement);
-                self.update_screen(screen)
+                self.update_screen_and_seat(screen);
+                Ok(())
             }
         }
     }
@@ -74,7 +74,7 @@ impl Clients {
 
         // The parent can close or hide before the request arrives.
         let can_have_popup = match self.top_level(parent) {
-            Some(TopLevel::Window(_)) => true,
+            Some(TopLevel::Window(window)) => !window.surface().is_hidden(),
             Some(TopLevel::Layer(_)) => self.layers.is_visible(parent),
             Some(TopLevel::Popup(_)) => self.popups.is_open(parent),
             None => false,
@@ -96,26 +96,18 @@ impl Clients {
             WindowRect::from(place)
         );
         if is_parent_on_screen {
-            let popup = Popup {
-                id,
-                parent,
-                kind,
-                placement,
-            };
-            let replaced = self.popups.open(popup).map_err(io::Error::other)?;
+            let replaced = self.popups.open(id, parent, kind, placement);
             self.finish_popup_close(replaced, screen);
         } else {
             self.hide_popups_and_tell_clients(&[id], screen);
         }
-        self.update_screen(screen)
+        self.update_screen_and_seat(screen);
+        Ok(())
     }
 
-    /// This function closes the popups on the surface `id`, and the popup `id` itself
-    /// when it is an open popup. The change is on the screen after
-    /// [`Clients::update_screen`].
-    pub(super) fn close_popups(&mut self, id: ClientId, screen: &mut Screen) {
-        let closed = self.popups.close(id);
-        self.finish_close(closed, screen);
+    pub(super) fn close_popup_tree(&mut self, surface: ClientId, screen: &mut Screen) {
+        let closed = self.popups.close(surface);
+        self.finish_popup_close(closed, screen);
     }
 
     pub(super) fn finish_popup_close(&mut self, closed: Vec<ClientId>, screen: &mut Screen) {

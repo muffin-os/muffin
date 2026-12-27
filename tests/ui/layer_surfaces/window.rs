@@ -1,6 +1,3 @@
-//! This client shows a window that prefers the size of the screen. Thus the window
-//! fills the work area.
-
 use std::io;
 
 use egui_muffin::App;

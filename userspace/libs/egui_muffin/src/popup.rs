@@ -9,6 +9,7 @@ use compositor_protocol::popup::{
     PopupPlacement, PopupRequest, PopupResponse, SetPopupPlacementRequest,
     SetPopupPlacementResponse, Side,
 };
+use compositor_protocol::seat::InputSerial;
 use compositor_protocol::window::{
     DestroyRequest, DestroyResponse, WindowEvent, WindowRequest, WindowResponse,
 };
@@ -310,12 +311,10 @@ impl OpenPopup {
 pub(crate) struct Popups {
     root_connection: Rc<RefCell<Connection>>,
     device: Rc<VirtioDevice>,
-    /// A popup is after its parent.
-    pub(crate) open: Vec<OpenPopup>,
-    /// This is the time of the current frame, in seconds since the start of the app.
-    seconds: f64,
-    /// `Popup::show` cannot return an error. The frame loop returns it after the frame.
-    error: Option<io::Error>,
+    open: Vec<OpenPopup>,
+    last_input_serial: Option<InputSerial>,
+    frame_since_start: Duration,
+    show_error: Option<io::Error>,
 }
 
 impl Popups {
@@ -324,8 +323,9 @@ impl Popups {
             root_connection: root.connection().clone(),
             device: root.device().clone(),
             open: Vec::new(),
-            seconds: 0.0,
-            error: None,
+            last_input_serial: None,
+            frame_since_start: Duration::ZERO,
+            show_error: None,
         }
     }
 
@@ -354,11 +354,8 @@ impl Popups {
         for index in 0..self.open.len() {
             let has_open_child_menu = self.has_open_menu_on(self.open[index].ids.this);
             let popup = &mut self.open[index];
-            events.has_events |= popup.receive_events(has_child)?;
-            events.has_closed |= popup.is_closed;
-            if !has_child {
-                popup.input.end_kept_focus();
-            }
+            has_events |= popup.receive_events(has_open_child_menu)?;
+            self.last_input_serial = self.last_input_serial.max(popup.input.last_input_serial());
         }
         Ok(has_events)
     }

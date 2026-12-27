@@ -1,10 +1,12 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{env, io};
 
+use compositor_protocol::seat::InputSerial;
 use compositor_protocol::window::{
     DisplayInfoRequest, DisplayInfoResponse, OpenWindowRequest, OpenWindowResponse,
-    SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCommand,
-    WindowRequest, WindowResponse,
+    SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCause,
+    WindowCommand, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, connect};
 
@@ -13,8 +15,7 @@ use crate::surface::{Surface, call, unexpected};
 /// An app of [`WindowOptions::new`] has this icon.
 const DEFAULT_ICON: &str = "window";
 
-/// The program has or had a window.
-static HAD_WINDOW: AtomicBool = AtomicBool::new(false);
+static HAS_OPENED_WINDOW: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowOptions {
@@ -24,7 +25,8 @@ pub struct WindowOptions {
     pub app_id: String,
     /// This is the name of an icon, for example `terminal`.
     pub icon: String,
-    /// The compositor decides the real size. The two sides are in display pixels.
+    /// The compositor decides the real size and does not use these two values, because the
+    /// windows fill the workspace. The two sides are in display pixels.
     pub preferred_width: u32,
     pub preferred_height: u32,
 }
@@ -64,8 +66,20 @@ pub struct Window {
 }
 
 impl Window {
-    /// `Window::open` asks the compositor for a window and waits for its size.
     pub fn open(options: WindowOptions) -> io::Result<Self> {
+        let cause = if HAS_OPENED_WINDOW.load(Ordering::Relaxed) {
+            WindowCause::Program
+        } else {
+            WindowCause::ProgramStart
+        };
+        Self::open_with_cause(options, cause)
+    }
+
+    pub fn open_for_input(options: WindowOptions, input: InputSerial) -> io::Result<Self> {
+        Self::open_with_cause(options, WindowCause::Input(input))
+    }
+
+    fn open_with_cause(options: WindowOptions, cause: WindowCause) -> io::Result<Self> {
         let WindowOptions {
             title,
             app_id,
@@ -80,11 +94,13 @@ impl Window {
             icon,
             preferred_width,
             preferred_height,
+            cause,
         });
         match call(&mut connection, request)? {
             WindowResponse::OpenWindow(OpenWindowResponse {}) => {}
             other => return Err(unexpected(other)),
         }
+        HAS_OPENED_WINDOW.store(true, Ordering::Relaxed);
         Ok(Self {
             surface: Surface::new(connection)?,
             title,

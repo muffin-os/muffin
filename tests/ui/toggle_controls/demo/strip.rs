@@ -16,8 +16,6 @@ fn show(ui: &mut Ui) {
 }
 
 fn main() {
-    // `toggle-controls` has no content in its vertical center. If the compositor
-    // puts the strip there, the strip covers no control.
     if let Err(error) = runtime::run(NAME, vec2(240.0, 16.0), show) {
         println!("{NAME}: FAIL {error}");
         exit(1);

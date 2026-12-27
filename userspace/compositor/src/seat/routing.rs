@@ -3,8 +3,8 @@ use std::mem;
 
 use compositor_cursor::pointer::{Pointer, PointerChange};
 use compositor_protocol::seat::{
-    FocusEvent, KeyChange, KeyEvent, PointerButtonEvent, PointerLeaveEvent, PointerMotionEvent,
-    PointerWheelEvent, SeatEvent,
+    FocusEvent, InputSerial, KeyChange, KeyEvent, PointerButtonEvent, PointerLeaveEvent,
+    PointerMotionEvent, PointerWheelEvent, SeatEvent,
 };
 use libinput::{
     ButtonState, Event, KeyCode, KeyState, Keyboard, Modifiers, MouseButton, UnknownLayout,
@@ -31,10 +31,6 @@ pub trait Surfaces {
 
     fn is_window(&self, surface: Self::Id) -> bool;
 
-    /// Returns the window above all other windows. This can be a window that is
-    /// not visible yet.
-    fn top_window(&self) -> Option<Self::Id>;
-
     fn is_visible_layer(&self, surface: Self::Id) -> bool;
 
     fn popup_with_keyboard(&self) -> Option<Self::Id>;
@@ -54,11 +50,10 @@ pub struct Dismissed<Id> {
     pub layer: Option<Id>,
 }
 
-impl<Id> Dismissed<Id> {
-    pub const NONE: Self = Self {
-        popup: None,
-        layer: None,
-    };
+pub trait WindowManagement<Id> {
+    /// The user pressed `key` while `Super` is down. No surface gets the key. A key that
+    /// repeats comes only one time.
+    fn press_with_super(&mut self, key: PressedKey);
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -103,9 +98,8 @@ const FIRST_SERIAL: InputSerial = InputSerial(1);
 /// keyboard. Thus the keyboard goes back when a popup closes and when a layer surface
 /// becomes hidden.
 ///
-/// The owner of the seat calls [`Seat::surfaces_changed`] or
-/// [`Seat::surface_closed`] after it changes the surfaces. While one or more
-/// windows are open, one of them is the focused window.
+/// The functions without a result only change the selection. [`Seat::surfaces_changed`]
+/// returns the events that follow from it.
 pub struct Seat<Id> {
     pointer: Pointer,
     pointer_focus: Option<PointerFocus<Id>>,
@@ -119,8 +113,14 @@ pub struct Seat<Id> {
     /// The surface with the keyboard has the press of these keys and not their
     /// release.
     held_keys: BTreeSet<KeyCode>,
-    /// The user typed text after the last movement of the mouse.
-    is_typing: bool,
+    /// The repeats of this key also go to a different popup with the same root. Thus the user
+    /// can hold the key to move past an item whose submenu opens and takes the keyboard. The
+    /// next press of a key replaces the value, and only `Up` or `Down` in a popup sets it. The
+    /// value is also `None` after the release of this key, and after a surface that is not a
+    /// popup with this root got the keyboard.
+    held_arrow: Option<HeldArrow<Id>>,
+    has_typed_since_mouse_motion: bool,
+    last_serial: Option<InputSerial>,
 }
 
 impl<Id: Copy + Eq> Seat<Id> {
@@ -137,8 +137,8 @@ impl<Id: Copy + Eq> Seat<Id> {
             focused_window: None,
             activated_layers_oldest_first: Vec::new(),
             held_arrow: None,
-            is_typing: false,
-            last_serial: InputSerial(0),
+            has_typed_since_mouse_motion: false,
+            last_serial: None,
         }
     }
 
@@ -183,10 +183,10 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.last_serial
     }
 
-    /// Returns `true` when an input of the user has this serial.
     #[must_use]
     pub fn is_input_serial(&self, serial: InputSerial) -> bool {
-        (InputSerial(1)..=self.last_serial).contains(&serial)
+        self.last_serial
+            .is_some_and(|last| (FIRST_SERIAL..=last).contains(&serial))
     }
 
     pub fn route_input(
@@ -216,7 +216,15 @@ impl<Id: Copy + Eq> Seat<Id> {
                     Some(PointerChange::Button {
                         button,
                         state: ButtonState::Pressed,
-                    }) => dismissed = self.press_button(button, surfaces, &mut events),
+                    }) => {
+                        dismissed = self.press_button(
+                            button,
+                            was_any_button_down,
+                            surfaces,
+                            windows,
+                            &mut events,
+                        );
+                    }
                     Some(PointerChange::Button {
                         button,
                         state: ButtonState::Released,
@@ -228,19 +236,27 @@ impl<Id: Copy + Eq> Seat<Id> {
         Routing { events, dismissed }
     }
 
-    /// A surface opened, moved, became visible or became hidden.
+    pub fn focus_window(&mut self, window: Option<Id>) {
+        self.focused_window = window;
+    }
+
+    /// Ends each activation of a layer surface. The events follow from
+    /// [`Seat::surfaces_changed`].
+    pub fn clear_activation(&mut self) {
+        self.activated_layer = None;
+    }
+
+    /// Selects the surfaces again after a surface opened, closed, moved, or changed its
+    /// visibility, and after a function without a result changed the selection.
     pub fn surfaces_changed(&mut self, surfaces: &impl Surfaces<Id = Id>) -> Vec<(Id, SeatEvent)> {
         let mut events = Vec::new();
         self.update_pointer_focus(surfaces, &mut events);
-        if self.focused_window.is_none() {
-            self.focused_window = surfaces.top_window();
-        }
         self.update_keyboard_focus(surfaces, &mut events);
         events
     }
 
-    /// `closed` is no longer one of the `surfaces`. When it was the focused window,
-    /// the top window takes its place.
+    /// Forgets the surface `closed`. A later surface with the same id is a different surface for
+    /// the seat.
     ///
     /// No other surface gets its place before the next [`Seat::surfaces_changed`]. Thus the owner
     /// can close more surfaces, and none of them gets the pointer or the keyboard for a short
@@ -253,13 +269,16 @@ impl<Id: Copy + Eq> Seat<Id> {
         for selected in [&mut self.focused_window, &mut self.activated_layer] {
             selected.take_if(|surface| *surface == closed);
         }
-        events.extend(self.surfaces_changed(surfaces));
+        if self.keyboard_focus == Some(closed) {
+            self.give_keyboard_to(None, &mut events);
+        }
         events
     }
 
     /// Selects `layer` for the keyboard until a different activation, a press in a
-    /// window, or [`Seat::end_activation`]. A hidden surface gets the keyboard when
-    /// it becomes visible.
+    /// window, [`Seat::clear_activation`], [`Seat::end_activation`], or
+    /// [`Seat::surface_closed`]. A hidden surface gets the keyboard when it becomes
+    /// visible.
     pub fn activate(
         &mut self,
         layer: Id,
@@ -387,6 +406,7 @@ impl<Id: Copy + Eq> Seat<Id> {
         &mut self,
         button: MouseButton,
         surfaces: &impl Surfaces<Id = Id>,
+        windows: &mut impl WindowManagement<Id>,
         events: &mut Vec<(Id, SeatEvent)>,
     ) -> Vec<Id> {
         let pressed = self.pointer_surface();
@@ -402,6 +422,7 @@ impl<Id: Copy + Eq> Seat<Id> {
             self.focused_window = Some(window);
             self.activated_layer = None;
             self.update_keyboard_focus(surfaces, events);
+            windows.press_window(window);
         }
         if pressed.is_some() {
             self.held_buttons.push(button);
@@ -429,19 +450,29 @@ impl<Id: Copy + Eq> Seat<Id> {
     }
 
     fn send_button(
-        &self,
+        &mut self,
         button: MouseButton,
         state: ButtonState,
         events: &mut Vec<(Id, SeatEvent)>,
     ) {
+        let serial = self.next_serial();
         self.send_to_pointer_focus(
             SeatEvent::PointerButton(PointerButtonEvent {
                 button,
                 state,
                 modifiers: self.keyboard.modifiers(),
+                serial,
             }),
             events,
         );
+    }
+
+    fn next_serial(&mut self) -> InputSerial {
+        let serial = self
+            .last_serial
+            .map_or(FIRST_SERIAL, |last| InputSerial(last.0 + 1));
+        self.last_serial = Some(serial);
+        serial
     }
 
     fn change_key(&mut self, code: KeyCode, state: KeyState, events: &mut Vec<(Id, SeatEvent)>) {
@@ -516,6 +547,7 @@ impl<Id: Copy + Eq> Seat<Id> {
             text: typed
                 .filter(|c| !c.is_control() && !modifiers.is_ctrl_down && !modifiers.is_alt_down),
             modifiers,
+            serial: self.next_serial(),
         };
         self.is_typing |= key.change.typed().is_some();
         events.push((surface, SeatEvent::Key(key)));
@@ -542,10 +574,13 @@ impl<Id: Copy + Eq> Seat<Id> {
             .or_else(|| surfaces.visible_layer_with_exclusive_keyboard())
             .or(last_activated_layer)
             .or(self.focused_window);
-        if after == self.keyboard_focus {
-            return;
+        if after != self.keyboard_focus {
+            self.give_keyboard_to(after, events);
         }
-        self.release_held_keys(events);
+    }
+
+    fn give_keyboard_to(&mut self, surface: Option<Id>, events: &mut Vec<(Id, SeatEvent)>) {
+        self.cancel_pressed_keys(events);
         let focus = |has_focus| SeatEvent::Focus(FocusEvent { has_focus });
         events.extend(self.keyboard_surface().map(|before| (before, focus(false))));
         events.extend(surface.map(|surface| (surface, focus(true))));
@@ -569,6 +604,7 @@ impl<Id: Copy + Eq> Seat<Id> {
                     is_caps_lock_on: self.keyboard.is_caps_lock_on(),
                     ..Modifiers::default()
                 },
+                serial,
             };
             events.push((surface, SeatEvent::Key(canceled)));
         }
@@ -830,21 +866,25 @@ mod tests {
         }
     }
 
-    /// `Desk` is a seat with its surfaces. The screen has 800 x 600 pixels.
     struct Desk {
         seat: Seat<&'static str>,
         surfaces: Vec<Surface>,
+        windows: PressedWindows,
     }
 
     type Events = Vec<(&'static str, SeatEvent)>;
 
     impl Desk {
-        /// The pointer is at (400, 300), and `lower` has the focus.
-        fn with_two_windows() -> Self {
-            let mut desk = Self {
+        fn empty() -> Self {
+            Self {
                 seat: Seat::new(Pointer::new(800, 600)),
                 surfaces: Vec::new(),
-            };
+                windows: PressedWindows::default(),
+            }
+        }
+
+        fn with_two_windows() -> Self {
+            let mut desk = Self::empty();
             for window in [LOWER, UPPER] {
                 desk.open(window);
             }
@@ -853,7 +893,16 @@ mod tests {
 
         fn open(&mut self, surface: Surface) -> Events {
             self.surfaces.push(surface);
-            self.seat.surfaces_changed(&self.surfaces)
+            self.update()
+        }
+
+        fn update(&mut self) -> Events {
+            if self.seat.focused_window.is_none() {
+                let mut windows = self.surfaces.iter();
+                let top = windows.rfind(|surface| surface.kind == Kind::Window);
+                self.seat.focus_window(top.map(|window| window.name));
+            }
+            without_serials(self.seat.surfaces_changed(&self.surfaces))
         }
 
         fn close(&mut self, name: &'static str) -> Events {
@@ -868,13 +917,22 @@ mod tests {
             self.seat.surfaces_changed(&self.surfaces)
         }
 
+        fn remove_from_screen(&mut self, name: &'static str) {
+            self.surfaces.retain(|surface| surface.name != name);
+        }
+
+        fn route(&mut self, event: Event) -> Routing<&'static str> {
+            self.seat
+                .route_input(event, &self.surfaces, &mut self.windows)
+        }
+
         fn input(&mut self, event: Event) -> Events {
             without_serials(self.input_with_serials(event))
         }
 
         fn input_with_serials(&mut self, event: Event) -> Events {
             let Routing { events, dismissed } = self.route(event);
-            assert_eq!(dismissed, Dismissed::NONE);
+            assert_eq!(dismissed, Vec::<&str>::new());
             events
         }
 
@@ -924,6 +982,17 @@ mod tests {
         }
     }
 
+    fn without_serials(mut events: Events) -> Events {
+        for (_, event) in &mut events {
+            match event {
+                SeatEvent::Key(key) => key.serial = InputSerial(0),
+                SeatEvent::PointerButton(button) => button.serial = InputSerial(0),
+                _ => {}
+            }
+        }
+        events
+    }
+
     fn focus(has_focus: bool) -> SeatEvent {
         SeatEvent::Focus(FocusEvent { has_focus })
     }
@@ -942,6 +1011,7 @@ mod tests {
             button: MouseButton::Left,
             state,
             modifiers: Modifiers::default(),
+            serial: InputSerial(0),
         })
     }
 
@@ -951,21 +1021,69 @@ mod tests {
             change: KeyChange::Canceled,
             unmodified_character: unmodified_us_character(code),
             modifiers: Modifiers::default(),
+            serial: InputSerial(0),
         })
     }
 
     const LEAVE: SeatEvent = SeatEvent::PointerLeave(PointerLeaveEvent {});
 
     #[test]
-    fn the_first_window_gets_the_focus_and_the_second_does_not() {
-        let mut desk = Desk {
-            seat: Seat::new(Pointer::new(800, 600)),
-            surfaces: Vec::new(),
-        };
+    fn only_the_selected_window_gets_the_keys() {
+        let mut desk = Desk::empty();
         assert_eq!(desk.type_key(KEY_A), [], "no window gets the key");
         assert_eq!(desk.open(LOWER), [("lower", focus(true))]);
         assert_eq!(desk.open(UPPER), []);
         assert_eq!(desk.type_key(KEY_A), [("lower", Some('a'))]);
+
+        desk.seat.focus_window(Some("upper"));
+        assert_eq!(
+            desk.seat.surfaces_changed(&desk.surfaces),
+            [("lower", focus(false)), ("upper", focus(true))]
+        );
+        assert_eq!(desk.type_key(KEY_A), [("upper", Some('a'))]);
+
+        desk.seat.focus_window(None);
+        assert_eq!(
+            desk.seat.surfaces_changed(&desk.surfaces),
+            [("upper", focus(false))]
+        );
+        assert_eq!(desk.type_key(KEY_A), []);
+    }
+
+    #[test]
+    fn each_input_has_a_new_serial() {
+        let mut desk = Desk::with_two_windows();
+        assert_eq!(desk.seat.last_input_serial(), None);
+        assert!(!desk.seat.is_input_serial(InputSerial(0)));
+        assert!(!desk.seat.is_input_serial(InputSerial(1)));
+        desk.move_to((210, 210));
+        let left_release = Event::Button {
+            button: MouseButton::Left,
+            state: ButtonState::Released,
+        };
+        let press = |code| Event::Key {
+            code,
+            state: KeyState::Pressed,
+        };
+        let serials: Vec<_> = [
+            LEFT_PRESS,
+            left_release,
+            press(KEY_A),
+            press(KeyCode::LEFT_SUPER),
+        ]
+        .into_iter()
+        .flat_map(|event| desk.input_with_serials(event))
+        .filter_map(|(_, event)| match event {
+            SeatEvent::PointerButton(button) => Some(button.serial.0),
+            SeatEvent::Key(key) => Some(key.serial.0),
+            _ => None,
+        })
+        .collect();
+        assert_eq!(serials, [1, 2, 3, 3], "Super cancels the key");
+        assert_eq!(desk.seat.last_input_serial(), Some(InputSerial(3)));
+        assert!(!desk.seat.is_input_serial(InputSerial(0)));
+        assert!(desk.seat.is_input_serial(InputSerial(3)));
+        assert!(!desk.seat.is_input_serial(InputSerial(4)));
     }
 
     #[test]
@@ -1073,14 +1191,19 @@ mod tests {
     }
 
     #[test]
-    fn a_window_in_place_of_the_closed_one_keeps_the_focus() {
+    fn a_window_in_place_of_the_closed_one_is_a_new_surface() {
         let mut desk = Desk::with_two_windows();
         desk.move_to((110, 110));
         desk.remove_from_screen("lower");
         desk.surfaces.push(LOWER);
         assert_eq!(
-            desk.seat.surface_closed("lower", &desk.surfaces),
-            [("lower", LEAVE), ("lower", motion(10, 10))]
+            desk.seat.surface_closed("lower"),
+            [("lower", LEAVE), ("lower", focus(false))]
+        );
+        desk.seat.focus_window(Some("lower"));
+        assert_eq!(
+            desk.seat.surfaces_changed(&desk.surfaces),
+            [("lower", motion(10, 10)), ("lower", focus(true))]
         );
         assert_eq!(desk.type_key(KEY_A), [("lower", Some('a'))]);
     }
@@ -1152,10 +1275,7 @@ mod tests {
 
     #[test]
     fn a_window_that_opens_or_closes_below_an_overlay_gets_no_focus_event() {
-        let mut desk = Desk {
-            seat: Seat::new(Pointer::new(800, 600)),
-            surfaces: Vec::new(),
-        };
+        let mut desk = Desk::empty();
         desk.move_to((0, 0));
         assert_eq!(desk.open(LAUNCHER), [("launcher", focus(true))]);
         assert_eq!(desk.open(LOWER), []);
@@ -1173,7 +1293,7 @@ mod tests {
         desk.open(LAUNCHER);
         desk.move_to((210, 210));
         assert_eq!(
-            desk.seat.route_input(press, &desk.surfaces),
+            desk.route(LEFT_PRESS),
             Routing {
                 events: vec![("upper", LEAVE)],
                 dismissed: LAUNCHER.dismissed(),
@@ -1205,7 +1325,7 @@ mod tests {
                 state: ButtonState::Pressed,
             };
             assert_eq!(
-                desk.seat.route_input(press, &desk.surfaces),
+                desk.route(right_press),
                 Routing {
                     events: Vec::new(),
                     dismissed: dismissed.dismissed(),
@@ -1248,7 +1368,7 @@ mod tests {
         desk.move_to((210, 210));
         desk.open(MENU);
         assert_eq!(
-            desk.seat.route_input(press, &desk.surfaces),
+            desk.route(LEFT_PRESS),
             Routing {
                 events: vec![("upper", LEAVE)],
                 dismissed: MENU.dismissed(),

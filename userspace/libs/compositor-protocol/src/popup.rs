@@ -24,6 +24,8 @@
 //!   outside when no popup has the pointer. A child popup is a part of its parent
 //!   popup: a press in one of the two closes neither.
 //! - The parent closes or hides.
+//! - The focused window changes, also when no window has the focus after that. This closes
+//!   each popup with [`PopupKind::Menu`] that is not on the new focused window.
 //! - A different popup takes its place, as [`PopupKind`] tells.
 //! - The parent cannot have the popup when `OpenPopup` arrives, because the parent
 //!   closed or is hidden.
