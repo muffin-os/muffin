@@ -195,7 +195,13 @@ impl Probe {
             size: INDICES.len() * size_of::<u32>(),
             is_dynamic: false,
         })?;
-        for (slot, index) in indices.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(INDICES) {
+        for (slot, index) in indices
+            .data_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(INDICES)
+        {
             *slot = index.to_ne_bytes();
         }
         Ok(Self {
@@ -214,14 +220,23 @@ impl Probe {
         self.queue.submit(|rec| {
             rec.clear(CLEAR);
             rec.bind_pipeline(&self.pipeline);
-            rec.set_constants(ShaderKind::Vertex, &[TARGET_SIDE_PIXELS as f32, TARGET_SIDE_PIXELS as f32, 0.0, 0.0]);
+            rec.set_constants(
+                ShaderKind::Vertex,
+                &[
+                    TARGET_SIDE_PIXELS as f32,
+                    TARGET_SIDE_PIXELS as f32,
+                    0.0,
+                    0.0,
+                ],
+            );
             rec.set_scissor(SCISSOR);
             rec.bind_vertex_buffer(&self.vertices);
             rec.bind_index_buffer(&self.indices, IndexFormat::U32);
             rec.bind_texture(view, sampler);
             rec.draw_indexed(FIRST_INDEX, 6, BASE_VERTEX)
         })?;
-        self.device.read_back(&self.target, full(TARGET_SIDE_PIXELS))
+        self.device
+            .read_back(&self.target, full(TARGET_SIDE_PIXELS))
     }
 
     fn check(&mut self, frame: &str, texels: &[[u8; 4]; 4], filter: TextureFilter) {

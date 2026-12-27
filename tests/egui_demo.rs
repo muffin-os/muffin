@@ -10,11 +10,10 @@
 //! outputs.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use test_support::vnc::{self, Image};
 use test_support::{KernelTest, host_env, qmp};
