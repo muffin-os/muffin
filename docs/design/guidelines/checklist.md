@@ -11,7 +11,7 @@ A view is ready when each answer is yes.
 |---|---|
 | Each color is a color role. No hex value is in the application. | [Color roles](../theme/roles.md) |
 | Each size and each gap is a value of the spacing scale or a row height. | [Shapes and spacing](../shapes-and-spacing.md) |
-| All corners are square, and nothing has a shadow. | [Shapes and spacing](../shapes-and-spacing.md) |
+| All corners are square, and only the radio button is round. Nothing has a shadow. | [Shapes and spacing](../shapes-and-spacing.md) |
 | Text uses only the text styles. It uses only the weights 400 and 600. | [Typography](../typography.md) |
 | Each icon is an outline icon in one color on the 16 px grid. | [Iconography](../iconography.md) |
 | Two things on the screen show the accent: the place that gets the key presses, and the cell with the number of the active workspace. When the view does not have the focus, it uses the gray roles. | [Focus](../behaviors/focus.md) |

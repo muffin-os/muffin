@@ -68,7 +68,7 @@ See [shapes and spacing](../shapes-and-spacing.md).
 | `line.focus` | 2 px | This value is the width of the focus ring. |
 | `line.focus-gap` | 2 px | This value is the gap between a control and its focus ring. |
 | `line.dash` | Each dash is 2 px, and each space is 2 px. | This value is for the dashed outline or the dashed line of a disabled control. |
-| `radius` | 0 px | This value is the radius of all corners. |
+| `radius` | 0 px | This value is the radius of all corners. The radio button does not use this value, because it is always a circle. |
 
 ## Times
 

@@ -2,15 +2,16 @@
 
 # Shapes and spacing
 
-All shapes are rectangles with square corners. All sizes come from one small scale.
+Each shape is a rectangle with square corners. The [radio button](components/radio-button.md) is the one exception. All sizes come from one small scale.
 The design is flat. Lines and color steps separate the areas, and nothing has a shadow.
 
 ![The mock shows the spacing scale, the row heights, the lines, and the corners.](mocks/shapes.svg)
 
 ## Corners
 
-The corner radius is 0 px for all elements.
-The [radio button](components/radio-button.md) is the only round control. Its round shape shows that it is not a [checkbox](components/checkbox.md).
+The corner radius is 0 px for all elements except the radio button.
+The radio button is the only round control. Its round shape shows that it is not a [checkbox](components/checkbox.md).
+A custom theme can make corners round with the token `radius`. This does not change the radio button.
 
 ## Lines
 
