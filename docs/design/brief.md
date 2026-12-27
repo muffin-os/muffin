@@ -38,6 +38,6 @@ The second table gives the decisions that the owner does not make. The design ma
 | Typefaces | Inter is for the interface. JetBrains Mono is for code. | The two typefaces are for small sizes on displays, and they have a free license. See [typography](typography.md). |
 | Density | The text is 14 px, and the rows are 28 px. | A row of 28 px is a safe target for the mouse, and it keeps a window compact. See [shapes and spacing](shapes-and-spacing.md). |
 | Icons | The icons are outline icons with a 1 px line on a 16 px grid. | Thin, square lines agree with the square corners and stay sharp. See [iconography](iconography.md). |
-| Meaning of the accent | The accent marks the place that gets the input. | One strong color with one meaning keeps the screen calm and makes the focus clear. See [focus](behaviors/focus.md). |
+| Meaning of the accent | The accent marks the place that gets the input. It also marks the active workspace in the menu bar. | One strong color with one meaning keeps the screen calm and makes the focus clear. See [focus](behaviors/focus.md). |
 | Disabled controls | A disabled control has a dashed outline, or a dashed line below its label. | Color must not be the only sign of a state. See [states](behaviors/states.md). |
 | Press and release | A change of view occurs on the press. A command occurs on the release. | The press is the earliest possible moment. The user must be able to cancel a command. See [response](behaviors/response.md). |

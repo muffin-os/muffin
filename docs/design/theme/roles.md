@@ -44,8 +44,9 @@ The three fills are steps. A state moves the fill one step. See [states](../beha
 
 ## Accent
 
-Only one place on the screen shows the accent: the focused window, or a system overlay that has the keyboard.
-The cell of the active workspace in the menu bar also has the accent.
+Two things on the screen show the accent.
+One is the place that gets the key presses: the focused window, or a system overlay that has the keyboard.
+The other is the cell with the number of the active workspace in the menu bar.
 In a window without the focus, each accent role changes to a gray role. See [focus](../behaviors/focus.md).
 
 | Role | Job |

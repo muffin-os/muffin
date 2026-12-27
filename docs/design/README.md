@@ -11,7 +11,7 @@ It contains the design only. It contains no code.
 - **Pastel on cool gray.** The surfaces are cool grays. One pastel accent, peach, is the only strong color. The light theme is the default. This report also specifies a dark theme.
 - **Tiled.** Windows fill the screen and do not overlap. There are no desktop icons, no dock, and no taskbar. A menu bar is at the top of the screen. A launcher opens when the user requests it.
 - **Instant.** The interface answers each input in the next frame. Nothing moves in answer to an input.
-- **The accent shows where the input goes.** Only one place shows the accent: the focused window, or a system overlay that has the keyboard. The cell of the active workspace also has the accent.
+- **The accent shows where the input goes.** Two things on the screen show the accent. One is the place that gets the key presses: the focused window, or a system overlay that has the keyboard. The other is the cell with the number of the active workspace in the menu bar.
 - **Each value is a setting.** Each color, size, and time in this report is a default value. A theme or a user can change it.
 
 ## How to read this report

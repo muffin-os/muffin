@@ -14,7 +14,7 @@ A view is ready when each answer is yes.
 | All corners are square, and nothing has a shadow. | [Shapes and spacing](../shapes-and-spacing.md) |
 | Text uses only the text styles. It uses only the weights 400 and 600. | [Typography](../typography.md) |
 | Each icon is an outline icon in one color on the 16 px grid. | [Iconography](../iconography.md) |
-| The accent is only in the focused window. When the view does not have the focus, it uses the gray roles. | [Focus](../behaviors/focus.md) |
+| Two things on the screen show the accent: the place that gets the key presses, and the cell with the number of the active workspace. When the view does not have the focus, it uses the gray roles. | [Focus](../behaviors/focus.md) |
 | The view looks correct in the light theme and in the dark theme. | [Theme](../theme/README.md) |
 
 ## Behavior

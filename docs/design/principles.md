@@ -23,11 +23,13 @@ For more detail, see [response](behaviors/response.md) and [motion](behaviors/mo
 
 ## 3. The accent shows where the input goes
 
-The accent has one meaning: this place gets your next key press.
-Only one place on the screen shows the accent: the focused window, or a system overlay that has the keyboard.
-The cell of the active workspace in the menu bar also has the accent.
+The accent has one meaning: it shows where your next key press goes.
+Two things on the screen show the accent:
 
-In that place, the accent marks the current item, the primary button, a control that is on, and a value.
+- One is the place that gets your key presses: the focused window, or a system overlay that has the keyboard.
+- The other is the cell with the number of the active workspace in the menu bar.
+
+In the place that gets your key presses, the accent marks the current item, the primary button, a control that is on, and a value.
 A window without the focus uses gray as an alternative to the accent. No element uses the accent as decoration.
 
 For more detail, see [focus](behaviors/focus.md) and [color roles](theme/roles.md).

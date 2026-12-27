@@ -30,11 +30,11 @@ The ring is always visible on the control that has the focus. It does not depend
 
 ## The accent is where the input goes
 
-1. Only one place on the screen shows the accent. This is the place that gets the key presses.
-   - That place is the focused window, or a system overlay that has the keyboard.
+1. Two things on the screen show the accent.
+   - One is the place that gets the key presses. That place is the focused window, or a system overlay that has the keyboard.
+   - The other is the cell with the number of the active workspace in the [menu bar](../components/menu-bar.md).
    - The system overlays are the [launcher](../components/launcher.md), the [shortcut sheet](keyboard.md), and a menu of the menu bar.
-   - The cell of the active workspace in the [menu bar](../components/menu-bar.md) also has the accent.
-2. In that place, these elements have the accent:
+2. In the place that gets the key presses, these elements have the accent:
    - The border and the title bar of the window have the accent.
    - The current item and the selected row have the accent.
    - The primary [button](../components/button.md) has the accent.
