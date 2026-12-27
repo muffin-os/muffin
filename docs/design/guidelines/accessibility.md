@@ -18,7 +18,8 @@ One setting makes all things larger: text, icons, controls, lines, and gaps.
 
 ## Full keyboard access
 
-- The user can get to each control with `Tab` or the arrow keys. See [focus](../behaviors/focus.md).
+- The user can get to each control that is available with `Tab` or the arrow keys. See [focus](../behaviors/focus.md).
+- `Tab` does not stop on a disabled control. In a form, the reason is a visible text next to the control. See [states](../behaviors/states.md).
 - The control with the focus always has a visible focus ring. The ring has a contrast of 3:1 or more.
 - Each command is in the menu row. Thus the command search finds each command.
 - The user can always move the focus out of an element. `Esc` always leaves a menu, a dialog, or the launcher.
@@ -39,7 +40,7 @@ Each state has a second sign that a user sees without color.
 | The checkbox is on. | Accent fill | The check mark |
 | The radio button is on. | Accent fill | The dot |
 | The toggle is on. | Accent fill | The position of the thumb is the sign. |
-| Disabled control | Gray text | There is a dashed outline, or a dashed line below the label. The reason is in a tooltip. |
+| Disabled control | Gray text | There is a dashed outline, or a dashed line below the label. The reason is in a tooltip. In a form, it is a visible text next to the control. |
 | The text is not valid. | Rose outline | There is the `danger` icon and a message. |
 | Status | The color is rose, butter, sage, or sky. | There are words and an icon with its own shape. |
 | Link | Blue text | An underline |

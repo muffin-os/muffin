@@ -64,7 +64,7 @@ A button starts a command. Its label tells what the command does.
 - A danger button is never the primary button. See [dialog](dialog.md).
 - A danger button has the `danger` icon before its label. Its fill is the fill of the standard button in all states.
 - In a window without the focus, the accent parts use the gray roles. See [focus](../behaviors/focus.md).
-- A disabled button shows the reason in a tooltip. See [states](../behaviors/states.md).
+- A disabled button shows the reason in a tooltip. In a form, the reason is a visible text next to the button. See [states](../behaviors/states.md).
 
 ## Related pages
 

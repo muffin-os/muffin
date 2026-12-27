@@ -46,7 +46,7 @@ The first table gives the role of each fill. The second table gives the exact co
 - Such an element is a menu item, a list row, a tab, a status item of the menu bar, or an icon-only button. It has no hover state.
 - A disabled control always gives the reason. The reason is in a tooltip or in a text next to the control.
 - In a menu, the arrow keys stop on a disabled item. Thus the user can read the reason.
-- In a form, `Tab` does not stop on a disabled control.
+- In a form, `Tab` does not stop on a disabled control. Thus the reason is a visible text next to the control.
 - Do not hide a control that is not available. The layout moves when a control appears or disappears.
 
 ## Tooltip
