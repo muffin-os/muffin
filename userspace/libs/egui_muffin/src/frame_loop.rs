@@ -1,18 +1,19 @@
-//! This module holds the event loop of one egui surface. A window and a layer
-//! surface have the same loop.
-
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
-use std::{fmt, io, mem};
+use std::{fmt, io, iter, mem};
 
 use compositor_protocol::Event;
 use compositor_protocol::seat::{ConfigChangedEvent, SeatEvent};
 use compositor_protocol::window::WindowEvent;
-use egui::{Context, OutputCommand, Pos2, RawInput, Ui, Vec2, ViewportId};
+use egui::viewport::ViewportIdPair;
+use egui::{Context, FullOutput, OutputCommand, RawInput, Ui, ViewportId};
 
-use crate::cursor::take_cursor_shape;
-use crate::input::frame_end;
-use crate::surface::Surface;
-use crate::{InputMapper, MAX_TEXTURE_SIDE, Painter, WindowRect};
+use crate::cursor::{cursor_shape, take_progress_request};
+use crate::popup::{Popups, run_popup_viewport, run_ui_code_with_popups};
+use crate::surface::{Surface, wait_readable};
+use crate::viewport::ViewportInput;
+use crate::{Painter, WindowRect};
 
 /// `FrameTimes` holds the time of each step of one frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -48,25 +49,42 @@ impl fmt::Display for FrameTimes {
     }
 }
 
-/// `FrameLoop` holds an egui context with its input and its painter. The owner gives
-/// the same surface to each function.
-pub(crate) struct FrameLoop {
+/// `Frame` is the result of the UI code for one frame that is not on the screen yet.
+pub(crate) struct Frame {
+    output: FullOutput,
+    pub(crate) times: FrameTimes,
+}
+
+impl Frame {
+    fn append_run(&mut self, later: Self) {
+        self.output.append(later.output);
+        self.times.run += later.times.run;
+    }
+}
+
+pub(crate) struct FrameLoop<O> {
+    surface_owner: O,
     ctx: Context,
     painter: Painter,
-    mapper: InputMapper,
+    input: ViewportInput,
+    popups: Rc<RefCell<Popups>>,
     start: Instant,
     repaint_at: Option<Instant>,
     event_buffer: Vec<Event>,
     is_config_changed: bool,
 }
 
-impl FrameLoop {
-    /// The first frame does not wait.
-    pub(crate) fn new(surface: &Surface) -> io::Result<Self> {
+impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
+    pub(crate) fn new(surface_owner: O) -> io::Result<Self> {
+        Context::set_immediate_viewport_renderer(run_popup_viewport);
+        let ctx = Context::default();
+        ctx.add_plugin(TextureChanges::default());
         Ok(Self {
             ctx: Context::default(),
             painter: Painter::new(surface.device().clone(), surface.texture())?,
-            mapper: InputMapper::new(),
+            input: ViewportInput::default(),
+            popups: Rc::new(RefCell::new(Popups::new(surface))),
+            surface_owner,
             start: Instant::now(),
             repaint_at: Some(Instant::now()),
             event_buffer: Vec::new(),
@@ -115,28 +133,51 @@ impl FrameLoop {
         is_changed
     }
 
-    /// This function waits for an event or for the repaint time of the last frame.
-    /// Then it runs `ui`, draws and presents one frame. It gives each event that is
-    /// only for one kind of surface to `on_event` before the frame.
     pub(crate) fn next_frame(
         &mut self,
         on_event: impl FnMut(Event),
         ui: impl FnMut(&mut Ui),
     ) -> io::Result<FrameTimes> {
-        if self.pending.is_empty() {
+        if !self.has_pending_input() {
             self.receive_events(surface, on_event)?;
         }
-        let end = frame_end(&self.pending);
-        for event in &mut self.pending[..end] {
-            match event {
-                egui::Event::WindowFocused(has_focus) => self.has_focus = *has_focus,
-                egui::Event::Paste(text) => *text = surface.clipboard()?,
-                _ => {}
-            }
-        }
-        let mut raw_input = self.raw_input(surface.rect());
-        raw_input.events.extend(self.pending.drain(..end));
-        self.frame(raw_input, surface, ui)
+        let seconds = self.start.elapsed().as_secs_f64();
+        let raw_input = self
+            .input
+            .take_frame(ViewportIdPair::ROOT, surface, since_start)?;
+        self.popups.borrow_mut().start_frame(since_start)?;
+        Ok(self.run_ui(raw_input, ui))
+    }
+
+    /// This function runs `ui` again for `frame`, without an event and with the place that
+    /// the surface has now. The screen shows only the shapes of this pass.
+    pub(crate) fn run_again(&self, frame: &mut Frame, surface: &Surface, ui: impl FnMut(&mut Ui)) {
+        let seconds = self.start.elapsed().as_secs_f64();
+        let raw_input = self
+            .input
+            .frame_without_events(ViewportIdPair::ROOT, surface, seconds);
+        let Frame { output, times } = self.run_ui(raw_input, ui);
+        frame.output.append(output);
+        frame.times.run += times.run;
+    }
+
+    fn run_ui(&self, raw_input: RawInput, mut ui: impl FnMut(&mut Ui)) -> Frame {
+        let started = Instant::now();
+        let output = popup::run_with(&self.popups, || {
+            self.ctx.run_ui(raw_input, |root| {
+                self.popups.borrow_mut().start_pass();
+                ui(root);
+            })
+        });
+        let times = FrameTimes {
+            run: started.elapsed(),
+            ..FrameTimes::default()
+        };
+        Frame { output, times }
+    }
+
+    fn has_pending_input(&self) -> bool {
+        self.input.has_pending() || self.popups.borrow().has_pending_input()
     }
 
     fn receive_events(
@@ -144,82 +185,144 @@ impl FrameLoop {
         surface: &mut Surface,
         mut on_event: impl FnMut(Event),
     ) -> io::Result<()> {
-        surface.wait_events(self.repaint_at, &mut self.events)?;
+        loop {
+            let has_events = self.receive_surface_events(surface, &mut on_event)?;
+            let popups = self.popups.borrow_mut().receive_events()?;
+            if popups.has_closed {
+                // The compositor writes the focus event of the parent before the event of
+                // the closed popup. The parent can get it after the first read.
+                self.receive_surface_events(surface, &mut on_event)?;
+            }
+            if !self.popups.borrow().has_menu_on(ViewportId::ROOT) {
+                self.input.end_kept_focus();
+            }
+            if has_events || popups.has_events || self.has_pending_input() {
+                return Ok(());
+            }
+            let popups = self.popups.borrow();
+            let surfaces = popups.open.iter().map(|popup| &popup.surface);
+            if !wait_readable(iter::once(&*surface).chain(surfaces), self.repaint_at)? {
+                return Ok(());
+            }
+        }
+    }
+
+    pub(crate) fn receive_surface_events(
+        &mut self,
+        on_event: &mut impl FnMut(Event),
+    ) -> io::Result<bool> {
+        let has_open_menu = self.popups.borrow().has_open_menu_on(ViewportId::ROOT);
+        let surface = self.surface_owner.as_mut();
+        let mut events = mem::take(&mut self.event_buffer);
+        surface.receive_events_and_answer_pings(&mut events)?;
+        let has_events = !events.is_empty();
         let mut configured = None;
-        for event in self.events.drain(..) {
+        for event in events.drain(..) {
             match event {
                 Event::Window(WindowEvent::Configure(event)) => configured = Some(event),
                 Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})) => {
                     self.is_config_changed = true;
                 }
-                Event::Seat(event) => self.mapper.map(event, &mut self.pending),
+                Event::Seat(event) => self.input.push(event, has_open_menu),
                 other => on_event(other),
             }
         }
-        if let Some(event) = configured
+        self.event_buffer = events;
+        if let Some(event) = last_configure
             && surface.configure(event)?
         {
             self.painter.set_target(surface.texture())?;
         }
-        Ok(())
-    }
-
-    fn raw_input(&self, rect: WindowRect) -> RawInput {
-        let size = Vec2::new(rect.width as f32, rect.height as f32);
-        let mut raw_input = RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
-            max_texture_side: Some(MAX_TEXTURE_SIDE),
-            time: Some(self.start.elapsed().as_secs_f64()),
-            focused: self.has_focus,
-            ..RawInput::default()
-        };
-        if let Some(viewport) = raw_input.viewports.get_mut(&ViewportId::ROOT) {
-            // No DPI value reaches userspace.
-            viewport.native_pixels_per_point = Some(1.0);
-            viewport.focused = Some(self.has_focus);
-        }
-        raw_input
+        Ok(has_events)
     }
 
     fn frame(
         &mut self,
         raw_input: RawInput,
         surface: &mut Surface,
-        ui: impl FnMut(&mut Ui),
+        mut ui: impl FnMut(&mut Ui),
     ) -> io::Result<FrameTimes> {
         let mut times = FrameTimes::default();
         let started = Instant::now();
-        let mut output = self.ctx.run_ui(raw_input, ui);
+        let popups = self.popups.clone();
+        let mut output = popup::run_with(&popups, || {
+            self.ctx.run_ui(raw_input, |root| {
+                popups.borrow_mut().start_pass();
+                ui(root);
+            })
+        });
         times.run = started.elapsed();
 
-        for command in output.platform_output.commands.drain(..) {
+        let mut popups = popups.borrow_mut();
+        let mut textures = mem::take(&mut popups.textures);
+        textures.append(mem::take(&mut output.textures_delta));
+        self.painter.set_textures(&mut textures)?;
+        times.paint += started.elapsed();
+        popups.take_show_error()?;
+        popups.close_popups_not_shown_in_last_pass(&mut self.input)?;
+        self.repaint_at = output
+            .viewport_output
+            .values()
+            .map(|viewport| viewport.repaint_delay)
+            .min()
+            .and_then(|delay| Instant::now().checked_add(delay));
+
+        let mut presenter = Presenter {
+            is_progress_requested: take_progress_request(&self.ctx),
+            ctx: &self.ctx,
+            painter: &mut self.painter,
+            times,
+        };
+        presenter.present(self.surface_owner.as_mut(), None, output)?;
+        popups.present(&mut presenter)?;
+        let times = presenter.times;
+        self.painter.free_textures(&mut textures);
+        Ok(times)
+    }
+}
+
+pub(crate) struct Presenter<'a> {
+    ctx: &'a Context,
+    painter: &'a mut Painter,
+    is_progress_requested: bool,
+    times: FrameTimes,
+}
+
+impl Presenter<'_> {
+    pub(crate) fn present(
+        &mut self,
+        surface: &mut Surface,
+        popup_queue: Option<&mut VirtioQueue>,
+        output: FullOutput,
+    ) -> io::Result<()> {
+        for command in output.platform_output.commands {
             if let OutputCommand::CopyText(text) = command {
                 surface.set_clipboard(text)?;
             }
         }
-        let shape = take_cursor_shape(&self.ctx, output.platform_output.cursor_icon);
-        surface.set_cursor(shape)?;
-        let repaint_delay = output
-            .viewport_output
-            .get(&ViewportId::ROOT)
-            .map_or(Duration::MAX, |viewport| viewport.repaint_delay);
-        self.repaint_at = Instant::now().checked_add(repaint_delay);
+        surface.set_cursor(cursor_shape(
+            self.is_progress_requested,
+            output.platform_output.cursor_icon,
+        ))?;
 
         let started = Instant::now();
         let ppp = output.pixels_per_point;
-        let primitives = self.ctx.tessellate(mem::take(&mut output.shapes), ppp);
-        times.tessellate = started.elapsed();
+        let primitives = self.ctx.tessellate(output.shapes, ppp);
+        self.times.tessellate += started.elapsed();
 
         let started = Instant::now();
         let clear = self.ctx.global_style().visuals.panel_fill;
-        let fence = self
-            .painter
-            .paint(ppp, &primitives, &mut output.textures_delta, clear)?;
-        times.paint = started.elapsed();
+        let fence = match popup_queue {
+            Some(queue) => self
+                .painter
+                .draw_with_queue(queue, ppp, &primitives, clear)?,
+            None => self.painter.draw(ppp, &primitives, clear)?,
+        };
+        self.times.paint += started.elapsed();
 
         let started = Instant::now();
         surface.present(fence)?;
-        times.present = started.elapsed();
-        Ok(times)
+        self.times.present += started.elapsed();
+        Ok(())
     }
 }

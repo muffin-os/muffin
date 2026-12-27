@@ -20,7 +20,8 @@ enum Visibility {
 }
 
 /// `LayerApp` runs an egui context in one layer surface, for example the menu bar or
-/// the launcher. It works as [`App`](crate::App) does, with these differences:
+/// the launcher. It works as [`App`](crate::App) does, also with popups. It has these
+/// differences:
 ///
 /// - The surface is hidden until [`LayerApp::show`]. The app also runs its frames
 ///   while the surface is hidden.

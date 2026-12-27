@@ -56,9 +56,9 @@ impl LayerSurface {
     /// `LayerSurface::set_placement` asks for a new place. The compositor sends the
     /// new size and position with an event.
     pub fn set_placement(&mut self, placement: Placement) -> io::Result<()> {
-        let connection = self.surface.connection_mut();
+        let mut connection = self.surface.connection_mut();
         let request = LayerRequest::SetPlacement(SetPlacementRequest { placement });
-        match call_layer(connection, request)? {
+        match call_layer(&mut connection, request)? {
             LayerResponse::SetPlacement(SetPlacementResponse {}) => Ok(()),
             other => Err(unexpected(other)),
         }
@@ -67,7 +67,7 @@ impl LayerSurface {
     pub(crate) fn release_keyboard(&mut self) -> io::Result<()> {
         let mut connection = self.surface.connection_mut();
         let request = LayerRequest::ReleaseKeyboard(ReleaseKeyboardRequest {});
-        match call_layer(connection, request)? {
+        match call_layer(&mut connection, request)? {
             LayerResponse::ReleaseKeyboard(ReleaseKeyboardResponse {}) => Ok(()),
             other => Err(unexpected(other)),
         }

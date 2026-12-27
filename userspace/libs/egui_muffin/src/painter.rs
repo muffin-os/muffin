@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::io;
 use std::rc::Rc;
+use std::{io, mem};
 
 use egui::epaint::{ImageDelta, Primitive};
 use egui::{
@@ -89,8 +89,6 @@ pub struct Painter {
     textures: HashMap<TextureId, Texture>,
     /// The map holds one sampler for each magnification filter and wrap mode that egui uses.
     samplers: HashMap<(egui::TextureFilter, egui::TextureWrapMode), VirtioSampler>,
-    width: u32,
-    height: u32,
 }
 
 impl Painter {
@@ -121,16 +119,12 @@ impl Painter {
             indices,
             textures: HashMap::new(),
             samplers: HashMap::new(),
-            width: target.width(),
-            height: target.height(),
         })
     }
 
     /// The egui textures stay valid.
     pub fn set_target(&mut self, target: &VirtioTexture) -> io::Result<()> {
         self.queue = VirtioQueue::new(self.device.clone(), target).map_err(gfx_error)?;
-        self.width = target.width();
-        self.height = target.height();
         Ok(())
     }
 
@@ -145,20 +139,57 @@ impl Painter {
         textures: &mut TexturesDelta,
         clear: Color32,
     ) -> io::Result<u64> {
-        let clear = opaque_argb(clear);
+        self.set_textures(textures)?;
+        let fence = self.draw(pixels_per_point, primitives, clear)?;
+        self.free_textures(textures);
+        Ok(fence)
+    }
+
+    pub(crate) fn set_textures(&mut self, textures: &mut TexturesDelta) -> io::Result<()> {
         for (id, deltas) in textures.set.drain() {
             for delta in deltas {
                 self.set_texture(id, &delta)?;
             }
         }
+        Ok(())
+    }
+
+    pub(crate) fn free_textures(&mut self, textures: &mut TexturesDelta) {
+        // Each earlier submit is complete when it returns, so the drop can release the
+        // view and the texture of a released id immediately.
+        for id in textures.free.drain() {
+            self.textures.remove(&id);
+        }
+    }
+
+    pub(crate) fn draw_with_queue(
+        &mut self,
+        queue: &mut VirtioQueue,
+        pixels_per_point: f32,
+        primitives: &[ClippedPrimitive],
+        clear: Color32,
+    ) -> io::Result<u64> {
+        mem::swap(&mut self.queue, queue);
+        let fence = self.draw(pixels_per_point, primitives, clear);
+        mem::swap(&mut self.queue, queue);
+        fence
+    }
+
+    pub(crate) fn draw(
+        &mut self,
+        pixels_per_point: f32,
+        primitives: &[ClippedPrimitive],
+        clear: Color32,
+    ) -> io::Result<u64> {
+        let clear = opaque_argb(clear);
         let meshes = self.pack(primitives)?;
+        let (width, height) = (self.queue.width(), self.queue.height());
         let screen_points = [
-            self.width as f32 / pixels_per_point,
-            self.height as f32 / pixels_per_point,
+            width as f32 / pixels_per_point,
+            height as f32 / pixels_per_point,
             0.0,
             0.0,
         ];
-        let (width, height) = (self.width, self.height);
         let Self {
             queue,
             pipeline,
@@ -191,11 +222,6 @@ impl Painter {
                 Ok(())
             })
             .map_err(gfx_error)?;
-        // The submit is complete when it returns, so the drop can release
-        // the view and the texture of a released id immediately.
-        for id in textures.free.drain() {
-            self.textures.remove(&id);
-        }
         Ok(fence.id())
     }
 

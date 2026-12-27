@@ -101,7 +101,7 @@ impl Window {
             title: title.to_owned(),
             has_unsaved_changes,
         });
-        match call(self.surface.connection_mut(), request)? {
+        match call(&mut self.surface.connection_mut(), request)? {
             WindowResponse::SetTitle(SetTitleResponse {}) => {}
             other => return Err(unexpected(other)),
         }
@@ -117,7 +117,7 @@ impl Window {
         let request = WindowRequest::SetCommands(SetCommandsRequest {
             commands: commands.clone(),
         });
-        match call(self.surface.connection_mut(), request)? {
+        match call(&mut self.surface.connection_mut(), request)? {
             WindowResponse::SetCommands(SetCommandsResponse {}) => {}
             other => return Err(unexpected(other)),
         }

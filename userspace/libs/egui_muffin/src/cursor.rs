@@ -8,22 +8,21 @@ fn progress_request_id() -> Id {
     Id::unique("egui_muffin progress cursor")
 }
 
-/// `request_progress_cursor` gives the cursor the shape `progress` above the
-/// window of an [`App`](crate::App) for the current frame. It has priority over
-/// the cursor icon of egui. Call it in the UI code of each frame while the app
-/// does a command of the user.
+/// The cursor has the shape `progress` above all surfaces of the app for one frame, also when
+/// egui asks for a different cursor icon.
 pub fn request_progress_cursor(ctx: &Context) {
     ctx.data_mut(|data| data.insert_temp(progress_request_id(), true));
 }
 
-/// `take_cursor_shape` returns the shape for the frame that `ctx` just ran with
-/// the result `icon`.
 #[cfg(any(target_os = "muffin", test))]
-pub(crate) fn take_cursor_shape(ctx: &Context, icon: CursorIcon) -> CursorShape {
-    let is_progress = ctx
-        .data_mut(|data| data.remove_temp(progress_request_id()))
-        .unwrap_or(false);
-    if is_progress {
+pub(crate) fn take_progress_request(ctx: &Context) -> bool {
+    ctx.data_mut(|data| data.remove_temp(progress_request_id()))
+        .unwrap_or(false)
+}
+
+#[cfg(any(target_os = "muffin", test))]
+pub(crate) fn cursor_shape(is_progress_requested: bool, icon: CursorIcon) -> CursorShape {
+    if is_progress_requested {
         CursorShape::Progress
     } else {
         shape_of(icon)
@@ -75,10 +74,9 @@ mod tests {
     fn a_progress_request_counts_for_one_frame() {
         let ctx = Context::default();
         request_progress_cursor(&ctx);
-        assert_eq!(
-            take_cursor_shape(&ctx, CursorIcon::Text),
-            CursorShape::Progress
-        );
-        assert_eq!(take_cursor_shape(&ctx, CursorIcon::Text), CursorShape::Text);
+        assert!(take_progress_request(&ctx));
+        assert!(!take_progress_request(&ctx));
+        assert_eq!(cursor_shape(true, CursorIcon::Text), CursorShape::Progress);
+        assert_eq!(cursor_shape(false, CursorIcon::Text), CursorShape::Text);
     }
 }

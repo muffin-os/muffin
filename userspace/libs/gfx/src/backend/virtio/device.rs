@@ -550,6 +550,16 @@ impl VirtioQueue {
             surface,
         })
     }
+
+    #[must_use]
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    #[must_use]
+    pub fn height(&self) -> u32 {
+        self.height
+    }
 }
 
 impl Drop for VirtioQueue {

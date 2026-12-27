@@ -1,10 +1,13 @@
 //! This crate runs egui in a window or in a layer surface of the Muffin OS
-//! compositor.
+//! compositor, and in the popups on it.
 //!
 //! - [`Painter`] draws the egui meshes with virgl.
 //! - [`App`] runs the event loop of a window: it waits for an event or for the repaint
 //!   time that egui asks for, then runs, draws and shows one frame.
-//! - [`LayerApp`] runs the same event loop for a layer surface.
+//! - [`LayerApp`] runs the same event loop for a layer surface. [`wait_for_layers`] is for a
+//!   program with more than one layer surface.
+//! - [`ShellView`] shows the windows and the workspaces to the UI code of a layer surface,
+//!   and [`ShellClient`] sends the commands for them.
 //!
 //! ```ignore
 //! let mut app = egui_muffin::App::open(640, 480)?;
@@ -30,7 +33,15 @@ mod mesh;
 #[cfg(target_os = "muffin")]
 mod painter;
 #[cfg(target_os = "muffin")]
+mod popup;
+#[cfg(any(target_os = "muffin", test))]
+mod shell_view;
+#[cfg(target_os = "muffin")]
 mod surface;
+#[cfg(any(target_os = "muffin", test))]
+mod type_ahead;
+#[cfg(target_os = "muffin")]
+mod viewport;
 #[cfg(target_os = "muffin")]
 mod window;
 

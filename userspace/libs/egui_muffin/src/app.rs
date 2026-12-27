@@ -12,9 +12,8 @@ use egui::{Context, Ui};
 use crate::frame_loop::FrameLoop;
 use crate::{FrameTimes, Window, WindowOptions, WindowRect, screen_size};
 
-/// `App` runs an egui context in one compositor window. The cursor above the
-/// window has the shape that agrees with the cursor icon of egui. The UI code
-/// asks for the shape `progress` with [`crate::request_progress_cursor`].
+/// `App` runs an egui context in one compositor window. The cursor above the window follows the
+/// cursor icon of egui. The UI code shows a menu or a tooltip with [`Popup`](crate::Popup).
 pub struct App {
     frames: FrameLoop<Window>,
     is_close_requested: bool,

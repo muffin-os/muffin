@@ -1,6 +1,4 @@
-//! This module holds a surface of the compositor that the GPU draws. It is the
-//! common part of a window and a layer surface.
-
+use std::cell::{RefCell, RefMut};
 use std::os::unix::io::AsRawFd;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -9,6 +7,9 @@ use std::{fmt, io};
 use compositor_protocol::layer::{
     ActivateEvent, ActivateRoleRequest, ActivateRoleResponse, LayerRequest, LayerResponse,
     LayerRole,
+};
+use compositor_protocol::popup::{
+    GetSurfaceIdRequest, GetSurfaceIdResponse, PopupRequest, PopupResponse, SurfaceId,
 };
 use compositor_protocol::seat::{
     CursorShape, GetClipboardRequest, GetClipboardResponse, MAX_CLIPBOARD_BYTES, SeatRequest,
@@ -29,7 +30,8 @@ use crate::input::WindowRect;
 
 /// `Surface` is the common part of a window, a layer surface, and a popup.
 pub struct Surface {
-    connection: Connection,
+    // A popup asks on the connection of its parent for the id of the parent.
+    connection: Rc<RefCell<Connection>>,
     device: Rc<VirtioDevice>,
     texture: VirtioTexture,
     screen_origin: (u32, u32),
@@ -39,9 +41,17 @@ pub struct Surface {
 impl Surface {
     pub(crate) fn new(connection: Connection) -> io::Result<Self> {
         let device = VirtioDevice::open_render().map_err(gfx_error)?;
+        Self::with_device(connection, device)
+    }
+
+    pub(crate) fn with_device(
+        mut connection: Connection,
+        device: Rc<VirtioDevice>,
+    ) -> io::Result<Self> {
+        let ScreenRect { x, y, .. } = connection.next_configure()?.content;
         let texture = new_buffer(&mut connection, &device)?;
         Ok(Self {
-            connection,
+            connection: Rc::new(RefCell::new(connection)),
             device,
             texture,
             screen_origin: (x, y),
@@ -49,8 +59,12 @@ impl Surface {
         })
     }
 
-    pub(crate) fn connection_mut(&mut self) -> &mut Connection {
-        &mut self.connection
+    pub(crate) fn connection_mut(&self) -> RefMut<'_, Connection> {
+        self.connection.borrow_mut()
+    }
+
+    pub(crate) fn connection(&self) -> &Rc<RefCell<Connection>> {
+        &self.connection
     }
 
     pub fn rect(&self) -> WindowRect {
@@ -68,7 +82,7 @@ impl Surface {
             return Ok(());
         }
         let request = SeatRequest::SetCursor(SetCursorRequest { shape });
-        match call_seat(&mut self.connection, request)? {
+        match call_seat(&mut self.connection_mut(), request)? {
             SeatResponse::SetCursor(SetCursorResponse {}) => {}
             other => return Err(unexpected(other)),
         }
@@ -86,7 +100,7 @@ impl Surface {
             return Ok(());
         }
         let request = SeatRequest::SetClipboard(SetClipboardRequest { text });
-        match call_seat(&mut self.connection, request)? {
+        match call_seat(&mut self.connection_mut(), request)? {
             SeatResponse::SetClipboard(SetClipboardResponse {}) => Ok(()),
             other => Err(unexpected(other)),
         }
@@ -94,7 +108,7 @@ impl Surface {
 
     pub fn clipboard(&mut self) -> io::Result<String> {
         let request = SeatRequest::GetClipboard(GetClipboardRequest {});
-        match call_seat(&mut self.connection, request)? {
+        match call_seat(&mut self.connection_mut(), request)? {
             SeatResponse::GetClipboard(GetClipboardResponse { text }) => Ok(text),
             other => Err(unexpected(other)),
         }
@@ -106,7 +120,8 @@ impl Surface {
         if self.rect() == WindowRect::from(event) {
             return Ok(false);
         }
-        self.texture = new_buffer(&mut self.connection, &self.device)?;
+        let texture = new_buffer(&mut self.connection_mut(), &self.device)?;
+        self.texture = texture;
         Ok(true)
     }
 
@@ -131,12 +146,12 @@ impl Surface {
             width: self.texture.width(),
             height: self.texture.height(),
         };
-        match call(&mut self.connection, WindowRequest::Damage(damage))? {
+        match call(&mut self.connection_mut(), WindowRequest::Damage(damage))? {
             WindowResponse::Damage(DamageResponse {}) => {}
             other => return Err(unexpected(other)),
         }
         match call(
-            &mut self.connection,
+            &mut self.connection_mut(),
             WindowRequest::Finish(FinishRequest { fence }),
         )? {
             WindowResponse::Finish(FinishResponse {}) => Ok(()),
@@ -149,9 +164,10 @@ impl Surface {
         out: &mut Vec<Event>,
     ) -> io::Result<()> {
         loop {
-            let event = match self.connection.take_early_event() {
+            let queued_event = self.connection_mut().take_queued_event();
+            let event = match queued_event {
                 Some(event) => event,
-                None if self.has_event_before(deadline)? => self.connection.next_event()?,
+                None if wait_readable([&*self], deadline)? => self.connection_mut().next_event()?,
                 None => return Ok(()),
             };
             if let Event::Window(WindowEvent::Ping(PingEvent { serial })) = event {
@@ -164,7 +180,7 @@ impl Surface {
 
     pub fn activate_role(&mut self, role: LayerRole, activation: ActivateEvent) -> io::Result<()> {
         let request = LayerRequest::ActivateRole(ActivateRoleRequest { role, activation });
-        match call_layer(&mut self.connection, request)? {
+        match call_layer(&mut self.connection_mut(), request)? {
             LayerResponse::ActivateRole(ActivateRoleResponse {}) => Ok(()),
             other => Err(unexpected(other)),
         }
@@ -172,27 +188,37 @@ impl Surface {
 
     fn pong(&mut self, serial: u32) -> io::Result<()> {
         let request = WindowRequest::Pong(PongRequest { serial });
-        match call(&mut self.connection, request)? {
+        match call(&mut self.connection_mut(), request)? {
             WindowResponse::Pong(PongResponse {}) => Ok(()),
             other => Err(unexpected(other)),
         }
     }
+}
 
-    /// This function also returns `true` when the compositor closed the
-    /// connection. The next read then gives the error.
-    fn has_event_before(&self, deadline: Option<Instant>) -> io::Result<bool> {
-        let mut fds = [PollFd::new(
-            self.connection.stream().as_raw_fd(),
-            PollEvents::IN,
-        )];
-        loop {
-            let timeout =
-                deadline.map(|at| round_up_to_millis(at.saturating_duration_since(Instant::now())));
-            match muffin_sys::poll(&mut fds, timeout) {
-                Ok(ready) => return Ok(ready != 0),
-                Err(EINTR) => {}
-                Err(e) => return Err(io::Error::other(format!("poll {e:?}"))),
-            }
+/// `wait_readable` waits until the compositor sent an event to one of `surfaces`. It
+/// returns `false` when no event arrives before `deadline`. It does not see the events
+/// that arrived during a request.
+///
+/// This function also returns `true` when the compositor closed a connection. The
+/// next read then gives the error.
+pub(crate) fn wait_readable<'a>(
+    surfaces: impl IntoIterator<Item = &'a Surface>,
+    deadline: Option<Instant>,
+) -> io::Result<bool> {
+    let mut fds: Vec<PollFd> = surfaces
+        .into_iter()
+        .map(|surface| {
+            let fd = surface.connection.borrow().stream().as_raw_fd();
+            PollFd::new(fd, PollEvents::IN)
+        })
+        .collect();
+    loop {
+        let timeout =
+            deadline.map(|at| round_up_to_millis(at.saturating_duration_since(Instant::now())));
+        match muffin_sys::poll(&mut fds, timeout) {
+            Ok(ready) => return Ok(ready != 0),
+            Err(EINTR) => {}
+            Err(e) => return Err(io::Error::other(format!("poll {e:?}"))),
         }
     }
 }
@@ -223,6 +249,22 @@ pub(crate) fn call_layer(
     request: LayerRequest,
 ) -> io::Result<LayerResponse> {
     connection.call(&Request::Layer(request))?.try_into()
+}
+
+pub(crate) fn call_popup(
+    connection: &mut Connection,
+    request: PopupRequest,
+) -> io::Result<PopupResponse> {
+    connection.call(&Request::Popup(request))?.try_into()
+}
+
+/// `surface_id` returns the name that a popup gives as its parent.
+pub(crate) fn surface_id(connection: &mut Connection) -> io::Result<SurfaceId> {
+    let request = PopupRequest::GetSurfaceId(GetSurfaceIdRequest {});
+    match call_popup(connection, request)? {
+        PopupResponse::GetSurfaceId(GetSurfaceIdResponse { id }) => Ok(id),
+        other => Err(unexpected(other)),
+    }
 }
 
 pub(crate) fn unexpected(response: impl fmt::Debug) -> io::Error {
