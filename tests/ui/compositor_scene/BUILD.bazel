@@ -1,0 +1,73 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+# The clients and the test get the colors of the windows from this library.
+rust_library(
+    name = "colors",
+    srcs = ["colors.rs"],
+    crate_name = "scene_colors",
+    edition = "2024",
+    deps = ["//userspace/libs/theme"],
+)
+
+rust_library(
+    name = "client",
+    srcs = ["client.rs"],
+    crate_name = "raw_client",
+    edition = "2024",
+    target_compatible_with = ["@platforms//os:none"],
+    deps = [
+        ":colors",
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/gfx",
+        "//userspace/libs/sys",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+    ],
+)
+
+[
+    rust_binary(
+        name = name,
+        srcs = [name + ".rs"],
+        edition = "2024",
+        platform = "//platforms:x86_64-unknown-muffin",
+        deps = [
+            ":client",
+            ":colors",
+            "//tests/support/guest",
+        ],
+    )
+    for name in [
+        "lower",
+        "upper",
+    ]
+]
+
+# `scene-lower` starts `scene-upper`, so only `scene-lower` is a service.
+ui_test(
+    name = "compositor_scene",
+    files = {
+        "bin/scene-lower": ":lower",
+        "bin/scene-upper": ":upper",
+    },
+    services = ["scene-lower"],
+    deps = [
+        ":colors",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+rust_binary(
+    name = "composition_probe",
+    srcs = ["composition_probe.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":colors",
+        "//userspace/compositor:scene",
+        "//userspace/libs/theme",
+    ],
+)
