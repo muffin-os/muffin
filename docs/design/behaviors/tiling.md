@@ -69,8 +69,8 @@ The gap shows the [desktop](../components/desktop.md).
 
 ## Settings
 
-The layout is a setting. A second layout is available. It has one large window and a column of small windows.
-The gap, the border width, and the smallest size are [tokens](../theme/tokens.md) or settings.
+The layout is a setting of the user. A second layout is available. It has one large window and a column of small windows.
+A theme sets the gap (`gap.window`) and the border width (`line.window`). See [tokens](../theme/tokens.md).
 
 ## Related pages
 
