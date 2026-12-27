@@ -44,6 +44,7 @@ The system gives the window its size, and the size changes frequently. An applic
 | 480 px to 959 px | It shows all areas. A table hides its least important columns. |
 | Less than 480 px | It hides the sidebar. A button in the toolbar shows the sidebar in the place of the content. Toolbar buttons show icons only. |
 
+In a window without a toolbar, the item `Sidebar` in the `Window` menu shows the sidebar.
 Menu titles that do not fit go behind the `more` icon.
 
 A window has no smallest size, and an application gets no promise about the size of its window.
