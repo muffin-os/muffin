@@ -1236,16 +1236,26 @@ impl<'a> Area<'a> {
         )
     }
 
-    /// The positions of the rows that are in `view`.
+    fn place_to_show(&self, current_position: Option<usize>) -> Rect {
+        let ring = current_position.map_or_else(
+            || self.uncovered_body.with_min_y(self.body_top()),
+            |position| self.row(position),
+        );
+        // The header row covers the top of the view.
+        ring.with_min_y(ring.top() - self.header_height())
+    }
+
     fn visible_positions(&self, view: Rect, row_count: usize) -> Range<usize> {
         if !view.is_positive() {
             return 0..0;
         }
-        let position_at = |y: f32| (y - self.rows_top) / self.row_height;
-        // The conversion makes a negative number zero.
-        let start = position_at(view.top()).floor() as usize;
-        let end = position_at(view.bottom()).ceil() as usize;
-        start.min(row_count)..end.min(row_count)
+        let position_at = |y: f32| ((y - self.body_top()) / self.row_height).max(0.0);
+        // The places of the rows have rounding errors. Without this tolerance, a row that is
+        // beside the view can count as visible.
+        let tolerance = self.scale.half_pixel();
+        let begin = position_at(view.top() + tolerance).floor() as usize;
+        let end = position_at(view.bottom() - tolerance).ceil() as usize;
+        begin.min(row_count)..end.min(row_count)
     }
 }
 
@@ -1510,7 +1520,7 @@ mod tests {
 
     use egui::epaint::ClippedShape;
     use egui::{Color32, MouseWheelUnit, RawInput, ScrollArea, Shape, UiBuilder};
-    use muffin_settings::Scale;
+    use muffin_settings::{Choice, Scale};
 
     use super::*;
     use crate::controls::scrollbar::ScrollView;
@@ -2941,6 +2951,61 @@ mod tests {
                 .visible_keys()
                 .is_sorted_by(|above, below| above > below)
         );
+    }
+
+    #[test]
+    fn given_each_scale_and_row_height_when_view_is_five_rows_high_then_five_visible_rows() {
+        let list_id = Id::unique("list");
+        let rows: Vec<_> = (0..28)
+            .map(|key| Row::new(key, format!("Note {key}")))
+            .map(|row| match row.key {
+                4 => row.disabled(DISABLED_REASON),
+                _ => row,
+            })
+            .collect();
+        for &scale in Scale::ALL {
+            for height in 24u8..=40 {
+                for space_above in [0.0, 13.0] {
+                    let case = format!("{scale:?}, {height}, {space_above}");
+                    let factor = scale.factor();
+                    let mut appearance = appearance_with(&format!("size.row: {height}"));
+                    appearance.settings.scale = scale;
+                    let view_height = 5.0 * appearance.length(Length::SizeRow);
+                    let ctx = context(appearance);
+                    let show = |list: &mut ListState<usize>, events| {
+                        let input = RawInput {
+                            events,
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW * factor)),
+                            ..window_input()
+                        };
+                        ctx.run_ui(input, |ui| {
+                            ui.allocate_space(vec2(50.0, space_above));
+                            let view = ScrollView::vertical("rows")
+                                .max_height(view_height)
+                                .part_of(list_id);
+                            view.show(ui, |ui| List::new(list_id, &rows, EMPTY).show(ui, list));
+                        })
+                        .drop_without_applying_deltas();
+                        let visible_rows = list.visible_rows().iter();
+                        visible_rows.map(|(key, _)| *key).collect::<Vec<_>>()
+                    };
+
+                    let mut list = ListState::new();
+                    show(&mut list, vec![]);
+                    assert_eq!(show(&mut list, vec![]), [0, 1, 2, 3, 4], "{case}");
+                    let position = list.visible_rows()[4].1.center() * factor;
+                    let press = button(position, Modifiers::NONE, true);
+                    show(&mut list, vec![Event::PointerMoved(position), press]);
+                    let current = list.current.as_ref().map(|current| current.key);
+                    let nearest_visible = 3;
+                    assert_eq!(current, Some(nearest_visible), "{case}");
+
+                    list.select(27);
+                    show(&mut list, vec![]);
+                    assert_eq!(show(&mut list, vec![]), [23, 24, 25, 26, 27], "{case}");
+                }
+            }
+        }
     }
 
     #[test]
