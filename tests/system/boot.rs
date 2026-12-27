@@ -22,6 +22,15 @@ fn parsed_service_count(line: &str) -> Option<usize> {
     rest.split_once(' ')?.0.parse().ok()
 }
 
+// `Command::spawn` does not report a failed exec on muffin, so a service with an absent program
+// also gets a `spawned` line. Only the exit status 127 of the child shows the failed exec.
+fn service_with_failed_exec(line: &str) -> Option<&str> {
+    let (_, rest) = line.split_once("services: ")?;
+    let (process, status) = rest.split_once(SERVICE_EXITED)?;
+    let (name, _) = process.rsplit_once(" pid=")?;
+    (status == "127").then_some(name)
+}
+
 #[test]
 fn the_main_disk_boots_into_the_session() {
     let (width, height) = DEFAULT_SCREEN_SIZE;
@@ -38,6 +47,12 @@ fn the_main_disk_boots_into_the_session() {
         .run_until_poweroff_observing(|line| {
             if line.contains("FAIL") {
                 return Err(format!("a line contains FAIL: {line:?}"));
+            }
+            if let Some(name) = service_with_failed_exec(line) {
+                return Err(format!(
+                    "the service {name:?} cannot execute its program, probably because \
+                     the program is absent from the main disk: {line:?}"
+                ));
             }
             if let Some(count) = parsed_service_count(line) {
                 parsed_services = Some(count);
