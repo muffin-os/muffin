@@ -56,8 +56,9 @@ jobs:
         run: |
           sudo apt update
           sudo apt install -y qemu-system-x86
+      # The runner has no DRM render node, so QEMU cannot start a virgl GPU.
       - name: Test
-        run: bazel test -c ${{ matrix.compilation_mode }} //...
+        run: bazel test -c ${{ matrix.compilation_mode }} --test_tag_filters=-requires-gpu //...
       - name: Upload test logs
         if: failure()
         uses: actions/upload-artifact@v7

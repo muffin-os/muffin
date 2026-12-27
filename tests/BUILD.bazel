@@ -499,6 +499,18 @@ ext2_image(
 # reserve the real footprint, which limits the host to six guests at once. The
 # timeout must stay above the harness's own 180s deadline plus its 2s grace,
 # otherwise Bazel kills the run before the harness can dump its transcript.
+
+# These tests give the guest a virgl GPU, which needs a DRM render node on the
+# host. The `requires-gpu` tag lets a host without one, such as the CI runner,
+# skip them.
+_VIRGL_GPU_TESTS = [
+    "compositor",
+    "egui_demo",
+    "gfx_egui_probe",
+    "gpu_nodes",
+    "shell",
+]
+
 [
     rust_test(
         name = name,
@@ -525,7 +537,7 @@ ext2_image(
             "no-sandbox",
             "resources:cpu:4",
             "resources:memory:4096",
-        ],
+        ] + (["requires-gpu"] if name in _VIRGL_GPU_TESTS else []),
         timeout = "moderate",
         deps = ["//tests/support"],
     )

@@ -12,6 +12,9 @@ def _qemu_ui_test(name, iso, disk, srcs, deps, rustc_env):
     # guests at the same time, and the slowest one misses its deadline. The sandbox
     # hides `/dev/kvm` and the QEMU of the host. The timeout is longer than the
     # deadline of the harness, so that the harness can print the serial lines.
+    #
+    # The virgl GPU of the guest needs a DRM render node on the host. The
+    # `requires-gpu` tag lets a host without one, such as the CI runner, skip the test.
     rust_test(
         name = name,
         srcs = srcs or [name + ".rs"],
@@ -35,6 +38,7 @@ def _qemu_ui_test(name, iso, disk, srcs, deps, rustc_env):
         size = "large",
         tags = [
             "no-sandbox",
+            "requires-gpu",
             "resources:cpu:4",
             "resources:memory:4096",
         ],
