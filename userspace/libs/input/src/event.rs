@@ -3,9 +3,11 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// A keyboard key, identified by its Linux evdev code. Every `u16` is a
 /// valid code, also a code that has no constant here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct KeyCode(pub u16);
 
 impl KeyCode {
@@ -19,13 +21,32 @@ impl KeyCode {
     pub const LEFT_ALT: Self = Self(56);
     pub const SPACE: Self = Self(57);
     pub const CAPS_LOCK: Self = Self(58);
+    pub const F1: Self = Self(59);
+    pub const F2: Self = Self(60);
+    pub const F3: Self = Self(61);
+    pub const F4: Self = Self(62);
+    pub const F5: Self = Self(63);
+    pub const F6: Self = Self(64);
+    pub const F7: Self = Self(65);
+    pub const F8: Self = Self(66);
+    pub const F9: Self = Self(67);
+    pub const F10: Self = Self(68);
+    pub const F11: Self = Self(87);
+    pub const F12: Self = Self(88);
     pub const RIGHT_CTRL: Self = Self(97);
     pub const RIGHT_ALT: Self = Self(100);
+    pub const HOME: Self = Self(102);
     pub const UP: Self = Self(103);
+    pub const PAGE_UP: Self = Self(104);
     pub const LEFT: Self = Self(105);
     pub const RIGHT: Self = Self(106);
+    pub const END: Self = Self(107);
     pub const DOWN: Self = Self(108);
+    pub const PAGE_DOWN: Self = Self(109);
+    pub const INSERT: Self = Self(110);
     pub const DELETE: Self = Self(111);
+    pub const LEFT_SUPER: Self = Self(125);
+    pub const RIGHT_SUPER: Self = Self(126);
 
     /// This function returns `true` for the left and right Shift, Ctrl and Alt keys.
     #[must_use]
@@ -43,7 +64,7 @@ impl KeyCode {
 }
 
 /// The change that a key event reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyState {
     Pressed,
     Released,
@@ -52,7 +73,7 @@ pub enum KeyState {
 }
 
 /// A mouse button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MouseButton {
     Left,
     Right,
@@ -60,7 +81,7 @@ pub enum MouseButton {
 }
 
 /// The change that a mouse button event reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ButtonState {
     Pressed,
     Released,

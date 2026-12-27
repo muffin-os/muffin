@@ -9,6 +9,7 @@ rust_library(
     edition = "2024",
     deps = [
         "//kernel/abi",
+        "@user_crates//serde",
     ] + select({
         # `muffin_sys` builds only for the muffin platform. The host test
         # compiles the crate without the device reader.

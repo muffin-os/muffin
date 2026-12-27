@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{Event, KeyCode, KeyState};
 
 /// The character that [`Keyboard::apply`] gives for the Enter key.
@@ -7,8 +9,18 @@ pub const BACKSPACE: char = '\u{8}';
 /// The character that [`Keyboard::apply`] gives for the Tab key.
 pub const TAB: char = '\t';
 
-/// `Keyboard` holds the state of a keyboard with the US layout. It tracks the Shift, Ctrl and
-/// Alt keys and Caps Lock, and turns key presses into characters.
+/// Super is absent, because only the system uses that key.
+/// [`Keyboard::is_super_down`] gives its state.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Modifiers {
+    pub is_shift_down: bool,
+    pub is_ctrl_down: bool,
+    pub is_alt_down: bool,
+    pub is_caps_lock_on: bool,
+}
+
+/// `Keyboard` holds the state of a keyboard with the US layout. It tracks the Shift, Ctrl,
+/// Alt and Super keys and Caps Lock, and turns key presses into characters.
 #[derive(Debug, Default, Clone)]
 pub struct Keyboard {
     is_left_shift_down: bool,
@@ -17,6 +29,8 @@ pub struct Keyboard {
     is_right_ctrl_down: bool,
     is_left_alt_down: bool,
     is_right_alt_down: bool,
+    is_left_super_down: bool,
+    is_right_super_down: bool,
     is_caps_lock_on: bool,
 }
 
@@ -49,6 +63,8 @@ impl Keyboard {
             KeyCode::RIGHT_CTRL => self.is_right_ctrl_down = is_down,
             KeyCode::LEFT_ALT => self.is_left_alt_down = is_down,
             KeyCode::RIGHT_ALT => self.is_right_alt_down = is_down,
+            KeyCode::LEFT_SUPER => self.is_left_super_down = is_down,
+            KeyCode::RIGHT_SUPER => self.is_right_super_down = is_down,
             KeyCode::CAPS_LOCK if state == KeyState::Pressed => {
                 self.is_caps_lock_on = !self.is_caps_lock_on;
             }
@@ -70,8 +86,21 @@ impl Keyboard {
         self.is_left_alt_down || self.is_right_alt_down
     }
 
+    pub fn is_super_down(&self) -> bool {
+        self.is_left_super_down || self.is_right_super_down
+    }
+
     pub fn is_caps_lock_on(&self) -> bool {
         self.is_caps_lock_on
+    }
+
+    pub fn modifiers(&self) -> Modifiers {
+        Modifiers {
+            is_shift_down: self.is_shift_down(),
+            is_ctrl_down: self.is_ctrl_down(),
+            is_alt_down: self.is_alt_down(),
+            is_caps_lock_on: self.is_caps_lock_on,
+        }
     }
 
     fn char_of(&self, code: KeyCode) -> Option<char> {
@@ -193,5 +222,17 @@ mod tests {
         keyboard.apply(key(KeyCode::LEFT_CTRL, KeyState::Released));
         keyboard.apply(key(KeyCode::RIGHT_ALT, KeyState::Released));
         assert!(!keyboard.is_ctrl_down() && !keyboard.is_alt_down());
+    }
+
+    #[test]
+    fn super_stays_down_until_both_keys_are_up() {
+        let mut keyboard = Keyboard::new();
+        assert_eq!(press(&mut keyboard, KeyCode::LEFT_SUPER), None);
+        assert_eq!(press(&mut keyboard, KeyCode::RIGHT_SUPER), None);
+
+        keyboard.apply(key(KeyCode::LEFT_SUPER, KeyState::Released));
+        assert!(keyboard.is_super_down());
+        keyboard.apply(key(KeyCode::RIGHT_SUPER, KeyState::Released));
+        assert!(!keyboard.is_super_down());
     }
 }
