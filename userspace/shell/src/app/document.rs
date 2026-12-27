@@ -41,13 +41,88 @@ pub struct Position {
     pub column: usize,
 }
 
-/// The selected text is between the two positions, in each order. It is empty after a
-/// press without `Shift` that did not move.
 #[derive(Debug, Clone, Copy)]
-struct Selection {
-    anchor: Position,
-    /// The end that moves.
-    head: Position,
+enum Selection {
+    // The screen does not show this position. The user expects that the selection keys start at
+    // the caret, which the screen shows.
+    MouseAnchor(Position),
+    Text { anchor: Position, head: Position },
+}
+
+impl Selection {
+    fn from_mouse(anchor: Position, head: Position) -> Self {
+        if anchor == head {
+            Self::MouseAnchor(anchor)
+        } else {
+            Self::Text { anchor, head }
+        }
+    }
+
+    const fn anchor(self) -> Position {
+        match self {
+            Self::MouseAnchor(anchor) | Self::Text { anchor, .. } => anchor,
+        }
+    }
+
+    const fn head(self) -> Position {
+        match self {
+            Self::MouseAnchor(head) | Self::Text { head, .. } => head,
+        }
+    }
+
+    fn has_end_in(self, line: LineId) -> bool {
+        self.anchor().line == line || self.head().line == line
+    }
+
+    fn without_text_before(self, start: Position) -> Self {
+        match self {
+            Self::MouseAnchor(anchor) => Self::MouseAnchor(anchor.max(start)),
+            // The user can still hold the button after all selected text is gone. The drag then
+            // continues from the oldest line.
+            Self::Text { anchor, head } if anchor.max(head) <= start => Self::MouseAnchor(start),
+            Self::Text { anchor, head } => Self::Text {
+                anchor: anchor.max(start),
+                head: head.max(start),
+            },
+        }
+    }
+}
+
+pub struct LineSelection {
+    pub columns: Range<usize>,
+    pub includes_line_break: bool,
+}
+
+impl LineSelection {
+    pub fn of_line(id: LineId, line: &Line, selected: &Range<Position>) -> Option<Self> {
+        let Range { start, end } = selected;
+        if !(start.line..=end.line).contains(&id) {
+            return None;
+        }
+        let includes_line_break = id < end.line;
+        let begin_column = if id == start.line { start.column } else { 0 };
+        let end_column = if includes_line_break {
+            line.char_count()
+        } else {
+            end.column
+        };
+        Some(Self {
+            columns: begin_column..end_column,
+            includes_line_break,
+        })
+    }
+
+    fn selected_chars(self, line: &Line) -> impl Iterator<Item = char> {
+        let Self {
+            columns,
+            includes_line_break,
+        } = self;
+        let line_break = includes_line_break.then_some('\n');
+        line.chars()
+            .skip(columns.start)
+            .take(columns.len())
+            .chain(line_break)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,67 +180,13 @@ impl Document {
         &self.command_line
     }
 
-    /// The caret is always in the command line.
-    pub fn caret(&self) -> Position {
-        Position {
-            line: LineId::Command,
-            column: self.prompt_char_count() + self.caret_in_text,
-        }
-    }
-
-    /// The limits of the selected text, if it is not empty.
-    pub fn selected_range(&self) -> Option<Range<Position>> {
-        let Selection { anchor, head } = self.selection?;
-        (anchor != head).then(|| anchor.min(head)..anchor.max(head))
-    }
-
-    /// The selected text, with a line break between two lines.
-    pub fn selected_text(&self) -> Option<String> {
-        let range = self.selected_range()?;
-        let mut text = String::new();
-        for (id, line) in self.lines() {
-            let Some(columns) = selected_columns(&range, id, line) else {
-                continue;
-            };
-            if id != range.start.line {
-                text.push('\n');
+    pub fn line(&self, id: LineId) -> Option<&Line> {
+        match id {
+            LineId::Output(number) => {
+                let index = number.checked_sub(self.first_output_number)?;
+                self.output.get(usize::try_from(index).ok()?)
             }
-            text.extend(line.chars().skip(columns.start).take(columns.len()));
-        }
-        Some(text)
-    }
-
-    /// Tells if the selected text is a part of the command line that the user typed.
-    pub fn can_cut(&self) -> bool {
-        self.selected_input().is_some()
-    }
-
-    pub fn push_output(&mut self, line: Line) {
-        if self.output.len() == MAX_OUTPUT_LINES {
-            self.output.pop_front();
-            self.first += 1;
-            let first = Position {
-                line: LineId::Output(self.first),
-                column: 0,
-            };
-            if let Some(selection) = &mut self.selection {
-                selection.anchor = selection.anchor.max(first);
-                selection.head = selection.head.max(first);
-            }
-        }
-        self.output.push_back(line);
-    }
-
-    pub fn clear_output(&mut self) {
-        self.first += self.output.len() as u64;
-        self.output.clear();
-        self.selection = None;
-    }
-
-    pub fn set_prompt(&mut self, prompt: String) {
-        if self.command_line.prompt != prompt {
-            self.command_line.prompt = prompt;
-            self.drop_selection_in_command_line();
+            LineId::Command => Some(&self.command_line),
         }
     }
 
@@ -310,14 +331,14 @@ impl Document {
     pub fn selection_head_or_caret(&self) -> Position {
         match self.selection {
             Some(Selection::Text { head, .. }) => head,
-            Some(Selection::Press(_)) | None => self.caret(),
+            Some(Selection::MouseAnchor(_)) | None => self.caret(),
         }
     }
 
     pub fn extend_selection_to(&mut self, head: Position) {
         let anchor = match self.selection {
             Some(Selection::Text { anchor, .. }) => anchor,
-            Some(Selection::Press(_)) | None => self.caret(),
+            Some(Selection::MouseAnchor(_)) | None => self.caret(),
         };
         self.select(Selection::Text { anchor, head });
     }
@@ -330,50 +351,80 @@ impl Document {
     }
 
     pub fn select_all(&mut self) {
-        self.selection = Some(Selection {
+        self.selection = Some(Selection::Text {
             anchor: self.start(),
             head: self.end(),
         });
     }
 
-    /// The user pressed the mouse button at `position`. If `is_extending`, the selection
-    /// goes from its old start, or from the caret, to this place.
-    pub fn press(&mut self, position: Position, is_extending: bool) {
-        if is_extending {
-            self.extend_selection_to(position);
-        } else {
-            self.select(position, position);
-        }
+    pub fn press(&mut self, position: Position) {
+        self.select_with_mouse(position, position);
+    }
+
+    pub fn press_with_shift(&mut self, position: Position) {
+        let anchor = self
+            .selection
+            .map_or_else(|| self.caret(), Selection::anchor);
+        self.select_with_mouse(anchor, position);
     }
 
     pub fn drag(&mut self, position: Position) {
-        let anchor = self
-            .selection
-            .map_or(position, |selection| selection.anchor);
-        self.select(anchor, position);
+        let anchor = self.selection.map_or(position, Selection::anchor);
+        self.select_with_mouse(anchor, position);
     }
 
-    /// Selects the columns of [`Self::word_at`].
-    pub fn select_word(&mut self, position: Position) {
-        let columns = self.word_at(position);
-        self.select_columns(position.line, columns);
+    pub fn select_word_at(&mut self, position: Position) {
+        let word = self.word_at(position);
+        self.select_with_mouse(word.start, word.end);
     }
 
-    /// Selects the columns of [`Self::line_columns`].
-    pub fn select_line(&mut self, id: LineId) {
-        let columns = self.line_columns(id);
-        self.select_columns(id, columns);
+    pub fn select_line_at(&mut self, id: LineId) {
+        let line = self.selectable_line(id);
+        self.select_with_mouse(line.start, line.end);
+    }
+
+    pub fn select_word(&mut self) {
+        if let Some(word) = self.word_to_select() {
+            self.select_with_mouse(word.start, word.end);
+        }
+    }
+
+    pub fn select_line(&mut self) {
+        if let Some(line) = self.line_to_select() {
+            self.select_with_mouse(line.start, line.end);
+        }
+    }
+
+    pub fn word_to_select(&self) -> Option<Range<Position>> {
+        self.text_at_mouse_anchor_head_or_caret(|position| self.word_at(position))
+    }
+
+    pub fn line_to_select(&self) -> Option<Range<Position>> {
+        self.text_at_mouse_anchor_head_or_caret(|position| self.selectable_line(position.line))
+    }
+
+    fn text_at_mouse_anchor_head_or_caret(
+        &self,
+        text_at: impl Fn(Position) -> Range<Position>,
+    ) -> Option<Range<Position>> {
+        let mouse_anchor = match self.selection {
+            Some(Selection::MouseAnchor(anchor)) => Some(anchor),
+            Some(Selection::Text { .. }) | None => None,
+        };
+        mouse_anchor
+            .into_iter()
+            .chain([self.selection_head_or_caret()])
+            .map(text_at)
+            .find(|text| !text.is_empty())
     }
 
     /// All columns of the line `id`.
-    pub fn line_columns(&self, id: LineId) -> Range<usize> {
+    fn line_columns(&self, id: LineId) -> Range<usize> {
         0..self.line(id).map_or(0, Line::char_count)
     }
 
-    /// The columns of the text around `position` up to the next blanks. If `position` is
-    /// between two blanks, the range is empty.
-    pub fn word_at(&self, position: Position) -> Range<usize> {
-        let mut word = 0..0;
+    fn word_at(&self, position: Position) -> Range<Position> {
+        let mut columns = 0..0;
         let characters = self.line(position.line).into_iter().flat_map(Line::chars);
         for (index, character) in characters.enumerate() {
             if !character.is_whitespace() {
@@ -387,25 +438,16 @@ impl Document {
         position.line.positions(columns)
     }
 
-    fn select_columns(&mut self, line: LineId, columns: Range<usize>) {
-        let at = |column| Position { line, column };
-        self.select(at(columns.start), at(columns.end));
-    }
-
-    /// Selects the text between the two places. The caret goes to `head` if that is in the
-    /// command line.
-    fn select(&mut self, anchor: Position, head: Position) {
-        self.selection = Some(Selection { anchor, head });
-        if head.line == LineId::Command {
-            self.caret_in_text = head.column.saturating_sub(self.prompt_char_count());
-        }
-    }
-
-    pub fn line(&self, id: LineId) -> Option<&Line> {
-        match id {
-            LineId::Output(number) => {
-                let index = number.checked_sub(self.first)?;
-                self.output.get(usize::try_from(index).ok()?)
+    fn destination(&self, motion: Motion, from: Position) -> Option<Position> {
+        let line = self.line(from.line)?;
+        let prompt_char_count = self.command_line.prompt_char_count();
+        let column = match motion {
+            Motion::PreviousCharacter | Motion::PreviousWord if from.column == 0 => {
+                let (id, line) = self.lines().take_while(|(id, _)| *id < from.line).last()?;
+                return Some(Position {
+                    line: id,
+                    column: line.char_count(),
+                });
             }
             Motion::NextCharacter | Motion::NextWord if from.column == line.char_count() => {
                 let (id, _) = self.lines().find(|(id, _)| *id > from.line)?;
@@ -450,23 +492,11 @@ impl Document {
 
     fn selected_input(&self) -> Option<CharRange> {
         let Range { start, end } = self.selected_range()?;
-        let prompt = self.prompt_char_count();
-        let is_input = start.line == LineId::Command && start.column >= prompt;
-        is_input.then(|| start.column - prompt..end.column - prompt)
-    }
-
-    fn drop_selection_in_command_line(&mut self) {
-        self.selection.take_if(|Selection { anchor, head }| {
-            anchor.line == LineId::Command || head.line == LineId::Command
-        });
-    }
-
-    fn delete_selected_input(&mut self) -> bool {
-        let selected = self.selected_input();
-        if let Some(range) = selected.clone() {
-            self.delete_input(range);
-        }
-        selected.is_some()
+        let is_input =
+            start.line == LineId::Command && start.column >= self.command_line.prompt_char_count();
+        let begin = self.char_index_in_input(start.column);
+        let end = self.char_index_in_input(end.column);
+        is_input.then_some(begin..end)
     }
 
     fn delete_input(&mut self, range: CharRange) {

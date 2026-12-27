@@ -27,8 +27,8 @@ impl MenuCommand {
         Self::SelectWord,
         Self::SelectLine,
     ];
-    /// `SelectWord` and `SelectLine` act at the moving end of the selection. This menu opens
-    /// at the mouse pointer, where the user can expect them to act, so it does not have them.
+    // This menu opens at the mouse pointer. `SelectWord` and `SelectLine` do not act there, so
+    // in this menu they can select text that the user does not point at.
     pub const CONTEXT_MENU: [Self; 4] = [Self::Cut, Self::Copy, Self::Paste, Self::SelectAll];
     pub const WINDOW: [Self; 2] = [Self::GoToStart, Self::GoToEnd];
 

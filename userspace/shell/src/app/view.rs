@@ -344,8 +344,8 @@ impl View {
             let position = position();
             document.press(position, modifiers.shift);
         } else if response.triple_clicked_by(PointerButton::Primary) {
-            let line = position().line;
-            document.select_line(line);
+            let position = position_at(pointer);
+            document.select_line_at(position.line);
         } else if response.double_clicked_by(PointerButton::Primary) {
             let position = position_at(pointer);
             document.select_word_at(position);

@@ -825,6 +825,163 @@ fn given_mouse_when_clicked_many_times_then_word_and_line() {
     assert_eq!(window.copy_selection(), "one /bin/two three");
 }
 
+fn window_with_word_line_empty_line_and_input() -> Window {
+    let mut window = Window::new();
+    window.enter("echo one two three");
+    window.enter("echo");
+    window.type_text("ls");
+    window
+}
+
+#[test]
+fn given_click_in_the_output_when_selection_key_pressed_then_start_at_the_caret() {
+    let mut window = window_with_word_line_empty_line_and_input();
+    window.single_click(window.place_before("one two three", 5));
+
+    window.press_key("Shift+Left");
+
+    assert_eq!(window.copy_selection(), "s");
+}
+
+#[test]
+fn given_drag_back_to_its_start_when_selection_key_pressed_then_start_at_the_caret() {
+    let mut window = window_with_word_line_empty_line_and_input();
+    let start = window.place_before("one two three", 5);
+    window.move_to(start);
+    window.press(start);
+    window.move_to(window.place_before("one two three", 9));
+    assert!(!window.selection().is_empty());
+    window.move_to(start);
+    window.release(start);
+
+    window.press_key("Shift+Left");
+
+    assert_eq!(window.copy_selection(), "s");
+}
+
+#[test]
+fn given_double_click_on_an_empty_line_when_selection_key_pressed_then_start_at_the_caret() {
+    let mut window = window_with_word_line_empty_line_and_input();
+    let empty_line = window.place_before("/> echo", 0) + vec2(5.0, ROW_HEIGHT_POINTS);
+    window.single_click(empty_line);
+    window.click(empty_line);
+
+    window.press_key("Shift+Home");
+
+    assert_eq!(window.copy_selection(), "ls");
+}
+
+#[test]
+fn given_selected_lines_that_go_when_selection_key_pressed_then_start_at_the_caret() {
+    let mut window = window_with_word_line_empty_line_and_input();
+    window.drag(
+        window.place_before("one two three", 5),
+        window.place_before("one two three", 9),
+    );
+    assert_eq!(window.copy_selection(), "wo t");
+    for _ in 0..MAX_OUTPUT_LINES {
+        window.app.document.push_output(Line::output("new"));
+    }
+
+    window.press_key("Shift+Left");
+
+    assert_eq!(window.copy_selection(), "s");
+}
+
+#[test]
+fn given_press_in_the_output_when_shift_pressed_with_the_button_then_start_at_the_press() {
+    let mut window = Window::new();
+    window.enter("echo one two three");
+    window.type_text("ls");
+
+    window.single_click(window.place_before("one two three", 4));
+    window.single_click_with_shift(window.place_before("one two three", 7));
+    assert_eq!(window.copy_selection(), "two");
+
+    window.drag(
+        window.place_before("one two three", 4),
+        window.place_before("one two three", 6),
+    );
+    window.single_click_with_shift(window.place_before("one two three", 13));
+    assert_eq!(window.copy_selection(), "two three");
+}
+
+fn window_at_start_of_full_output() -> Window {
+    let mut window = Window::new();
+    for number in 0..MAX_OUTPUT_LINES {
+        let line = Line::output(number.to_string());
+        window.app.document.push_output(line);
+    }
+    window.settle();
+    window.press_key("Ctrl+Home");
+    window
+}
+
+fn replace_20_oldest_lines(window: &mut Window) {
+    for _ in 0..20 {
+        window.app.document.push_output(Line::output("new"));
+    }
+}
+
+#[test]
+fn given_held_drag_when_all_selected_lines_go_then_selection_from_the_oldest_line() {
+    let mut window = window_at_start_of_full_output();
+    let start = window.place_before("0", 0);
+    let end = window.place_before("6", 1);
+    window.move_to(start);
+    window.press(start);
+    window.move_to(end);
+    assert!(!window.selection().is_empty());
+
+    for _ in 0..2 {
+        replace_20_oldest_lines(&mut window);
+        window.run_frame(Vec::new());
+        assert!(!window.selection().is_empty());
+    }
+    window.release(end);
+    window.settle();
+    assert_eq!(window.copy_selection(), "40\n41\n42\n43\n44\n45\n4");
+}
+
+#[test]
+fn given_press_when_its_line_goes_then_shift_and_press_select_from_the_oldest_line() {
+    let mut window = window_at_start_of_full_output();
+    window.single_click(window.place_before("6", 1));
+    replace_20_oldest_lines(&mut window);
+    window.settle();
+
+    window.single_click_with_shift(window.place_before("22", 2));
+    assert_eq!(window.copy_selection(), "20\n21\n22");
+}
+
+#[test]
+fn given_press_in_the_output_when_word_or_line_selected_then_text_at_the_press_or_the_caret() {
+    let mut window = Window::new();
+    window.enter("echo one two three");
+    window.enter("echo");
+    window.type_text("cd ls");
+    let in_two = window.place_before("one two three", 5);
+    let empty_line = window.place_before("/> echo", 0) + vec2(5.0, ROW_HEIGHT_POINTS);
+    let ctx = window.ctx.clone();
+
+    for (press, word, line) in [
+        (in_two, "two", "one two three"),
+        (empty_line, "ls", "cd ls"),
+    ] {
+        for (command, expected) in [
+            (MenuCommand::SelectWord, word),
+            (MenuCommand::SelectLine, line),
+        ] {
+            window.press_key("End");
+            window.single_click(press);
+            assert_eq!(window.app.disabled_reason(command), None);
+            window.app.run_menu_command(&ctx, command);
+            window.settle();
+            assert_eq!(window.copy_selection(), expected);
+        }
+    }
+}
+
 #[test]
 fn given_mouse_wheel_when_button_held_then_selection_continues() {
     let mut window = Window::new();
@@ -953,7 +1110,7 @@ fn given_menus_when_built_then_titles_and_reasons_of_the_design() {
         Some("Select text first."),
         None,
         None,
-        Some("No word is at the caret or at the end of the selection."),
+        Some("Click a word first."),
         None,
         None,
         None,

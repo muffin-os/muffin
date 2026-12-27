@@ -180,18 +180,12 @@ impl TerminalApp {
                 self.document.selected_range().is_some(),
                 "Select text first.",
             ),
-            Command::SelectWord => (
-                !self
-                    .document
-                    .word_at(self.document.selection_head())
-                    .is_empty(),
-                "No word is at the caret or at the end of the selection.",
+            MenuCommand::SelectWord => (
+                self.document.word_to_select().is_some(),
+                "Click a word first.",
             ),
-            Command::SelectLine => (
-                !self
-                    .document
-                    .line_columns(self.document.selection_head().line)
-                    .is_empty(),
+            MenuCommand::SelectLine => (
+                self.document.line_to_select().is_some(),
                 "The line at the end of the selection is empty.",
             ),
             MenuCommand::Paste
