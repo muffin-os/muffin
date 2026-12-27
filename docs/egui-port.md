@@ -12,14 +12,14 @@ The base decisions are:
 
 egui 0.37.0 builds for `//platforms:x86_64-unknown-muffin` and shows interactive windows in the compositor. The shell (`userspace/shell`) uses egui for its UI. The demo `userspace/egui-demo` is on the main disk, but no service starts it.
 
-The egui code is in the crate `userspace/libs/egui_muffin`. The crate has a window part, an input part and a painter part. The painter draws with virgl primitives in `gfx`. The compositor reads the input devices and sends each event to one window. An app gets its events from the compositor socket and does not open `/dev/input/eventN`.
+The egui code is in the crate `userspace/libs/egui_muffin`. The crate has a surface part, an input part and a painter part. The painter draws with virgl primitives in `gfx`. The compositor reads the input devices and selects the surfaces that get the input events. A surface is a window or a layer surface of the system, for example the menu bar. An app gets its events from the compositor socket and does not open `/dev/input/eventN`.
 
 ```mermaid
 flowchart LR
     app["egui app (shell, egui-demo)"] --> window
     app --> painter
     subgraph egui_muffin["userspace/libs/egui_muffin"]
-        window["window"]
+        window["surface (window or layer surface)"]
         input["input"]
         painter["painter"]
     end
@@ -38,12 +38,12 @@ flowchart LR
 
 The frame flow is as follows:
 
-1. `Window::open` sends `OpenWindow` with the title, the application id, the icon name, and the preferred size (`userspace/libs/egui_muffin/src/window.rs`). The compositor decides the size and the position and sends them with `Configure`.
-2. The window sends `NewBuffer`, receives the fd of a texture of that size, and imports the fd on its own `/dev/render0` device with `import_texture_fd`.
-3. The painter draws the egui meshes into the window texture through virgl (`userspace/libs/egui_muffin/src/painter.rs`).
-4. `Window::present` sends `Damage` and `Finish{fence}`. The compositor draws the changed part of the screen again from all its surfaces. It responds after the frame is on the screen.
-5. When a new `Configure` changes the size, the app gets a new texture and draws its next frame in the new size. The old texture stays on the screen until that frame is complete.
-6. The `Finish` round trip sets the rate of the frames. The app waits for an event of the compositor or for the egui repaint time and uses no CPU when it is idle (`app.rs`).
+1. `Window::open` sends `OpenWindow` with the title, the application id, the icon name, and the preferred size (`userspace/libs/egui_muffin/src/window.rs`). `LayerSurface::open` sends `OpenLayerSurface` (`layer.rs`). The compositor decides the size and the position and sends them with `Configure`.
+2. The surface sends `NewBuffer`, receives the fd of a texture of that size, and imports the fd on its own `/dev/render0` device with `import_texture_fd`.
+3. The painter draws the egui meshes into the texture through virgl (`userspace/libs/egui_muffin/src/painter.rs`).
+4. `Surface::present` sends `Damage` and `Finish{fence}`. The compositor draws the changed part of the screen again from its visible surfaces. For a window or a visible layer surface, it responds after the frame is on the screen. The frame of a hidden layer surface appears only after `Show`.
+5. When a new `Configure` changes the size, the app gets a new texture and draws its next frame in the new size. The old texture of a visible surface stays on the screen until that frame is complete.
+6. The `Finish` round trip sets the rate of the frames. The app waits for an event of the compositor or for the egui repaint time and uses no CPU when it is idle (`frame_loop.rs`).
 
 ## 2. Tests and results
 
@@ -70,10 +70,16 @@ The frame flow is as follows:
 | `//tests/ui/window_events:no_answer` | QEMU | The compositor finds a client that does not answer, and it sees that the client continues. |
 | `//tests/ui/window_events:cursor_hidden` | QEMU | The cursor disappears at a typed character and appears again when the mouse moves. |
 | `//tests/ui/cursor:cursor` | QEMU | It shows each cursor shape above a window. It checks the colors of the shape at some offsets from the pointer. |
+| `//tests/ui/layer_surfaces:work_area` | QEMU | A bar with an exclusive zone appears and disappears. The window that fills the work area gets the new size each time. |
+| `//tests/ui/layer_surfaces:overlay_keyboard` | QEMU | A visible overlay gets the typed text, and the window does not have the focus. The overlay then gets a new size. |
+| `//tests/ui/layer_surfaces:overlay_hidden` | QEMU | The window has the focus again after Esc and after a press outside the overlay. The window does not get that press. |
+| `//tests/ui/layer_surfaces:overlays` | QEMU | The launcher takes the place of the shortcut sheet. The keyboard goes back to the bar and then to the window. |
+| `//tests/ui/layer_surfaces:fade` | QEMU | A notification appears with a fade of 80 ms. It takes the keyboard only after an activation, and the activation ends when it hides. |
+| `//userspace/compositor:layers_test` | host | It checks the place of a layer surface, the work area, the longest fade, and the surface that gets an activation. It also checks that the launcher and the shortcut sheet hide each other. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
-| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus, the keys that are down, and the hidden cursor. |
-| `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order and the center position of the surfaces, and the pixels and the position of the cursor sprite. |
-| `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, and the longest clipboard text. |
+| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows and layer surfaces, the keys that are down, and the hidden cursor. |
+| `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
+| `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, the events that a client drops, and the longest clipboard text. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
 
 Both `gfx_egui_probe` and `egui_smoke` are permanent tests. The probe is the only check of the virgl commands against the host. `egui_smoke` is the smallest check that egui builds and runs.
@@ -192,18 +198,23 @@ The API is `App::open_with(options)`, `App::open(w, h)`, `App::open_for_screen(s
 
 The cursor gets the shape that agrees with the cursor icon of egui. `request_progress_cursor(ctx)` asks for the shape `progress` for one frame.
 
-`App::close_requested()` tells that the user wants to close the window. No part of the compositor sends this event yet. `App::take_config_changed()` tells that a program sent `NotifyConfigChanged` after it stored settings or a theme.
+`App::close_requested()` tells that the user wants to close the window. No part of the compositor sends this event yet. `App::take_config_changed()` tells that a program sent `NotifyConfigChanged` after it stored settings or a theme. `App::activate_role(role, activation)` calls a layer surface, for example the shortcut sheet.
+
+`LayerApp` runs the same event loop for a layer surface. Section 3.8 describes it.
 
 #### Files
 
 The files in `userspace/libs/egui_muffin/src` are as follows:
 
-- `window.rs` has `WindowOptions`, `screen_size()`, and `Window` with `open(options)`, `configure(event)`, `present(fence)` and `wait_events(deadline)`. `wait_events` answers each `Ping` itself. `Window` also sends the title, the commands, the cursor shape, and the clipboard text. `present` sends a full-window `Damage` and `Finish{fence}`. An event that arrives before the response stays in the `Connection` of `compositor_protocol` until the next `wait_events`.
-- `input.rs` has `InputMapper`. `InputMapper` maps the seat events of the compositor to `egui::Event`. The compositor gives the text of a key and the modifier keys. Ctrl+C/X/V give `Copy`, `Cut` and `Paste`. `App` puts the clipboard text of the compositor into `Paste` immediately before its frame. Esc maps to `Key::Escape` and gives no text.
+- `window.rs` has `WindowOptions`, `screen_size_px()`, and `Window` with `open(options)`, the title, and the commands.
+- `layer.rs` has `LayerSurface` with `open(options)`, `show()`, `hide()`, `set_placement(placement)` and `release_keyboard()`.
+- `surface.rs` has `Surface`, the common part of `Window` and `LayerSurface`. It has `configure(event)`, `present(fence)` and `wait_events(deadline)`. `wait_events` answers each `Ping` itself. `Surface` also sends the cursor shape and the clipboard text. `present` sends `Damage` for the full surface and `Finish{fence}`. An event that arrives before the response stays in the `Connection` of `compositor_protocol` until the next `wait_events`. There is one exception: `LayerSurface::show()` drops a `Hidden` event that waits there.
+- `input.rs` has `InputMapper`. `InputMapper` maps the seat events of the compositor to `egui::Event`. The compositor gives the text of a key and the modifier keys. Ctrl+C/X/V give `Copy`, `Cut` and `Paste`. The loop in `frame_loop.rs` puts the clipboard text of the compositor into `Paste` immediately before its frame. Esc maps to `Key::Escape` and gives no text.
 - `cursor.rs` selects the cursor shape for the icon of egui.
 - `mesh.rs` has the vertex layout, the RGBA to `0xAARRGGBB` conversion and the clip rectangle to scissor conversion.
 - `painter.rs` has `Painter` with `MAX_TEXTURE_SIDE = 2048`. For each frame, it uploads the texture deltas. It packs all meshes into one vertex buffer and one `u32` index buffer. It records one `submit` with one `draw_indexed` for each mesh. Then it drains `textures_delta.free`, and the drop releases the GPU resources. `set_target` selects a new window texture and keeps the egui textures.
-- `app.rs` has `next_frame`. `next_frame` waits until `repaint_at` or the next event, obeys the last `Configure`, sets the focus state of egui from `Focus`, builds `RawInput`, runs the UI, tessellates, draws and presents.
+- `app.rs` has `App`, and `layer_app.rs` has `LayerApp`.
+- `frame_loop.rs` has the loop of the two. When no input of an earlier wait remains, `next_frame` waits until `repaint_at` or the next event and obeys the last `Configure`. Then it sets the focus state of egui from `Focus`, builds `RawInput`, runs the UI, tessellates, draws and presents.
 
 #### Frame end at Enter, at a copy, and at the loss of the focus
 
@@ -254,6 +265,25 @@ The `egui_demo` test does these steps in sequence:
 6. It presses Esc and expects `text_focus=false`.
 7. It takes the screenshot and quits.
 
+### 3.8 Layer surfaces
+
+A layer surface is a part of the system that is not a window. The messages of the `layer` area are in `userspace/libs/compositor-protocol/src/layer.rs`, and the rules are in `userspace/compositor/src/layers/` and `userspace/compositor/src/seat/routing.rs`. One connection has one window or one layer surface at most.
+
+- `LayerOptions` has the role, the layer, the placement, the keyboard mode, and the fade time. The layer is `Background`, `Bar`, `Notification`, or `Overlay`, in the order from the bottom to the top. The windows are between `Background` and `Bar`.
+- `Placement` has an anchor for each axis. The anchors are relative to the full screen or to the work area. The compositor selects a place inside them and sends it with `Configure`.
+- The work area is the screen without the exclusive zones of the visible surfaces. When the work area changes, the compositor sends `Configure` to each surface that gets a new position or a new size.
+- A new surface is hidden. After `LayerApp::show()` for a hidden surface, the next `next_frame()` draws one frame and then sends `Show`. A hidden surface keeps its texture.
+- The launcher and the shortcut sheet are never visible together. When a client shows one of them, the compositor hides the one that is visible at that time and sends `Hidden` to its client. It does the same with the launcher after a press outside. A press is outside the launcher when the launcher does not have the pointer. No surface gets that press or its release.
+- With a fade time, the opacity goes from 0 to the full value in that time. The compositor uses 100 ms for a longer time. The surface can get the pointer from the start of the fade.
+
+The keyboard goes to the first of these that is present:
+
+1. The visible surface with the keyboard mode `Exclusive`. When there are more, the last shown one gets the keyboard.
+2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, and when a window gets a press.
+3. The focused window.
+
+`ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that. A client with the mode `OnActivation` that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the surface can take the keyboard at a later `Show`.
+
 ## 4. Open problems and follow-up work
 
 The sections are in rank order.
@@ -264,13 +294,15 @@ The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 1
 
 ### 4.2 Compositor input routing and keyboard focus
 
-The compositor sends each input event to one window. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
+The compositor selects a maximum of one surface for the pointer and a maximum of one surface for the keyboard. Section 3.8 gives the additional rules for a layer surface. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
 
-- A pointer event goes to the top window below the cursor. Its position is relative to the window. While a button is down, the pointer stays with the window of the press.
-- A press gives the focus to the window. The same press also goes to the content.
-- A key event goes only to the focused window. A key together with `Super` goes to no window.
-- The first window gets the focus when it opens. When the focused window closes, the top window gets the focus.
-- The cursor above a window has the shape that the client asks for with `SetCursor`. It disappears when the user types text into a window, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
+- While no button is down, the top visible surface below the cursor has the pointer. The surface with the pointer gets the pointer events, with the exception of a press that hides the launcher and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
+- While a button is down, the pointer stays with the surface that got the first press, also when that surface hides. When no surface got the first press, or when that surface closes, no surface gets the pointer until the release of all buttons.
+- A press that hides the launcher takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
+- A window that gets a press becomes the focused window. The same press also goes to the content. A press on a layer surface does not change the focused window.
+- A key event goes only to the surface that has the keyboard. This is the focused window when no layer surface takes the keyboard. A key together with `Super` goes to no surface.
+- The first window becomes the focused window when it opens. When the focused window closes, the top window becomes the focused window.
+- The cursor has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
 - A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
 
 These parts are still open:
@@ -288,11 +320,11 @@ The compositor decides the size and the position of each window that a client op
 - The compositor can send `Configure` at any time. `App` then draws its next frame in the new size.
 - With the older request `NewWindow`, the client decides the position and the size itself, and no `Configure` follows. Only clients of tests use this request.
 
-The compositor also sends `Ping` one second after the last answer of a client. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
+The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
 
 These parts are still open:
 
-- A window gets its preferred size and is in the center. A side that is longer than the screen gets the length of the screen. The compositor sends only one `Configure` for each window.
+- A window of `OpenWindow` gets its preferred size and is in the center of the work area. A side that is longer than the work area gets the length of the work area. The compositor sends a new `Configure` to the window only when the work area changes.
 - The user cannot move a window or change its size.
 - The compositor prints the title, the commands, and the flag `no answer`, but the screen does not show them.
 
@@ -302,7 +334,7 @@ This problem no longer exists. The compositor has the only pointer model and sen
 
 ### 4.5 Full-window damage
 
-`Window::present` always sends the full window as damage. At the measured present times of 0.76-4.0 ms, a smaller damage probably gives only a small gain. No measurement of this exists.
+`Surface::present` always sends the full surface as damage. At the measured present times of 0.76-4.0 ms, a smaller damage probably gives only a small gain. No measurement of this exists.
 
 ### 4.6 US keymap only and no IME
 
@@ -322,7 +354,7 @@ The virgl sampler in `gfx` has one filter for minification and magnification. Th
 
 ### 4.10 Clipboard
 
-The compositor holds one text for all clients. `SetClipboard` changes it and `GetClipboard` reads it (`userspace/libs/compositor-protocol/src/seat.rs`). `App` uses these requests for Ctrl+C/X/V.
+The compositor holds one text for all clients. `SetClipboard` changes it and `GetClipboard` reads it (`userspace/libs/compositor-protocol/src/seat.rs`). `App` and `LayerApp` use these requests for Ctrl+C/X/V.
 
 - The clipboard holds a maximum of 128 KiB of text. A longer text does not change the clipboard, and the app prints a line.
 - The clipboard has no images and no other formats.
@@ -334,7 +366,7 @@ The output area has no text selection. The output area does not wrap long lines.
 
 ### 4.12 Smaller problems
 
-- Windows are opaque blits with no alpha blend. A new window is above the older windows, and a client cannot change this order. The painter clears to an opaque color each frame.
+- Windows are opaque blits with no alpha blend. The compositor uses a blend only for the fade of a layer surface and for the cursor. A new window is above the older windows, and a client cannot change this order. The painter clears to an opaque color each frame.
 - `max_texture_side` is a fixed 2048, because no host limit reaches userspace and shm needs physically contiguous frames.
 - Kernel submits are synchronous. If the kernel becomes asynchronous, the painter needs two buffer sets and a fence wait.
 - `ready` in `egui-demo` comes after the first frame that moves no widget. This is a heuristic for the egui layout frames.
