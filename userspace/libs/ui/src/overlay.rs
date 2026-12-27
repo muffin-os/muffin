@@ -214,8 +214,8 @@ impl OverlayHost {
 
         // The parent menu of a submenu still gets the mouse.
         let blocks_window = kind.takes_input() && !is_submenu;
+        let area = if blocks_window { window } else { rect };
         ctx.memory_mut(|memory| {
-            let area = if blocks_window { window } else { rect };
             memory.areas_mut().set_state(
                 layer,
                 AreaState {
@@ -230,8 +230,11 @@ impl OverlayHost {
         let builder = UiBuilder::new().layer_id(layer).max_rect(contents_rect);
         let mut ui = Ui::new(ctx.clone(), id, builder);
         ui.set_clip_rect(window);
-        if blocks_window {
-            ui.interact(window, id.with("window"), Sense::CLICK | Sense::DRAG);
+        if kind.takes_input() {
+            // Without this widget, a control below an empty part of the overlay gets the
+            // mouse. A submenu can cover an item of its menu.
+            let sense = Sense::CLICK | Sense::DRAG;
+            ui.interact(mouse_area, id.with("background"), sense);
         }
         probe::widget(ctx, name, rect);
         let result = contents(&mut ui);
@@ -1205,6 +1208,33 @@ mod tests {
 
         window.click(FAR.center());
         assert!(!window.is_open);
+    }
+
+    #[test]
+    fn given_submenu_that_covers_an_item_when_cursor_on_an_empty_part_then_item_has_no_hover() {
+        let ctx = context(appearance_with(""));
+        let run = |cursor: Pos2| {
+            let events = vec![Event::PointerMoved(cursor)];
+            frame_with_events(&ctx, events, |ui| {
+                let place = OverlayPlace::TopLeftAt(TITLE.min);
+                let menu = overlay("menu", OverlayKind::Menu, place);
+                OverlayHost::show(ui, menu, |ui| {
+                    let place = OverlayPlace::TopLeftAt(TITLE.min + vec2(50.0, 0.0));
+                    OverlayHost::show(ui, overlay("submenu", OverlayKind::Menu, place), |_| ());
+                    control("item", first_item_rect(ui))
+                        .act_on_release(ui)
+                        .state
+                })
+            })
+        };
+        let not_covered = TITLE.min + vec2(20.0, 10.0);
+        let covered = TITLE.min + vec2(60.0, 10.0);
+        for (cursor, state) in [(not_covered, State::Hover), (covered, State::Default)] {
+            run(cursor);
+            run(cursor);
+
+            assert_eq!(run(cursor), Some(state), "{cursor:?}");
+        }
     }
 
     #[test]
