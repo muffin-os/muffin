@@ -1,0 +1,4 @@
+exec: /bin/shortcut-sheet
+restart: no
+after:
+    - compositor

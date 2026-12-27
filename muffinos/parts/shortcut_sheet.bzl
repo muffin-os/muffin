@@ -1,3 +1,3 @@
-"""This part holds the shortcut sheet."""
-
-FILES = {}
+FILES = {
+    "bin/shortcut-sheet": "//userspace/system/shortcut-sheet",
+}
