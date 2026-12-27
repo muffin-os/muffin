@@ -1,5 +1,16 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 load("//bazel/rules:image.bzl", "ext2_image", "limine_iso")
+load("//muffinos:parts/bar.bzl", BAR_FILES = "FILES")
+load("//muffinos:parts/base.bzl", BASE_FILES = "FILES")
+load("//muffinos:parts/compositor.bzl", COMPOSITOR_FILES = "FILES")
+load("//muffinos:parts/demos.bzl", DEMOS_FILES = "FILES")
+load("//muffinos:parts/desktop.bzl", DESKTOP_FILES = "FILES")
+load("//muffinos:parts/gallery.bzl", GALLERY_FILES = "FILES")
+load("//muffinos:parts/launcher.bzl", LAUNCHER_FILES = "FILES")
+load("//muffinos:parts/notifications.bzl", NOTIFICATIONS_FILES = "FILES")
+load("//muffinos:parts/settings.bzl", SETTINGS_FILES = "FILES")
+load("//muffinos:parts/shell.bzl", SHELL_FILES = "FILES")
+load("//muffinos:parts/shortcut_sheet.bzl", SHORTCUT_SHEET_FILES = "FILES")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -24,24 +35,17 @@ rust_binary(
     deps = ["@user_crates//clap"],
 )
 
-ext2_image(
-    name = "disk",
-    base_dir = "disk",
-    base_files = glob(["disk/**"]),
-    files = {
-        "bin/compositor": "//userspace/compositor",
-        "bin/compositor-demo": "//userspace/compositor-demo",
-        "bin/egui-demo": "//userspace/egui-demo",
-        "bin/evtest": "//userspace/utilities/evtest",
-        "bin/services": "//userspace/services",
-        "bin/shell": "//userspace/shell",
-        "bin/init": "//userspace/init",
-        "bin/false": "//userspace/utilities/false",
-        "bin/true": "//userspace/utilities/true",
-        "bin/poweroff": "//userspace/utilities/poweroff",
-    },
-    # Fastbuild egui binaries are large. docs/egui-port.md gives their sizes.
-    image_size = "1G",
+DISK_FILES = (
+    BASE_FILES |
+    COMPOSITOR_FILES |
+    SHELL_FILES |
+    DESKTOP_FILES |
+    BAR_FILES |
+    LAUNCHER_FILES |
+    NOTIFICATIONS_FILES |
+    SHORTCUT_SHEET_FILES |
+    SETTINGS_FILES |
+    GALLERY_FILES
 )
 
 limine_iso(
