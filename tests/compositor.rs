@@ -8,6 +8,11 @@ use test_support::{KernelTest, host_env, qmp};
 
 /// A demo frame uses a `Damage` request and a `Finish` request.
 const REQUESTS_PER_FRAME: u32 = 2;
+const SCREEN_WIDTH: u32 = 800;
+const SCREEN_HEIGHT: u32 = 600;
+/// This point is inside the window of the demo, which has 256x128 pixels at the
+/// top-left corner of the screen.
+const CLICK_POSITION: (i32, i32) = (100, 50);
 /// This is the frame rate of a compositor that serves one request for each
 /// client only when a mouse event wakes it.
 const MOUSE_WOKEN_FRAMES_PER_SECOND: u32 =
@@ -24,7 +29,10 @@ fn compositor() {
     let injector = {
         let socket = socket.clone();
         let commands = [
-            qmp::mouse_motion('x', 5),
+            // The guest stops the pointer at the edge of the screen, so a move by the full size of
+            // the screen ends in the last pixel.
+            qmp::mouse_move(SCREEN_WIDTH as i32, SCREEN_HEIGHT as i32),
+            qmp::mouse_move(click_x - last_x, click_y - last_y),
             qmp::mouse_button("left", true),
             qmp::mouse_button("left", false),
             qmp::mouse_button("right", true),
@@ -35,7 +43,7 @@ fn compositor() {
         thread::spawn(move || qmp::inject_until_exit(&socket, &commands))
     };
     let report = KernelTest::new("compositor", host_env!())
-        .virgl_gpu(800, 600)
+        .virgl_gpu(SCREEN_WIDTH, SCREEN_HEIGHT)
         .qemu_args(["-device".to_owned(), "virtio-mouse-pci".to_owned()])
         .qemu_args(qmp::qemu_args(&socket))
         .run();
@@ -58,6 +66,8 @@ fn compositor() {
     // The demo dies without a request to the compositor. The place of its
     // window then shows the background again.
     report.assert_line_contains("compositor: closed 256x128 first=0xff000000");
+    let (x, y) = CLICK_POSITION;
+    report.assert_line_contains(&format!("compositor: cursor ({x},{y}) left=1"));
     // Each button paints the cursor, and the scanout shows the paint.
     report.assert_line_contains("left=1 right=0 middle=0 fill=primary outline=idle pixels=ok");
     report.assert_line_contains("left=0 right=1 middle=0 fill=secondary outline=idle pixels=ok");

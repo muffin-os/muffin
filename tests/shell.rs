@@ -1,9 +1,10 @@
 //! This test runs the compositor with `--probe` and the shell on a virgl GPU with a
-//! virtio keyboard. When the shell is ready, the host types all the commands
-//! in one batch through QMP. As a result, the shell gets several command lines in one
-//! input batch. After the output of the last command, the host
-//! captures the screen through VNC, because QMP `screendump` has no surface
-//! with virgl. Then it types `poweroff`, which ends the run.
+//! virtio keyboard. When the shell is ready, the host presses a key together
+//! with Super. The compositor must not send this key to the shell. Then the host
+//! types all the commands in one batch through QMP. As a result, the shell gets
+//! several command lines in one input batch. After the output of the last
+//! command, the host captures the screen through VNC, because QMP `screendump`
+//! has no surface with virgl. Then it types `poweroff`, which ends the run.
 //!
 //! The probe of the first blit shows that the GPU-drawn window reaches the
 //! scanout at its centered position. The test writes the screen as
@@ -63,6 +64,9 @@ fn shell() {
         .run_until_poweroff_observing(|line| {
             if line.contains("shell: ready") {
                 let connection = connection.insert(qmp::Qmp::connect(&qmp_socket));
+                // The compositor keeps each key that the user presses together with `Super`. If it
+                // sends the `x` to the shell, the first command is wrong.
+                connection.execute(&qmp::key_chord(&["meta_l", "x"]))?;
                 type_commands(connection, &COMMANDS)?;
             } else if line.contains(LAST_OUTPUT) {
                 thread::sleep(vnc::FRAME_SETTLE);
