@@ -429,12 +429,10 @@ impl<'a> ScrollView<'a> {
             add_contents,
         );
 
-        // Less than one half of a pixel is an error of the rounding.
-        let tolerance = 0.5 / appearance.scale().factor();
         let bars = needed_bars(
             self.scrolls,
             contents.size,
-            space.size() + Vec2::splat(tolerance),
+            space.size(),
             shown_bars,
             bar_width,
             appearance.scale(),

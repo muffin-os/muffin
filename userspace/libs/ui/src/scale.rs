@@ -45,12 +45,9 @@ impl GlobalScale {
         rect.round_to_pixels(self.0)
     }
 
-    /// One half of a display pixel, in egui points. If two lengths are full numbers
-    /// of display pixels, a smaller difference between them is an error of the
-    /// rounding.
     #[must_use]
-    pub const fn half_pixel(self) -> f32 {
-        0.5 / self.0
+    pub const fn points_per_pixel(self) -> f32 {
+        1.0 / self.0
     }
 
     /// The center of the display pixel at `position`, which is the position of an
