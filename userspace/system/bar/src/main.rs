@@ -17,12 +17,8 @@ use muffin_ui::{audit, probe, runtime};
 
 const NAME: &str = "bar";
 
-/// The height of the bar in display pixels. It includes the line at the bottom.
-fn bar_height_px(appearance: &Appearance) -> u32 {
-    (appearance.length(Length::SizeRow) * appearance.scale().factor()).round() as u32
-}
-
-fn placement(height_px: u32) -> Placement {
+fn placement(appearance: &Appearance) -> Placement {
+    let height_px = (Bar::height(appearance) * appearance.scale().factor()).round() as u32;
     Placement {
         bounds: Bounds::Screen {
             exclusive_zone: Some(ExclusiveZone {
@@ -78,11 +74,10 @@ fn do_request(app: &mut LayerApp, request: Request) -> io::Result<()> {
 fn run() -> io::Result<()> {
     let source = ThemeSource::system();
     let appearance = source.load();
-    let mut height_px = bar_height_px(&appearance);
     let mut app = LayerApp::open(LayerOptions {
         role: LayerRole::Bar,
         layer: Layer::Bar,
-        placement: placement(height_px),
+        placement: placement(&appearance),
         keyboard_mode: KeyboardMode::OnActivation,
         fade_time: Duration::ZERO,
     })?;
@@ -100,6 +95,7 @@ fn run() -> io::Result<()> {
             bar.show(ui, &shell.state(), SystemTime::now(), &mut |number| {
                 workspace_result = client.go_to_workspace(number);
             });
+            Some(placement(&style::appearance(ui.ctx())))
         })?;
         workspace_result?;
         probe::frame_shown(app.context(), app.surface_rect());
@@ -108,13 +104,7 @@ fn run() -> io::Result<()> {
             do_request(&mut app, request)?;
         }
         if app.take_config_changed() {
-            let appearance = source.load();
-            let new_height_px = bar_height_px(&appearance);
-            if new_height_px != height_px {
-                height_px = new_height_px;
-                app.set_placement(placement(height_px))?;
-            }
-            style::apply(app.context(), appearance);
+            style::apply(app.context(), source.load());
         }
     }
 }
