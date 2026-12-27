@@ -1,0 +1,4 @@
+exec: /bin/notifications
+restart: no
+after:
+    - compositor

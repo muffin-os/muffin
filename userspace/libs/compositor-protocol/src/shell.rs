@@ -89,11 +89,23 @@ impl Snapshot {
         })
     }
 
-    fn windows_of_active_workspace(&self) -> &[ShellWindow] {
-        self.workspaces
+    /// The focused window is the nearest one. The other windows of the active workspace come
+    /// next, and then the windows of the other workspaces.
+    #[must_use]
+    pub fn nearest_window(&self, app_id: &str) -> Option<WindowId> {
+        let (active, others): (Vec<_>, Vec<_>) = self
+            .workspaces
             .iter()
-            .find(|workspace| workspace.number == self.active_workspace)
-            .map_or(&[], |workspace| &workspace.windows)
+            .partition(|workspace| workspace.number == self.active_workspace);
+        let windows = active
+            .into_iter()
+            .chain(others)
+            .flat_map(|workspace| &workspace.windows);
+        self.focused_shell_window()
+            .into_iter()
+            .chain(windows)
+            .find(|window| window.app_id == app_id)
+            .map(|window| window.id)
     }
 
     fn windows_of_active_workspace(&self) -> &[ShellWindow] {
@@ -454,6 +466,48 @@ pub(crate) mod tests {
             let read = serde_json::from_str::<ShellRequest>(&body);
 
             assert_eq!(read.is_ok(), is_valid, "{number}");
+        }
+    }
+
+    #[test]
+    fn given_windows_on_two_workspaces_when_searched_then_nearest_window() {
+        let window = |id, app_id: &str| ShellWindow {
+            id: WindowId(id),
+            title: app_id.to_owned(),
+            app_id: app_id.to_owned(),
+            icon: "note".to_owned(),
+        };
+        let snapshot = Snapshot {
+            workspaces: vec![
+                Workspace {
+                    windows: vec![window(1, "notes"), window(2, "mail")],
+                    ..workspace(1)
+                },
+                Workspace {
+                    windows: vec![
+                        window(3, "terminal"),
+                        window(5, "notes"),
+                        window(4, "terminal"),
+                    ],
+                    ..workspace(2)
+                },
+            ],
+            active_workspace: workspace(2).number,
+            focused_window: Some(FocusedWindow {
+                id: WindowId(4),
+                commands: Vec::new(),
+                fills_workspace: false,
+            }),
+        };
+
+        for (app_id, expected) in [
+            ("terminal", Some(4)),
+            ("notes", Some(5)),
+            ("mail", Some(2)),
+            ("calculator", None),
+        ] {
+            let nearest = snapshot.nearest_window(app_id);
+            assert_eq!(nearest, expected.map(WindowId), "{app_id}");
         }
     }
 

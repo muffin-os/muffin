@@ -1,3 +1,3 @@
-"""This part holds the notifications client."""
-
-FILES = {}
+FILES = {
+    "bin/notifications": "//userspace/system/notifications",
+}
