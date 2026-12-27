@@ -57,12 +57,15 @@ A disabled control also has a dashed line in `border-strong`. Thus color is not 
 Some lines show a state or the edge of a control. These lines must have a ratio of 3:1 or more against the fill adjacent to them.
 For the outline of a control, this is the background outside the control. It is not the fill inside the control.
 The same minimum applies to a mark on an accent fill and to a status icon. For these, the ratio is against the fill below them.
+The text after the table gives the reason for each pair that has no minimum.
 
 | Role of the line or mark | Background role | Light theme | Dark theme | Minimum |
 |---|---|---|---|---|
 | `border-strong` | `surface` | 5.00:1 | 6.48:1 | 3:1 |
 | `border-strong` | `surface-raised` | 4.64:1 | 5.11:1 | 3:1 |
 | `border-strong` | `surface-sunken` | 5.37:1 | 7.29:1 | 3:1 |
+| `border-strong` | `fill` | 4.04:1 | 3.88:1 | 3:1 |
+| `border-strong` | `fill-hover` | 3.28:1 | 2.93:1 | none |
 | `border-strong` | `fill-pressed` | 2.17:1 | 2.17:1 | none |
 | `accent-border` | `surface` | 4.50:1 | 10.29:1 | 3:1 |
 | `accent-border` | `surface-raised` | 4.18:1 | 8.11:1 | 3:1 |
@@ -78,6 +81,10 @@ The same minimum applies to a mark on an accent fill and to a status icon. For t
 | `info-border` | `surface-raised` | 3.97:1 | 8.33:1 | 3:1 |
 
 The pair `border-strong` on `fill-pressed` occurs while a button is pressed. The outline is then against the fill inside the control, so the pair has no minimum.
+
+In a window without the focus, the selected row of a [list](../components/list.md) has a 2 px bar in `border-strong`.
+The minimum of 3:1 applies to this bar on `fill`.
+The bar is on `fill-hover` or `fill-pressed` only while the cursor is on the row. Thus these two pairs have no minimum.
 
 The role `border` is a soft line between two areas. It has no meaning, and it has no minimum.
 

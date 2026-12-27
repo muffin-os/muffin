@@ -48,6 +48,7 @@ A table is a list that has columns.
 - `Ctrl` with a press adds a row to the selection. `Shift` with a press selects all rows between two rows.
 - The selection has the accent only in the window that has the focus. In all other windows, the selection is gray, and its bar is `border-strong`. See [focus](../behaviors/focus.md).
 - The bar at the left is the second sign of the selection. The color is not the only sign.
+- In a window without the focus, a selected row keeps its `border-strong` bar in the hover state and the pressed state. See [contrast](../theme/contrast.md) for the ratio of the bar to each fill.
 - Rows have no lines between them and no alternate fills. The row height gives sufficient separation.
 - Align text to the left. Align numbers to the right. A press on a column header sorts the list by that column.
 - An empty list shows one sentence in `text-muted`. The sentence tells the user why the list is empty and what the user can do.

@@ -40,6 +40,7 @@ A theme must obey these rules. The system refuses a theme that does not obey the
 | Each text and background pair in [contrast](contrast.md) must have this minimum ratio. | 4.5:1 |
 | `on-accent` must have this minimum ratio on `accent`, `accent-hover`, and `accent-pressed`. | 4.5:1 |
 | `accent-border` and `border-strong` must have this minimum ratio against `surface`, `surface-raised`, and `surface-sunken`. | 3:1 |
+| `border-strong` must have this minimum ratio against `fill`. | 3:1 |
 | `accent-border` must have this minimum ratio against `desktop`. | 3:1 |
 | `size.row` | The value is 24 px or more. |
 | `text.caption` | The size is 11 px or more. |
