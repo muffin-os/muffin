@@ -101,7 +101,9 @@ pub fn arrival(ctx: &Context, control: Id) -> Option<Arrival> {
 ///
 /// If a key gave the focus to the stop, the scroll area around it scrolls until
 /// the stop is visible. If that area is in a different scroll area, the outer
-/// area does not scroll, because egui gives the request only to the inner one.
+/// area does not scroll, because egui gives the request only to the inner one. A
+/// [`ScrollView`](crate::controls::scrollbar::ScrollView) also moves the views
+/// around it.
 pub(crate) fn register(ui: &Ui, stop: Stop) -> Activity {
     let ctx = ui.ctx();
     if arrival(ctx, stop.id).is_some() {
@@ -258,6 +260,26 @@ impl Stop {
             own @ StopKeys::Own(_) => own,
         };
         Self { keys, ..self }
+    }
+
+    /// Moves this stop, which is gone, as the contents of its scroll area moved.
+    /// The user can scroll the area, and egui also moves the contents when they
+    /// become shorter. `stops` are the stops that the user sees now.
+    fn moved_with_contents(self, stops: &[&Self]) -> Self {
+        let distance = self
+            .ui
+            .iter()
+            .filter(|ui| is_scroll_area(ui))
+            .find_map(|before| {
+                let shown = shown_stops
+                    .iter()
+                    .flat_map(|stop| stop.ui_stack.iter())
+                    .find(|ui| ui.unique_id == before.unique_id)?;
+                Some(shown.max_rect.min - before.max_rect.min)
+            })
+            .unwrap_or_default();
+        let rect = self.rect.translate(offset);
+        Self { rect, ..self }
     }
 }
 
@@ -591,8 +613,8 @@ impl ViewportKeys {
         let last_focused = self
             .last_focused_stop_in_layers_of(&stops)
             .filter(|_| reachable_focus.is_none());
-        // `Tab` cannot reach this stop now. We add it only to mark its place in the
-        // order, and outside its group it has its own place.
+        // The keys cannot reach this stop now. We add it only to mark its place in
+        // the order, and outside its group it has its own place.
         let marker = last_focused
             .filter(|last_focused| !is_reachable(last_focused.id))
             .map(|last_focused| {
@@ -1257,6 +1279,59 @@ mod tests {
             activated_in_frame(&ctx, &after, vec![]);
 
             assert_eq!(focus_after_each_event(&ctx, &after, [key]), [Some(target)]);
+        }
+    }
+
+    #[test]
+    fn given_contents_that_move_after_a_control_is_gone_when_tab_pressed_then_its_neighbor() {
+        const ROWS: [&str; 6] = ["row 0", "row 1", "row 2", "row 3", "row 4", "row 5"];
+        for (gone, next, previous) in [
+            ("row 3", "row 4", "row 2"),
+            ("row 4", "row 5", "row 3"),
+            ("row 5", "below", "row 4"),
+        ] {
+            for (key, target) in [(press(Key::Tab), next), (shift_tab(), previous)] {
+                for is_removed in [true, false] {
+                    let ctx = context(appearance_with(""));
+                    let run = |is_gone: bool, offset: Option<f32>, events| {
+                        frame(&ctx, window_input_with(events), |ui| {
+                            let mut area = scroll_area("rows", 100.0);
+                            if let Some(offset) = offset {
+                                area = area.vertical_scroll_offset(offset);
+                            }
+                            area.show(ui, |ui| {
+                                for row in ROWS {
+                                    let is_row_gone = is_gone && row == gone;
+                                    if is_row_gone && is_removed {
+                                        continue;
+                                    }
+                                    let (_, rect) = ui.allocate_space(CONTROL_SIZE);
+                                    Control::new(Id::unique(row), rect)
+                                        .enabled(!is_row_gone)
+                                        .act_on_release(ui);
+                                }
+                            });
+                            add_next(ui, "below");
+                        });
+                    };
+                    run(false, None, vec![]);
+                    request_focus(&ctx, Id::unique(gone));
+                    let end_of_area = Some(1000.0);
+                    run(false, end_of_area, vec![]);
+                    run(false, None, vec![]);
+
+                    run(true, None, vec![]);
+                    if !is_removed {
+                        run(true, Some(0.0), vec![]);
+                    }
+                    run(true, None, vec![]);
+                    run(true, None, vec![]);
+                    run(true, None, vec![key.clone()]);
+
+                    let case = format!("{gone}, removed: {is_removed}, {key:?}");
+                    assert_eq!(focused_id(&ctx), Some(Id::unique(target)), "{case}");
+                }
+            }
         }
     }
 
