@@ -60,18 +60,19 @@ The frame flow is as follows:
 | `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends), the `progress` cursor, the keys that a closed menu gives to its parent, and the mesh conversions. |
 | `//userspace/shell:core_test` | host | It checks the shell command parser, the path resolution and `tree`. |
 | `//tests/support:test` | host | It checks the CRC-32 of the VNC PNG encoder. |
-| `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows side by side. It checks each pixel of the screen after a client ends and after a client destroys its window. |
+| `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows side by side. After a client ends and after a client destroys its window, it checks each pixel of the screen, except the pixel below the pointer and the title bars. |
 | `//tests/ui/compositor_scene:composition` | QEMU | It draws a scene with layers and an opacity on `/dev/render0` and checks pixels of the picture. |
 | `//tests/ui/compositor_input:compositor_input` | QEMU | It has two egui windows side by side. It checks that text goes only to the focused window, that a press moves the focus, and that pointer positions are relative to the window. It also checks `Super`, a drag out of the window, `ConfigChanged`, and the focus after a window closes. |
 | `//tests/ui/compositor_input:unread_events` | QEMU | A client that does not read its events does not stop the other clients. The compositor ends its connection. |
 | `//tests/ui/window_management:window_management` | QEMU | It opens three windows and compares each place with the dwindle layout and the gaps. It does each shortcut for windows and workspaces, changes sizes with the keyboard, drags the two gaps, and checks the `resize` shapes of the cursor. A program then opens a window by itself and a window for the user. At the end, a program closes its window while a program that it started still runs. |
+| `//tests/ui/window_frame:window_frame` | QEMU | It compares the places and the colors of the frame with the theme in the light theme, in the dark theme, and at a scale of 150 %. It uses the close button and its tooltip, the drag of a title bar, and the double press. It opens a menu, a launcher, a client with a slow start, and a client that does not answer. |
 | `//tests/ui/window_management:overlays` | QEMU | A shortcut for the windows hides the launcher, closes a menu, and takes the keyboard from the bar. A press outside a menu starts no drag. A window covers the full screen and the bar. A new window takes the keyboard from the bar and closes a menu. |
 | `//tests/ui/window_management:settings` | QEMU | The settings change to the dark theme, a scale of 150 %, and the layout `Dvorak` while two windows are open. The gaps, the desktop, the cursor, the typed text, and the shortcuts change. |
 | `//tests/ui/window_management:stored_theme` | QEMU | The settings file has the dark theme before the system starts. The desktop has the color of that theme. |
 | `//tests/ui/shell_state:shell_state` | QEMU | A program without a surface prints each snapshot and each change of a status value. The test opens windows, moves one to workspace 2, and closes windows on the two workspaces. A bar sends each command of the `shell` area, and a notification sets a status value. A window whose size changes without an input draws the new size. |
 | `//tests/ui/shell_state:activation` | QEMU | The four shortcuts for the layer surfaces send `Activate`. The launcher gets the text that the user types before it appears. The menus close for the launcher and for the bar, and `Super`+`B` ends the full screen. The bar gets the keyboard again after a notification that hides. |
 | `//tests/ui/shell_state:pointer_focus` | QEMU | With the setting `pointer` for the focus, a motion above a window does not take the keyboard from the bar. |
-| `//tests/ui/window_events:configure` | QEMU | The only window gets the size of the screen without the gaps. A second buffer is visible only after its `Finish`. |
+| `//tests/ui/window_events:configure` | QEMU | The only window gets the size of the screen without the gaps and the frame. A second buffer is visible only after its `Finish`. |
 | `//tests/ui/window_events:resize` | QEMU | A probe takes the place of the compositor. It sends new sizes and positions to an egui window and reads each frame back. |
 | `//tests/ui/window_events:paste` | QEMU | A text that one window copies is in a second window after a paste. The compositor gets the title and the commands of the window. |
 | `//tests/ui/window_events:no_answer` | QEMU | The compositor finds a client that does not answer, and it sees that the client continues. |
@@ -92,8 +93,9 @@ The frame flow is as follows:
 | `//userspace/compositor:popups_test` | host | It checks the place of a popup, the popup that has the keyboard, and the popups that close together. |
 | `//userspace/compositor:layers_test` | host | It checks the place of a layer surface, the work area, the longest fade, and the surface that gets an activation. It also checks that the launcher and the shortcut sheet hide each other. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
-| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, the keys that wait for a surface, and the hidden cursor. |
-| `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. It also checks the key of each system shortcut, the size change mode, the drag of a gap, and the focus below the pointer. |
+| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, the keys that wait for a surface, the presses on a frame, and the hidden cursor. |
+| `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. It also checks the key of each system shortcut, the size change mode, the drag of a gap and of a title bar, the double press, the close button, and the focus below the pointer. |
+| `//userspace/compositor:frame_test` | host | It checks the colors, the places, and the texts of a frame, the division of a tile, and the time of the tooltip. |
 | `//userspace/compositor:shell_test` | host | It checks the snapshot of the windows and the workspaces, and which change of the snapshot and of a status value a subscriber gets. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
 | `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, the events that a client drops, and the longest clipboard text. |
@@ -362,34 +364,48 @@ The sections are in rank order.
 
 ### 4.1 Binary size and the disks
 
-The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 134 MB, with about 80 MB of `.debug_*`. The opt builds are about 6-7 MB. Thus a disk with egui programs sets `optimized = True` in `ext2_image`, and its files are `opt` builds. The test disks with an egui binary (`egui_smoke_disk`, `egui_demo_disk`, `shell_disk`) have the default size of 64M, and `//muffinos:disk` is 256M. If you strip the debug info, the size probably decreases by a large amount. No measurement of this exists.
+The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 134 MB, with about 80 MB of `.debug_*`. The opt builds are about 6-7 MB. Thus a disk with egui programs sets `optimized = True` in `ext2_image`, and its files are `opt` builds. The exception is `compositor_disk`: it has a `fastbuild` compositor, which contains egui, and its size is 512M. The other test disks with an egui binary (`egui_smoke_disk`, `egui_demo_disk`, `shell_disk`) have the default size of 64M, and `//muffinos:disk` is 256M. If you strip the debug info, the size probably decreases by a large amount. No measurement of this exists.
 
 ### 4.2 Compositor input routing and keyboard focus
 
 The compositor selects a maximum of one surface for the pointer and a maximum of one surface for the keyboard. Sections 3.8 and 3.9 give the additional rules for a layer surface and for a popup. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
 
-- While no button is down, the top visible surface below the cursor has the pointer. A tooltip does not count. The surface with the pointer gets the pointer events, with the exception of a press that closes a menu, hides the launcher, or starts a drag of a gap, and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
+- While no button is down, the top visible surface below the cursor has the pointer. A tooltip does not count. No client gets the pointer on the border or on the title bar of a window, or in the content area of a window without a buffer. When the last buffer is smaller than the content area, the client also gets the pointer next to the buffer. The surface with the pointer gets the pointer events, with the exception of a press that closes a menu, hides the launcher, or starts a drag of a gap, and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
 - While a button is down, the pointer stays with the surface that got the first press, also when that layer surface hides. The next rule gives the one exception. When no surface got the first press, or when that surface closes, no surface gets the pointer until the release of all buttons.
 - A press that closes a menu, hides the launcher, or starts a drag of a gap takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
-- A window that gets a press becomes the focused window. The same press also goes to the content. A press on a layer surface or on a popup does not change the focused window.
+- A window that gets a press becomes the focused window. The same press also goes to the content, if the press is there and the client has a buffer. A press on the border or on the title bar goes to no client. Section 4.3 gives the functions of the frame. A press on a layer surface or on a popup does not change the focused window.
 - A key event goes only to the surface that has the keyboard. This is the focused window when no menu and no layer surface takes the keyboard. A key together with `Super` goes to no surface.
 - A press of a key together with `Super` can be a shortcut of the settings table. `WindowManager` does the actions for the windows and the workspaces. Such an action also closes the open menus, hides a visible surface with the keyboard mode `Exclusive`, and ends the activation of a layer surface, so the keyboard goes back to the windows. The shortcuts for the launcher, the shortcut sheet, the bar, and the newest notification send `Activate` to the layer surface with that role. A system shortcut works in each application. Thus `Super`+`B` first ends the full screen of a window that covers the bar.
-- After `Super`+`R`, the arrow keys change the size of the focused window, and no surface gets a key. `Enter` and `Esc` end this mode. It also ends when a menu or a layer surface gets the keyboard, when the focused window changes, when one window hides the others, and when a drag of a gap starts.
+- After `Super`+`R`, the arrow keys change the size of the focused window, and no surface gets a key. `Enter` and `Esc` end this mode. It also ends when a menu or a layer surface gets the keyboard, when the focused window changes, when one window hides the others, and when a drag of a gap or of a title bar starts.
 - A window that the user opens becomes the focused window. The first window of a workspace also becomes the focused window. When the focused window closes, the window that takes its space becomes the focused window.
 - A window that the user opens also ends the activation of a layer surface, and it closes a menu of a different surface. It does not hide the launcher.
 - A press of the left button on a gap between two windows, or on the border next to the gap, starts a drag of the gap, if no surface waits for the release of a different button. The windows on the two sides of the gap get their new places at each motion. No surface has the pointer until the release of all buttons. While a menu is open or a surface with the keyboard mode `Exclusive` is visible, the gap does not react.
 - When the setting for the focus is `pointer`, a motion of the pointer above a window gives it the focus, if no button is down, no menu is open, and no surface with the keyboard mode `Exclusive` is visible. A window that moves below the pointer does not get the focus.
 - The cursor has a `resize` shape during a drag of a gap. It also has this shape above a gap between two windows and above the borders next to the gap, while a press there starts a drag. At other places, it has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
+- A new window that gets the focus has the keyboard before its client draws. The keys that the user types in this time stay in the stream until the client reads them. The first frame of an app ends before the first key, so the control with the focus gets the text.
 - A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
 
-These parts are still open:
+This part is still open:
 
-- The compositor does not show which window has the focus.
 - The main disk starts `compositor-demo` and the shell at the same time. The window that opens last gets the focus. When this is the window of the demo, the shell gets keys only after a press in its window or a shortcut that gives it the focus.
 
 ### 4.3 Window size and position
 
 The windows fill the work area side by side. The length `gap.window` of the theme is the gap between two windows and between a window and the edge of the work area. The global scale multiplies it. The rules for the places and for the focus are in `userspace/libs/wm`. `WindowManager` in `userspace/compositor/src/wm/` gives the events to these rules, and `userspace/compositor/src/clients/windows.rs` applies the effects.
+
+The compositor draws the frame of each window. The place that the layout gives to a window is its tile, and the content of the client is the tile without the frame:
+
+- The frame has a border on each side (`line.window`) and a title bar (`size.row`) with a line at its bottom. The title bar shows the icon, the title, and the close button. A window in the full screen has no border and no title bar.
+- `userspace/compositor/src/frame/` draws the frame with egui and `muffin_ui`. It has one egui context and one painter for all windows. `userspace/compositor/src/clients/frame.rs` gives each window one texture with the size of its tile, below the buffers of the client. It draws the texture again only when the size of the tile, the text of the title bar, the focus, the state of the close button, the full screen, or the configuration changed.
+- The frame does not wait for the first buffer of the client. Before this buffer, it has an empty content area in the color `surface`. The user also sees this area where the last buffer of the client is smaller than the content.
+- The window that has the keyboard has the look with the focus, also while a menu of that window has the keyboard. While a layer surface or a menu of a layer surface has it, no window has this look.
+- The title starts with `•` for unsaved changes. `(no answer)` is after the title when the window has the flag `no answer`. A title that is too long ends with `…`, and it becomes shorter before `(no answer)` does.
+- A release on the pressed close button sends `CloseRequested`, as `Super`+`Q` and `CloseWindow` do. When the window has the flag `no answer`, each of the three removes the window and ends the connection. The tooltip of the button appears when the pointer rests on it.
+- The user drags the title bar more than 6 px (at a scale of 100 %) to start the drag of the window. An outline shows the new place, and the release puts the window there. The cursor has the shape `move`, or `not-allowed` above a place that the window cannot get.
+- A second press on the title bar in 300 ms and in 6 px (at a scale of 100 %) makes the window fill the workspace, or ends this state.
+- A tile that is smaller than the frame shows its border and the part of the title bar that fits. The content has no pixels.
+
+When the file `/etc/muffin/ui-probe` exists, the compositor prints the places of the parts of each frame with the names `<application id>-frame`, `-frame-content`, `-frame-title-bar`, `-frame-icon`, `-frame-title`, and `-frame-close-button`. It prints the outline of a drag as `drop-outline` and the tooltip as `close-tooltip`.
 
 A client tells in `OpenWindow` why it opens the window:
 
@@ -401,20 +417,15 @@ A second `ProgramStart` on one connection and a serial that no input has are the
 
 The messages are in `userspace/libs/compositor-protocol/src/window.rs`:
 
-- A client sends `OpenWindow`. The compositor answers and then sends `Configure` with the size and the screen position. When a window opens or closes, the other windows can also get a `Configure`.
+- A client sends `OpenWindow`. The compositor answers and then sends `Configure` with the size and the screen position of the content. When a window opens or closes, the other windows can also get a `Configure`.
 - The client asks for a buffer of the new size with `NewBuffer`. It draws only into its last buffer. The old buffer stays on the screen until the first `Finish` with damage of the new one.
-- The compositor can send `Configure` at any time. `App` then draws its next frame in the new size. Until then, the compositor cuts off the part of the old buffer that is outside the new place.
+- The compositor can send `Configure` at any time. `App` then draws its next frame in the new size. Until then, the compositor cuts off the part of the old buffer that is outside the new content area.
 - With `SetFullScreen`, the focused window of a workspace covers the screen. The surfaces of the layer `Bar` are then not on the screen, their popups close, and they do not get the keyboard. The work area does not change. The full screen ends at a request with `false`, at `Super`+`F`, and at `Super`+`B`. It also ends when a different window of the workspace gets the focus, and when the window closes or moves to a different workspace.
 - The compositor draws after each request of a client and after each group of input events. Thus all windows get their new places in the same frame.
 
-The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
+The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, the title shows it, and the compositor prints a line.
 
 The connection of a client ends when the client drops its `Connection`, for example together with its `App`. The compositor then removes the surface. A program that the client started during the connection has a copy of it, because `fork` copies each file descriptor and the kernel has no close-on-exec flag. Thus a client that ends without this drop, for example with `process::exit` or while its `App` is on a different thread, can leave its surface on the screen until the programs that it started end.
-
-These parts are still open:
-
-- The user can move a window to a different place only with the keyboard.
-- The compositor prints the title, the commands, and the flag `no answer`, but the screen does not show them.
 
 ### 4.4 Pointer drift
 
@@ -454,7 +465,7 @@ The output area has no text selection. The output area does not wrap long lines.
 
 ### 4.12 Smaller problems
 
-- Windows are opaque blits with no alpha blend. The compositor uses a blend only for a fade and for the cursor. The painter clears to an opaque color each frame.
+- Windows are opaque blits with no alpha blend. The compositor uses a blend only for a fade and for the cursor. Thus the corners of a window are not round when a theme gives the token `radius`. The painter clears to an opaque color each frame.
 - `max_texture_side` is a fixed 2048, because no host limit reaches userspace and shm needs physically contiguous frames.
 - Kernel submits are synchronous. If the kernel becomes asynchronous, the painter needs two buffer sets and a fence wait.
 - `ready` in `egui-demo` comes after the first frame that moves no widget. This is a heuristic for the egui layout frames.
