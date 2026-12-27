@@ -1,8 +1,9 @@
 //! This crate runs egui in a window of the Muffin OS compositor.
 //!
-//! - [`Window`] connects to the compositor, gets a texture for each size of the
-//!   window, shows frames with `Damage` and `Finish`, and receives the events of
-//!   the compositor. [`WindowOptions`] has the data of a new window.
+//! - [`Surface`] gets a texture for each size of the surface, shows frames with
+//!   `Damage` and `Finish`, and receives the events of the compositor.
+//! - [`Window`] is a surface with a title and commands. [`WindowOptions`] has the data
+//!   of a new window.
 //! - [`InputMapper`] turns the seat events of the compositor into egui events.
 //! - [`Painter`] draws the egui meshes with virgl.
 //! - [`App`] runs the event loop of a window: it waits for an event or for the repaint
@@ -20,11 +21,15 @@
 #[cfg(target_os = "muffin")]
 mod app;
 mod cursor;
+#[cfg(target_os = "muffin")]
+mod frame_loop;
 mod input;
 #[cfg(any(target_os = "muffin", test))]
 mod mesh;
 #[cfg(target_os = "muffin")]
 mod painter;
+#[cfg(target_os = "muffin")]
+mod surface;
 #[cfg(target_os = "muffin")]
 mod window;
 
