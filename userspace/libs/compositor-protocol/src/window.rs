@@ -13,7 +13,7 @@ use std::os::unix::net::UnixStream;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Request, Response};
+use crate::seat::InputSerial;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisplayInfoRequest {}
@@ -149,19 +149,7 @@ pub enum WindowEvent {
     CommandRequested(CommandRequestedEvent),
 }
 
-impl TryFrom<Response> for WindowResponse {
-    type Error = io::Error;
-
-    fn try_from(response: Response) -> io::Result<Self> {
-        match response {
-            Response::Window(response) => Ok(response),
-            other => Err(unexpected_area(&other)),
-        }
-    }
-}
-
 /// Drops the events that arrive before the response, as [`crate::call`] does.
 pub fn call(stream: &UnixStream, request: WindowRequest) -> io::Result<WindowResponse> {
-    let Response::Window(response) = crate::call(stream, &Request::Window(request))?;
-    Ok(response)
+    crate::call(stream, &Request::Window(request))?.try_into()
 }

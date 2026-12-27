@@ -16,6 +16,7 @@ pub mod seat;
 pub mod window;
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::thread::sleep;
@@ -24,7 +25,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::seat::SeatEvent;
+use crate::seat::{SeatEvent, SeatRequest, SeatResponse};
 use crate::window::{WindowEvent, WindowRequest, WindowResponse};
 
 pub const SOCKET_PATH: &str = "/var/run/compositor.sock";
@@ -39,11 +40,17 @@ pub const MAX_MESSAGE_BYTES: u32 = 64 * 1024;
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
     Window(WindowRequest),
+    Seat(SeatRequest),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Response {
     Window(WindowResponse),
+    Seat(SeatResponse),
+}
+
+fn unexpected_response(response: &impl fmt::Debug) -> io::Error {
+    io::Error::other(format!("unexpected response {response:?}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

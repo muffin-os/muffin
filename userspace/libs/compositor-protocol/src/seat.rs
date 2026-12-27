@@ -1,5 +1,6 @@
 //! The messages of the `seat` area. The seat is the keyboard and the mouse of
-//! the user.
+//! the user. The area also tells the clients that the user changed the settings
+//! or the theme.
 //!
 //! The compositor reads the input devices and sends each event to one window.
 //! The key events go to the window that has the focus. The pointer events go to
@@ -15,10 +16,10 @@ use std::os::unix::net::UnixStream;
 use libinput::{ButtonState, KeyCode, Modifiers, MouseButton};
 use serde::{Deserialize, Serialize};
 
-use crate::{Request, Response, unexpected_area};
+use crate::Request;
 
-/// Asks the compositor to send [`ConfigChangedEvent`] to all clients. The client
-/// sends this request after it stores the settings or the theme.
+/// The client stored new settings or a new theme. The compositor sends [`ConfigChangedEvent`] to
+/// all clients, also to this one.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotifyConfigChangedRequest {}
 
@@ -61,7 +62,6 @@ pub struct GetClipboardResponse {
     pub text: String,
 }
 
-/// A request of the `seat` area.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SeatRequest {
     SetCursor(SetCursorRequest),
@@ -70,7 +70,6 @@ pub enum SeatRequest {
     NotifyConfigChanged(NotifyConfigChangedRequest),
 }
 
-/// The answer to the [`SeatRequest`] with the same name.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SeatResponse {
     SetCursor(SetCursorResponse),
@@ -79,18 +78,7 @@ pub enum SeatResponse {
     NotifyConfigChanged(NotifyConfigChangedResponse),
 }
 
-impl TryFrom<Response> for SeatResponse {
-    type Error = io::Error;
-
-    fn try_from(response: Response) -> io::Result<Self> {
-        match response {
-            Response::Seat(response) => Ok(response),
-            other => Err(unexpected_area(&other)),
-        }
-    }
-}
-
-/// Sends `request` and reads the response, as [`crate::call`] does.
+/// Drops the events that arrive before the response, as [`crate::call`] does.
 pub fn call(stream: &UnixStream, request: SeatRequest) -> io::Result<SeatResponse> {
     crate::call(stream, &Request::Seat(request))?.try_into()
 }
@@ -204,8 +192,7 @@ pub struct PointerWheelEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PointerLeaveEvent {}
 
-/// The files of the settings or the theme changed. Each client gets this event,
-/// also a client without a window and the client that sent the request.
+/// See [`NotifyConfigChangedRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigChangedEvent {}
 
@@ -217,4 +204,5 @@ pub enum SeatEvent {
     PointerButton(PointerButtonEvent),
     PointerWheel(PointerWheelEvent),
     PointerLeave(PointerLeaveEvent),
+    ConfigChanged(ConfigChangedEvent),
 }

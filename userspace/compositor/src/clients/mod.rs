@@ -10,7 +10,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use compositor_cursor::pointer::Pointer;
-use compositor_protocol::seat::SeatEvent;
+use compositor_protocol::seat::{
+    ConfigChangedEvent, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
+    SeatRequest, SeatResponse,
+};
+use compositor_protocol::window::WindowRequest;
 use compositor_protocol::{Event, Request, Response};
 use compositor_scene::Screen;
 use compositor_scene::stack::{SurfaceId, SurfaceStack};
@@ -56,9 +60,9 @@ struct Client {
 }
 
 impl Client {
-    fn serve(
+    fn serve_window(
         &mut self,
-        request: Request,
+        request: WindowRequest,
         screen: &mut Screen,
         is_probing: bool,
     ) -> io::Result<Option<WindowChange>> {
@@ -66,11 +70,7 @@ impl Client {
             response,
             fd,
             change,
-        } = match request {
-            Request::Window(request) => {
-                window::answer(&mut self.window, request, screen, is_probing)?
-            }
-        };
+        } = window::answer(&mut self.window, request, screen, is_probing)?;
         self.outbox.push_response(response);
         if let Some(fd) = fd {
             self.outbox.push_fd(fd)?;
@@ -412,12 +412,32 @@ impl Clients {
         if self.seat.pointer().buttons().is_any_down() && !self.windows.holds_pointer() {
             return;
         };
-        match client.serve(request, screen, self.is_probing) {
-            Ok(Some(change)) => self.update_seat(id, &change, screen),
-            Ok(None) => {}
-            Err(e) => return self.disconnect(id, &e, screen),
+        match request {
+            Request::Window(request) => {
+                match client.serve_window(request, screen, self.is_probing) {
+                    Ok(Some(change)) => self.update_seat(id, &change, screen),
+                    Ok(None) => {}
+                    Err(e) => return self.disconnect(id, &e, screen),
+                }
+            }
+            Request::Seat(SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {})) => {
+                client
+                    .outbox
+                    .push_response(Response::Seat(SeatResponse::NotifyConfigChanged(
+                        NotifyConfigChangedResponse {},
+                    )));
+                self.send_config_changed();
+            }
         }
         Ok(())
+    }
+
+    fn send_config_changed(&mut self) {
+        for client in self.clients.values_mut() {
+            client
+                .outbox
+                .push_event(Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})));
+        }
     }
 
     fn update_seat(&mut self, id: ClientId, change: &WindowChange, screen: &Screen) {
