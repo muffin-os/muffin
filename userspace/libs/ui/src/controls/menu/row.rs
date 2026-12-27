@@ -174,7 +174,12 @@ impl<'a> MenuRow<'a> {
             // An arrow key gives the focus to a neighbor for a moment, before the
             // row opens a menu and gives it back.
             if !is_opened_by_arrow && let Some(tooltip) = row.tooltip(element) {
-                Tooltip::new(tooltip).show(ui, &control.response);
+                Tooltip::new(tooltip)
+                    .has_cursor(disabled_title_at_cursor == Some(title))
+                    // `Down` and `Up` can give the focus to a neighbor for a moment, before
+                    // the row gives it back to the title.
+                    .ignores_arrival(is_opened_by_arrow)
+                    .show(ui, &control.response);
             }
         }
         row.record(ctx);
@@ -433,12 +438,31 @@ impl<'a> Row<'a> {
             .find(|title| self.is_enabled(*title))
     }
 
-    fn element_at(&self, position: Pos2) -> Option<&TitleElement> {
+    fn visible_element_of(&self, title: Title) -> Option<&RowElement> {
+        let title = match title {
+            Title::Menu(index) if index >= self.first_hidden_index() => Title::More,
+            _ => title,
+        };
+        self.elements
+            .iter()
+            .find(|element| element.title() == title)
+    }
+
+    fn other_element_at(
+        &self,
+        ctx: &Context,
+        open: &OpenTitle,
+        position: Pos2,
+    ) -> Option<&RowElement> {
+        if open.menu.covers(ctx, position) {
+            return None;
+        }
         self.elements
             .iter()
             // The edge between two titles is a part of the right title only.
             // `Rect::contains` is true for the two titles.
             .rfind(|element| element.rect.contains(position))
+            .filter(|element| element.title != open.title)
     }
 
     fn focused_element(&self, ctx: &Context) -> Option<&RowElement> {
@@ -526,15 +550,18 @@ impl<'a> Row<'a> {
                 _ => None,
             })
         });
-        let target = position
-            .filter(|&position| !open.menu.covers(ui.ctx(), position))
-            .and_then(|position| self.element_at(position))
-            .filter(|element| element.title != open.title && self.is_enabled(element.title));
-        if let Some(target) = target
-            && let Some(open) = state.open.take()
-        {
-            let menu = open.menu.moved_to(ui.ctx(), target.rect);
-            self.replace_menu(ui.ctx(), state, &open, target.title, menu);
+        let Some(position) = last_position else {
+            return;
+        };
+        let next = state.open.as_ref().and_then(|open| {
+            let element = self.other_element_at(ctx, open, position)?;
+            self.is_enabled(element.title()).then(|| {
+                let menu = open.menu.opened_by_cursor(ctx, element.rect);
+                self.open_in_place_of(ctx, open, element.title(), menu)
+            })
+        });
+        if next.is_some() {
+            state.open = next;
         }
     }
 

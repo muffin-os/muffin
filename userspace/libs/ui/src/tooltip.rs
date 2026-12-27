@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use egui::{
     Context, Event, Galley, Id, Modifiers, Painter, Pos2, Rect, Response, Stroke, StrokeKind, Ui,
-    Vec2, vec2,
+    Vec2, ViewportId, vec2,
 };
 use muffin_theme::{Length, Role, TextStyle};
 
@@ -37,6 +37,7 @@ pub fn join_parts(parts: &[&str]) -> String {
 pub struct Tooltip<'a> {
     text: &'a str,
     anchor: Anchor,
+    has_cursor: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -85,6 +86,7 @@ impl<'a> Tooltip<'a> {
         Self {
             text,
             anchor: Anchor::Control,
+            has_cursor: false,
         }
     }
 
@@ -120,7 +122,7 @@ impl<'a> Tooltip<'a> {
             .lock()
             .viewports
             .get(ctx.viewport_id())
-            .is_visible(ctx, control, self.anchor);
+            .is_visible(ctx, control, self.anchor, self.has_cursor);
         if !is_visible {
             return;
         }
@@ -238,7 +240,14 @@ enum HoverTooltip {
 }
 
 impl ViewportTooltip {
-    fn is_visible(&mut self, ctx: &Context, control: &Response, anchor: Anchor) -> bool {
+    /// `has_cursor` is the value of [`Tooltip::has_cursor`].
+    fn is_visible(
+        &mut self,
+        ctx: &Context,
+        control: &Response,
+        anchor: Anchor,
+        has_cursor: bool,
+    ) -> bool {
         let id = control.id;
         let (is_menu_item, is_reached_by_key) = match anchor {
             Anchor::Control => (false, keys::arrival(ctx, id).is_some()),
@@ -321,10 +330,27 @@ impl ViewportTooltip {
         }
     }
 
-    fn begin_pass(&mut self, ctx: &Context) {
-        // The mouse or the program can move the focus, and the program can
-        // remove the control.
-        self.reached_by_key.take_if(|reached| !reached.is_confirmed);
+    fn rest_on_control_below(&mut self, ctx: &Context, ended_hover: &Hover) {
+        if let HoverInPass::NotAddedYet {
+            control_below_it: Some(control),
+        } = ended_hover.this_pass
+        {
+            self.rest_on(ctx, control);
+        }
+    }
+
+    fn note_key_press(&mut self, event: &Event) {
+        match event {
+            Event::Key { pressed: true, .. } => self.has_key_press_in_pass = true,
+            // egui has no key event for a modifier key.
+            Event::ModifiersChanged(modifiers) => {
+                self.has_key_press_in_pass |= !self.pressed_modifiers.contains(*modifiers);
+                self.pressed_modifiers = *modifiers;
+            }
+            Event::WindowFocused(false) => self.pressed_modifiers = Modifiers::NONE,
+            _ => {}
+        }
+    }
 
     fn begin_pass(&mut self, ctx: &Context) {
         // The mouse or the program can move the focus, and the program can remove the
@@ -353,20 +379,32 @@ impl ViewportTooltip {
             is_dismissed || is_cursor_moved && reached.is_menu_item
         });
         self.cursor = cursor;
+        if self.has_key_press_in_pass {
+            self.hide_until_cursor_leaves();
+        }
         if let Some(hover) = &mut self.hover {
             hover.this_pass = HoverInPass::NotAddedYet {
                 control_below_it: None,
             };
-            if let Phase::Resting { still_since_secs } = &mut hover.phase {
+            if let HoverTooltip::Delayed {
+                cursor_still_since_secs,
+            } = &mut hover.tooltip
+            {
                 if is_cursor_moved {
-                    *still_since_secs = now_secs;
-                } else if remaining_delay(ctx, *still_since_secs).is_zero() {
+                    *cursor_still_since_secs = now_secs;
+                } else if remaining_delay(ctx, *cursor_still_since_secs).is_zero() {
                     // We do this before the program adds its controls, so that the tooltips
                     // of two controls do not show in one frame.
-                    hover.tooltip = HoverTooltip::Visible;
+                    hover.phase = Phase::Visible;
                     self.reached_by_key = None;
                 }
             }
+        }
+    }
+
+    fn hide_until_cursor_leaves(&mut self) {
+        if let Some(hover) = &mut self.hover {
+            hover.tooltip = HoverTooltip::HiddenUntilCursorLeaves;
         }
     }
 
@@ -406,7 +444,16 @@ impl egui::Plugin for Tooltips {
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx();
-        self.viewports.begin_pass(ctx.viewport_id()).begin_pass(ctx);
+        let viewport = ctx.viewport_id();
+        let tooltip = self.viewports.begin_pass(viewport);
+        tooltip.begin_pass(ctx);
+        if tooltip.has_key_press_in_pass && viewport != ViewportId::ROOT {
+            // A menu in a popup has the keyboard. The cursor can rest on a control of the
+            // window.
+            self.viewports
+                .get_or_default(ViewportId::ROOT)
+                .hide_until_cursor_leaves();
+        }
     }
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
@@ -418,7 +465,7 @@ impl egui::Plugin for Tooltips {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::mem;
 
     use egui::{FullOutput, Key, RawInput, ScrollArea, Shape, pos2};

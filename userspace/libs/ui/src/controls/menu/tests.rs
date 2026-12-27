@@ -1932,6 +1932,58 @@ fn given_open_menu_when_cursor_moves_to_a_disabled_title_then_menu_stays() {
 }
 
 #[test]
+fn given_open_menu_when_cursor_rests_on_a_disabled_title_then_reason_until_a_key_goes_down() {
+    for host in MenuHost::ALL {
+        let mut menus = menus();
+        menus[1].disabled_reason = Some(REASON.to_owned());
+        let mut window = Window::with_menus_in(host, menus);
+        window.open_with_mouse(0);
+        let title = window.title(1);
+        let rest_on = |window: &mut Window, position| {
+            window.move_to(position);
+            assert!(!window.has_text(REASON), "{host:?}");
+            window.let_cursor_rest();
+        };
+        rest_on(&mut window, title.center());
+        assert!(window.top_text_rect(REASON).top() > title.bottom());
+        assert_eq!(window.menus_on_screen().len(), 1);
+
+        window.key_down(Key::ArrowDown);
+        assert!(!window.has_text(REASON), "{host:?}");
+        assert_eq!(window.menus_on_screen().len(), 1);
+        window.key_up(Key::ArrowDown);
+
+        rest_on(&mut window, title.center() + vec2(0.0, 200.0));
+        rest_on(&mut window, title.center());
+        assert!(window.has_text(REASON), "{host:?}");
+        window.move_to(window.title(2).center());
+        assert!(!window.has_text(REASON), "{host:?}");
+        assert_eq!(
+            window.menus_on_screen()[0].min,
+            window.title(2).left_bottom()
+        );
+    }
+}
+
+#[test]
+fn given_hidden_menu_opened_with_keys_when_cursor_rests_on_more_then_no_tooltip() {
+    let appearance = appearance_with("");
+    let width = row_width_for_two_titles_and_more();
+    for mut window in [
+        Window::with(appearance.clone(), menus(), width),
+        Window::with_popups(appearance, menus(), width),
+    ] {
+        window.click(window.more().center());
+        window.key(Key::ArrowDown);
+        window.key(Key::Enter);
+        assert!(window.has_text("Cut"));
+
+        window.let_cursor_rest();
+        assert!(window.has_text("Cut") && !window.has_text("More"));
+    }
+}
+
+#[test]
 fn given_edge_between_two_parts_when_cursor_on_it_then_the_part_after_the_edge() {
     let mut window = Window::new();
     window.open_with_mouse(0);
