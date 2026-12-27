@@ -3,7 +3,7 @@
 # Dark theme
 
 The dark theme uses the same roles as the light theme. The surfaces are dark cool grays.
-The pastel step 300 of each hue has sufficient contrast on dark surfaces. Thus the dark theme uses this step for fills, lines, and text.
+The pastel step 300 of each hue has sufficient contrast on dark surfaces. Thus the dark theme uses this step for fills at rest, lines, and text.
 
 ![The mock shows a screen in the dark theme with three windows.](../mocks/overview-dark.svg)
 

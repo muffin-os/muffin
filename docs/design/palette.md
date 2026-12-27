@@ -54,11 +54,14 @@ Some colors have a lower chroma, because the display cannot show the full value.
 |---|---|---|---|
 | 100 | 0.955 | 0.028 | The design reserves this step for tinted backgrounds. |
 | 200 | 0.91 | 0.052 | This step is for selected text in the light theme. It is also the accent in the hover state in the dark theme. |
-| 300 | 0.86 | 0.078 | This step is the pastel color. It is for all fills. It is also for lines and text in the dark theme. |
+| 300 | 0.86 | 0.078 | This step is the pastel color. It is the fill of an element at rest. It is also for lines and text in the dark theme. |
 | 400 | 0.79 | 0.1 | This step is the accent in the hover state in the light theme. It is also the accent in the pressed state in the dark theme. |
 | 500 | 0.71 | 0.12 | This step is the accent in the pressed state in the light theme. |
 | 600 | 0.56 | 0.12 | This step is for lines in the light theme. |
 | 700 | 0.45 | 0.105 | This step is for text in the light theme. It is also for selected text in the dark theme. |
+
+In the hover state and the pressed state, an accent fill uses a different step.
+The table in [custom themes](theme/custom-themes.md) gives the step for each state.
 
 Eleven neutral colors use hue 250 in OKLCH. Their chroma is from 0.004 to 0.024. The color `white` has no chroma.
 
