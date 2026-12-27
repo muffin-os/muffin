@@ -1,4 +1,4 @@
-use super::effect::{Effect, Snapshot};
+use super::effect::{CursorShape, Effect, Snapshot};
 use crate::layout::{Tile, WindowId};
 
 #[derive(Debug, Clone)]
@@ -6,6 +6,7 @@ pub(super) struct View {
     /// The windows of all workspaces.
     pub(super) windows: Vec<WindowView>,
     pub(super) focused: Option<WindowId>,
+    pub(super) pointer: PointerView,
     pub(super) snapshot: Snapshot,
 }
 
@@ -14,6 +15,39 @@ pub(super) struct View {
 pub(super) struct WindowView {
     pub(super) tile: Tile,
     pub(super) is_visible: bool,
+}
+
+/// The marks that show what the pointer does.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct PointerView {
+    pub(super) cursor: Option<CursorShape>,
+}
+
+impl PointerView {
+    fn cursor(self) -> Option<CursorShape> {
+        match self {
+            PointerView::Plain => None,
+            PointerView::Resize(Axis::Horizontal) => Some(CursorShape::ResizeHorizontal),
+            PointerView::Resize(Axis::Vertical) => Some(CursorShape::ResizeVertical),
+            PointerView::DropTarget(_) => Some(CursorShape::Move),
+            PointerView::NoDropTarget => Some(CursorShape::NotAllowed),
+        }
+    }
+
+    fn drop_outline(self) -> Option<Rect> {
+        match self {
+            PointerView::DropTarget(outline) => Some(outline),
+            PointerView::Plain | PointerView::Resize(_) | PointerView::NoDropTarget => None,
+        }
+    }
+
+    fn effects_to(self, next: PointerView) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if self.drop_outline() != next.drop_outline() {
+            effects.push(Effect::DropOutline(next.drop_outline()));
+        }
+        effects
+    }
 }
 
 impl View {
@@ -71,6 +105,7 @@ impl View {
         if self.focused_window() != next.focused_window() {
             effects.push(Effect::Focus(next.focused_window()));
         }
+        effects.extend(self.pointer.effects_to(next.pointer));
         if self.snapshot != next.snapshot {
             effects.push(Effect::Snapshot(next.snapshot.clone()));
         }

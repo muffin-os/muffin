@@ -13,7 +13,7 @@ impl Point {
         x.hypot(y)
     }
 
-    pub(crate) fn coordinate(self, axis: Axis) -> u32 {
+    fn coordinate(self, axis: Axis) -> u32 {
         match axis {
             Axis::Horizontal => self.x,
             Axis::Vertical => self.y,
@@ -74,11 +74,10 @@ impl Rect {
         }
     }
 
-    /// The coordinate of the left edge or the top edge.
-    pub(crate) fn start(self, axis: Axis) -> u32 {
-        Point {
-            x: self.x,
-            y: self.y,
+    pub(super) fn start(self, axis: Axis) -> u32 {
+        match axis {
+            Axis::Horizontal => self.x,
+            Axis::Vertical => self.y,
         }
     }
 

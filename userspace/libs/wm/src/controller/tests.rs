@@ -52,6 +52,7 @@ struct FakeCompositor {
     windows: HashMap<WindowId, PlacedWindow>,
     full_screen: Option<WindowId>,
     focused: Option<WindowId>,
+    drop_outline: Option<Rect>,
     snapshot: Snapshot,
 }
 
@@ -61,6 +62,7 @@ impl FakeCompositor {
         FakeCompositor {
             windows: HashMap::new(),
             focused: None,
+            drop_outline: None,
             snapshot: controller.snapshot().clone(),
             controller,
         }
@@ -102,6 +104,10 @@ impl FakeCompositor {
                 Effect::Focus(window) => {
                     assert_ne!(self.focused, *window);
                     self.focused = *window;
+                }
+                Effect::DropOutline(outline) => {
+                    assert_ne!(self.drop_outline, *outline);
+                    self.drop_outline = *outline;
                 }
                 Effect::Snapshot(snapshot) => {
                     assert_ne!(self.snapshot, *snapshot);
@@ -195,6 +201,21 @@ impl FakeCompositor {
     fn press(&mut self, key: NamedKey) -> Option<Vec<Effect>> {
         let effects = self.controller.press_key(Some(Key::Named(key)))?;
         Some(self.apply(effects))
+    }
+
+    fn move_pointer(&mut self, x: u32, y: u32) -> Vec<Effect> {
+        let effects = self.controller.move_pointer(Point { x, y });
+        self.apply(effects)
+    }
+
+    fn press_gap(&mut self, x: u32, y: u32) -> Option<Vec<Effect>> {
+        let effects = self.controller.press_gap(Point { x, y })?;
+        Some(self.apply(effects))
+    }
+
+    fn release(&mut self) -> Vec<Effect> {
+        let effects = self.controller.release_pointer();
+        self.apply(effects)
     }
 }
 
@@ -470,6 +491,165 @@ fn size_change_mode_continues_when_a_different_window_opens_or_closes() {
     assert!(compositor.press(NamedKey::Left).is_some());
     compositor.close(C);
     assert!(compositor.press(NamedKey::Left).is_some());
+}
+
+#[test]
+fn cursor_has_a_resize_shape_above_a_gap() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+
+    let expected = [
+        (635, 100, None),
+        (636, 100, Some(CursorShape::ResizeHorizontal)),
+        (643, 100, Some(CursorShape::ResizeHorizontal)),
+        (644, 100, None),
+        (900, 409, None),
+        (900, 410, Some(CursorShape::ResizeVertical)),
+        (900, 417, Some(CursorShape::ResizeVertical)),
+        (900, 418, None),
+    ];
+    for (x, y, shape) in expected {
+        compositor.move_pointer(x, y);
+        assert_eq!(compositor.controller.cursor_override(), shape, "{x}, {y}");
+    }
+
+    compositor.move_pointer(640, 100);
+    let effects = compositor.controller.leave_pointer();
+    assert_eq!(compositor.apply(effects), []);
+    assert_eq!(compositor.controller.cursor_override(), None);
+}
+
+#[test]
+fn cursor_shape_goes_away_when_the_gap_goes_away() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.move_pointer(640, 100);
+
+    compositor.run(Action::FillWorkspace);
+    assert_eq!(compositor.controller.cursor_override(), None);
+    compositor.run(Action::FillWorkspace);
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::ResizeHorizontal)
+    );
+}
+
+#[test]
+fn split_moves_with_the_pointer() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    assert_eq!(compositor.press_gap(100, 100), None);
+
+    let border_of_a = 636;
+    assert_eq!(compositor.press_gap(border_of_a, 100), Some(vec![]));
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::ResizeHorizontal)
+    );
+    assert_eq!(
+        compositor.move_pointer(736, 500),
+        [
+            place(A, rect(4, 32, 734, 764)),
+            place(B, rect(742, 32, 534, 764)),
+        ]
+    );
+    assert_eq!(compositor.move_pointer(736, 600), []);
+
+    compositor.move_pointer(0, 0);
+    assert_eq!(compositor.bounds(A), rect(4, 32, 0, 764));
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::ResizeHorizontal)
+    );
+    compositor.move_pointer(636, 100);
+    assert_eq!(compositor.bounds(A), LEFT);
+
+    assert_eq!(compositor.release(), []);
+    compositor.move_pointer(700, 100);
+    assert_eq!(compositor.bounds(A), LEFT);
+    assert_eq!(compositor.controller.cursor_override(), None);
+}
+
+#[test]
+fn split_between_two_windows_one_above_the_other_moves_with_the_pointer() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B, C]);
+
+    let border_of_b = 411;
+    assert_eq!(compositor.press_gap(900, border_of_b), Some(vec![]));
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::ResizeVertical)
+    );
+    assert_eq!(
+        compositor.move_pointer(100, 511),
+        [
+            place(B, rect(642, 32, 634, 480)),
+            place(C, rect(642, 516, 634, 280)),
+        ]
+    );
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::ResizeVertical)
+    );
+}
+
+#[test]
+fn drag_of_a_gap_ends_when_its_split_goes_away() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.press_gap(640, 100).unwrap();
+
+    compositor.open_by_application(C, "terminal");
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        None,
+        "the pointer can be at a different place than the gap"
+    );
+    compositor.move_pointer(740, 100);
+    assert_eq!(compositor.bounds(B), RIGHT);
+}
+
+#[test]
+fn press_on_a_gap_ends_the_size_change_mode() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.run(Action::ResizeWindow);
+
+    assert_eq!(compositor.press_gap(100, 100), None);
+    assert!(compositor.press(NamedKey::Tab).is_some());
+
+    compositor.press_gap(640, 100).unwrap();
+    assert_eq!(compositor.press(NamedKey::Left), None);
+    compositor.release();
+    assert_eq!(compositor.press(NamedKey::Left), None);
+}
+
+#[test]
+fn window_below_the_pointer_gets_the_focus_with_the_setting() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    assert_eq!(compositor.move_pointer(100, 100), [], "the mode is a press");
+
+    assert_eq!(compositor.set_settings(FOCUS_BY_POINTER), []);
+    assert_eq!(compositor.move_pointer(100, 101), [Effect::Focus(Some(A))]);
+    assert_eq!(compositor.move_pointer(100, 102), []);
+    assert_eq!(
+        compositor.move_pointer(640, 102),
+        [],
+        "the focus stays when the pointer is on a gap"
+    );
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::ResizeHorizontal)
+    );
+    assert_eq!(compositor.move_pointer(800, 102), [Effect::Focus(Some(B))]);
+    assert_eq!(compositor.controller.cursor_override(), None);
+}
+
+#[test]
+fn drag_of_a_gap_does_not_move_the_focus() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.set_settings(FOCUS_BY_POINTER);
+
+    compositor.press_gap(640, 100).unwrap();
+    compositor.move_pointer(0, 100);
+    compositor.move_pointer(300, 100);
+
+    assert_eq!(compositor.focused, Some(B));
 }
 
 #[test]

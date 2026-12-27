@@ -25,27 +25,14 @@ pub enum Effect {
     FullScreen(Option<WindowId>),
     /// With `None`, no window gets the keys.
     Focus(Option<WindowId>),
-    /// Draws the outline of the place that the dragged window gets after the
-    /// release. With `None`, no outline is on the screen.
+    /// The place that the dragged window gets after the release. With `None`, a
+    /// release does not move a window.
     DropOutline(Option<Rect>),
     Snapshot(Snapshot),
 }
 
-/// The data of the window management that the menu bar shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Snapshot {
-    /// One cell for each workspace that exists, in the order of the numbers.
-    pub workspaces: Vec<WorkspaceCell>,
-    /// `None` if the workspace on the screen has no window.
-    pub focused_window: Option<FocusedWindow>,
-    /// `None` if no window fills the workspace on the screen.
-    pub fill_position: Option<FillPosition>,
-}
-
-/// The window that has the focus.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FocusedWindow {
-    pub window: WindowId,
-    pub title: String,
-    pub application: ApplicationId,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    ResizeHorizontal,
+    ResizeVertical,
 }

@@ -42,7 +42,7 @@ use std::mem;
 use muffin_settings::{Direction, TilingLayout, WorkspaceNumber};
 pub use snapshot::{FillPosition, FocusedWindow, Snapshot, WorkspaceCell};
 
-use crate::layout::{Axis, Direction, Geometry, Layout, LayoutError, LayoutKind, WindowId};
+use crate::layout::{Axis, Direction, Geometry, Layout, LayoutError, LayoutKind, Split, WindowId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DisplayId(pub u32);

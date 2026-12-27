@@ -5,7 +5,7 @@
 //! [`Effect`]s, which contains only the changes.
 //!
 //! ```
-//! use muffin_settings::{Action, TilingLayout};
+//! use muffin_settings::{Action, FocusMode, TilingLayout};
 //! use muffin_wm::controller::{Controller, Effect, NewWindow, WindowSettings};
 //! use muffin_wm::layout::{Rect, WindowId};
 //! use muffin_wm::workspace::{ApplicationId, DisplayId, OpenedBy};
@@ -42,12 +42,10 @@ pub use effect::{CursorShape, Effect};
 use muffin_settings::{Action, Direction, FocusMode, Key, NamedKey, TilingLayout, WorkspaceNumber};
 use view::{PointerView, View};
 
-pub use effect::{Effect, FocusedWindow, Snapshot};
-use muffin_settings::{Action, Key, NamedKey, TilingLayout};
-use view::{View, WindowView};
+use crate::layout::{DirectionExt, Geometry, LayoutError, Point, Rect, Spacing, SplitId, WindowId};
+use crate::workspace::{DisplayId, NewWindow, OpenedBy, Snapshot, Workspaces};
 
-use crate::layout::{Direction, Geometry, Layout, LayoutError, Rect, WindowId};
-use crate::workspace::{ApplicationId, DisplayId, OpenedBy, Workspaces};
+const SIZE_STEP_PX_AT_SCALE_1: f32 = 16.0;
 
 /// The pixels that an arrow key moves an edge in the size change mode at a scale
 /// of 100 %.
@@ -92,6 +90,10 @@ enum Mode {
     ChangeSize {
         focused: WindowId,
     },
+    DragGap {
+        split: SplitId,
+        offset_of_press_in_gap: i32,
+    },
 }
 
 /// Holds the windows of one display and decides what the screen shows.
@@ -104,8 +106,6 @@ pub struct Controller {
     settings: WindowSettings,
     workspaces: Workspaces,
     mode: Mode,
-    /// `None` while the pointer is above an element that is not a window or a
-    /// gap.
     pointer: Option<Point>,
     shown: View,
 }
@@ -228,8 +228,8 @@ impl Controller {
     ///
     /// In the size change mode, no key goes to a window. An arrow key moves an
     /// edge of the focused window, and `Enter` or `Esc` ends the mode. The mode
-    /// also ends when a different window gets the focus or when one window hides
-    /// the others.
+    /// also ends when a different window gets the focus, when one window hides
+    /// the others, or when the drag of a gap starts.
     pub fn press_key(&mut self, key: Key) -> Option<Vec<Effect>> {
         let Mode::ChangeSize { .. } = self.mode else {
             return None;
@@ -252,8 +252,15 @@ impl Controller {
         Some(self.update())
     }
 
-    /// Takes a new position of the pointer above a window or a gap. During a
-    /// drag, it takes each position.
+    /// Does nothing outside the size change mode.
+    pub fn end_size_change(&mut self) {
+        if let Mode::ChangeSize { .. } = self.mode {
+            self.mode = Mode::Idle;
+        }
+    }
+
+    /// Takes a movement of the pointer above a window, a gap, or an empty
+    /// workspace. During a drag, it takes each movement.
     ///
     /// During the drag of a gap, the split moves with the pointer. During the
     /// drag of a window, the outline shows the place for the window. At other
@@ -261,20 +268,23 @@ impl Controller {
     /// [`FocusMode::Pointer`].
     pub fn move_pointer(&mut self, point: Point) -> Vec<Effect> {
         self.pointer = Some(point);
-        let has_changed = match self.mode {
-            Mode::DragGap { split, grab_offset } => self.move_gap(split, grab_offset, point),
+        let has_changed_layout_or_focus = match self.mode {
+            Mode::DragGap {
+                split,
+                offset_of_press_in_gap,
+            } => self.move_gap(split, offset_of_press_in_gap, point),
             Mode::DragWindow { .. } => false,
             Mode::Idle | Mode::ChangeSize { .. } => self.focus_below_pointer(point),
         };
-        if has_changed {
+        if has_changed_layout_or_focus {
             self.update()
         } else {
             self.update_pointer()
         }
     }
 
-    /// Tells that the pointer is now above an element that is not a window or
-    /// a gap, for example the menu bar.
+    /// Tells the controller that the pointer is above an element that is not for
+    /// the window management, for example the menu bar.
     pub fn leave_pointer(&mut self) -> Vec<Effect> {
         self.pointer = None;
         self.update_pointer()
@@ -289,16 +299,19 @@ impl Controller {
         self.update_pointer()
     }
 
-    /// Takes a press of the primary button. If `point` is on a gap or on the
-    /// border next to it, the drag of the gap starts. The result is `None` if
-    /// the press is not for a gap. Then nothing changes.
+    /// Starts the drag of the split that [`Layout::split_at`] finds at `point`.
+    /// The result is `None` and nothing changes if no split is there.
+    ///
+    /// [`Layout::split_at`]: crate::layout::Layout::split_at
     pub fn press_gap(&mut self, point: Point) -> Option<Vec<Effect>> {
-        let layout = self.tiled_layout()?;
+        let layout = self.workspaces.tiled_layout()?;
         let split = layout.split_at(point)?;
-        let gap = layout.gap(split)?;
+        let offset_of_press_in_gap = layout
+            .signed_offset_from_gap(split, point)
+            .expect("the split is in the layout");
         self.mode = Mode::DragGap {
             split,
-            grab_offset: signed_distance(gap.start(split.axis()), point.coordinate(split.axis())),
+            offset_of_press_in_gap,
         };
         self.pointer = Some(point);
         Some(self.update_pointer())
@@ -359,25 +372,23 @@ impl Controller {
         }
     }
 
-    /// Moves the gap of `split` to the pointer at `point`. Tells if the gap
-    /// moved.
-    fn move_gap(&mut self, split: Split, grab_offset: i32, point: Point) -> bool {
-        let axis = split.axis();
-        let layout = self.workspaces.active().layout();
-        let gap = layout.gap(split).expect("the split of the drag exists");
-        let distance = signed_distance(gap.start(axis), point.coordinate(axis));
-        let delta = distance.saturating_sub(grab_offset);
-        let moved = self.workspaces.move_split(split, delta);
-        moved.is_some_and(|moved| moved != 0)
+    fn move_gap(&mut self, split: SplitId, offset_of_press_in_gap: i32, point: Point) -> bool {
+        let offset_of_point = self
+            .workspaces
+            .tiled_layout()
+            .and_then(|layout| layout.signed_offset_from_gap(split, point));
+        let moved = offset_of_point.and_then(|offset_of_point| {
+            let delta = offset_of_point.saturating_sub(offset_of_press_in_gap);
+            self.workspaces.move_split(split, delta)
+        });
+        moved.expect("the drag ends when its gap goes away") != 0
     }
 
-    /// Gives the focus to the window at `point` if the settings ask for it.
-    /// Tells if the focus changed.
     fn focus_below_pointer(&mut self, point: Point) -> bool {
         if self.settings.focus_mode == FocusMode::Pointer
-            && let Some(layout) = self.tiled_layout()
+            && let Some(layout) = self.workspaces.tiled_layout()
             && let Some(window) = layout.window_at(point)
-            && self.workspaces.active().focused_window() != Some(window)
+            && self.workspaces.focused_window() != Some(window)
         {
             self.workspaces
                 .focus_window(window)
@@ -410,6 +421,9 @@ impl Controller {
             Mode::ChangeSize { focused } => {
                 layout.is_some() && self.workspaces.focused_window() == Some(focused)
             }
+            Mode::DragGap { split, .. } => self
+                .tiled_layout()
+                .is_some_and(|layout| layout.gap(split).is_some()),
         }
     }
 
@@ -427,12 +441,33 @@ impl Controller {
         effects
     }
 
+    fn update_pointer(&mut self) -> Vec<Effect> {
+        let next = self.pointer_view();
+        self.shown.replace_pointer(next)
+    }
+
     /// The state that the screen must have now.
     fn view(&self) -> View {
         View {
             windows: self.window_views(),
             focused: self.workspaces.active().focused_window(),
+            pointer: self.pointer_view(),
             snapshot: self.current_snapshot(),
+        }
+    }
+
+    fn pointer_view(&self) -> PointerView {
+        let split = match self.mode {
+            Mode::DragGap { split, .. } => Some(split),
+            Mode::Idle | Mode::ChangeSize { .. } => self
+                .pointer
+                .and_then(|point| self.tiled_layout()?.split_at(point)),
+        };
+        PointerView {
+            cursor: split.map(|split| match split.axis() {
+                Axis::Horizontal => CursorShape::ResizeHorizontal,
+                Axis::Vertical => CursorShape::ResizeVertical,
+            }),
         }
     }
 
