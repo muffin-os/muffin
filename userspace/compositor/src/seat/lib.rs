@@ -1,5 +1,5 @@
 //! This crate is the seat of the compositor: the keyboard and the mouse of the
-//! user. [`Seat`] holds the pointer and the focus, and it selects the window
+//! user. [`Seat`] holds the pointer and the focus, and it selects the surface
 //! that gets each input event. `open_input` gives the events of the input
 //! devices.
 //!
@@ -12,4 +12,4 @@ mod routing;
 
 #[cfg(target_os = "muffin")]
 pub use devices::{InputForwarder, InputReader, open_input};
-pub use routing::{Seat, Windows};
+pub use routing::{Routing, Seat, Surfaces};

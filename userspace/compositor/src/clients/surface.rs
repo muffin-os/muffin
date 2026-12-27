@@ -1,12 +1,31 @@
 use std::io;
+use std::time::{Duration, Instant};
 
 use compositor_protocol::window::{ConfigureEvent, DamageRequest, ScreenRect};
 use compositor_scene::Screen;
-use compositor_scene::stack::{Layer, Opacity, Rank, SurfaceId};
+use compositor_scene::fade::Fade;
+use compositor_scene::stack::{Layer, Opacity, Rank, SurfaceId, SurfaceStack, Texture};
 use gfx::api::Rect;
 use gfx::backend::virtio::VirtioTexture;
 
 use crate::gfx_error;
+
+/// This is what the user sees of a surface that has a finished buffer.
+pub enum Appearance {
+    Hidden,
+    FadesIn(Fade),
+    Opaque,
+}
+
+impl Visibility {
+    fn opacity(&self) -> Option<Opacity> {
+        match self {
+            Self::Hidden => None,
+            Self::FadesIn(fade) => Some(fade.opacity()),
+            Self::Opaque => Some(Opacity::OPAQUE),
+        }
+    }
+}
 
 /// This is the part of the screen that belongs to one client.
 pub struct ClientSurface {
@@ -14,8 +33,10 @@ pub struct ClientSurface {
     rect: Rect,
     layer: Layer,
     rank: Rank,
-    /// The user sees this buffer.
-    shown: Option<SurfaceId>,
+    appearance: Appearance,
+    /// This is the last buffer that the client finished. It has the look of
+    /// `appearance`.
+    finished: Option<SurfaceId>,
     /// The client draws into this buffer. It is hidden until the next `Finish`
     /// that has damage.
     next: Option<SurfaceId>,
@@ -34,13 +55,16 @@ pub struct ClientSurface {
 }
 
 impl ClientSurface {
-    /// The new surface is above all older surfaces of `layer`. It has no buffer.
-    pub fn new(rect: Rect, layer: Layer, screen: &mut Screen) -> Self {
+    /// The new surface is above all older surfaces of `layer`.
+    pub fn new(place: Rect, layer: Layer, visibility: Visibility, screen: &mut Screen) -> Self {
         Self {
             place,
             layer,
             rank: screen.scene_mut().surfaces_mut().next_rank(),
-            shown: None,
+            visibility,
+            is_covered: false,
+            backdrop: None,
+            finished: None,
             next: None,
         }
     }
@@ -59,7 +83,9 @@ impl ClientSurface {
     }
 
     pub fn is_finished_buffer(&self, id: &SurfaceId) -> bool {
-        self.shown.as_ref() == Some(id)
+        self.finished
+            .as_ref()
+            .is_some_and(|buffer| buffer.id == *id)
     }
 
     /// The surface with the highest rank is above all other surfaces of its layer.
@@ -70,6 +96,70 @@ impl ClientSurface {
     /// This function returns the position of the top-left corner on the screen.
     pub fn origin(&self) -> (u32, u32) {
         (self.place.x, self.place.y)
+    }
+
+    /// This function moves the buffers to the new place, which cuts them off at its
+    /// edges. It returns the event for the client when the place changes. A smaller
+    /// buffer keeps its size until the client finishes a new one.
+    pub fn set_rect<T: Texture>(
+        &mut self,
+        place: Rect,
+        stack: &mut SurfaceStack<T>,
+    ) -> Option<ConfigureEvent> {
+        if place == self.place {
+            return None;
+        }
+        self.place = place;
+        for buffer in self.finished.iter().chain(&self.next) {
+            stack.move_to(buffer, (rect.x, rect.y));
+        }
+        Some(self.configure_event())
+    }
+
+    /// This function makes the last finished buffer visible. A `fade_time` that is not
+    /// zero starts a fade. The function returns an error when the client has no
+    /// finished buffer.
+    pub fn show<T>(&mut self, fade_time: Duration, stack: &mut SurfaceStack<T>) -> io::Result<()> {
+        let buffer = self
+            .finished
+            .as_ref()
+            .ok_or_else(|| io::Error::other("the client has no finished buffer"))?;
+        self.appearance = if fade_time.is_zero() {
+            Appearance::Opaque
+        } else {
+            Appearance::FadesIn(Fade::new(Instant::now(), fade_time))
+        };
+        show_buffer(buffer, &self.appearance, stack);
+        Ok(())
+    }
+
+    pub fn hide<T>(&mut self, stack: &mut SurfaceStack<T>) {
+        self.appearance = Appearance::Hidden;
+        if let Some(buffer) = &self.finished {
+            stack.hide(buffer);
+        }
+    }
+
+    pub fn next_fade_step(&self) -> Option<Instant> {
+        match &self.appearance {
+            Appearance::FadesIn(fade) => Some(fade.next_step()),
+            Appearance::Hidden | Appearance::Opaque => None,
+        }
+    }
+
+    pub fn advance_fade<T>(
+        &mut self,
+        now: Instant,
+        stack: &mut SurfaceStack<T>,
+    ) -> Option<FadeStep> {
+        let Visibility::FadesIn(fade) = &mut self.visibility else {
+            return None;
+        };
+        let opacity = fade.advance(now)?;
+        if let Some(buffer) = &self.finished {
+            stack.set_opacity(buffer, opacity);
+        }
+        Some(FadeStep { opacity, elapsed })
     }
 
     pub fn configure_event(&self) -> ConfigureEvent {
@@ -93,7 +183,7 @@ impl ClientSurface {
         screen
             .scene()
             .surfaces()
-            .rect_on_screen(self.shown.as_ref()?)
+            .rect_on_screen(&self.finished.as_ref()?.id)
     }
 
     pub fn add_damage(&mut self, request: &DamageRequest, screen: &Screen) -> io::Result<()> {
@@ -110,9 +200,7 @@ impl ClientSurface {
             height,
         };
         let buffer = self
-            .next
-            .as_ref()
-            .or(self.shown.as_ref())
+            .last_buffer_mut()
             .ok_or_else(|| io::Error::other("the client has no buffer"))?;
         if let Some(rect) = screen.scene().surfaces().get(&buffer.id).clip(rect) {
             buffer.damage = Some(buffer.damage.map_or(rect, |damage| damage.union(rect)));
@@ -120,12 +208,16 @@ impl ClientSurface {
         Ok(())
     }
 
-    /// This function shows the damage of the last buffer. The first damage makes
-    /// the full buffer visible in place of the old one. The function returns
-    /// `true` for this first damage.
-    pub fn finish(&mut self, screen: &mut Screen) -> io::Result<bool> {
-        let Some(damage) = self.damage.take() else {
-            return Ok(false);
+    fn last_buffer_mut(&mut self) -> Option<&mut Buffer> {
+        self.next.as_mut().or(self.finished.as_mut())
+    }
+
+    pub fn finish(&mut self, screen: &mut Screen) -> io::Result<FinishedBuffer> {
+        let Some(damage) = self
+            .last_buffer_mut()
+            .and_then(|buffer| buffer.damage.take())
+        else {
+            return Ok(FinishedBuffer::Kept);
         };
         let surfaces = screen.scene_mut().surfaces_mut();
         let is_new_buffer = if let Some(next) = self.next.take() {
@@ -138,8 +230,8 @@ impl ClientSurface {
             }
             FinishedBuffer::Replaced
         } else {
-            if let Some(shown) = &self.shown {
-                surfaces.mark_changed(shown, damage);
+            if let Some(finished) = &self.finished {
+                surfaces.mark_changed(&finished.id, damage);
             }
             FinishedBuffer::Kept
         };
@@ -150,7 +242,7 @@ impl ClientSurface {
 
     /// This function removes the buffers from the screen.
     pub fn close(self, screen: &mut Screen) -> io::Result<()> {
-        for buffer in self.shown.into_iter().chain(self.next) {
+        for buffer in self.finished.into_iter().chain(self.next) {
             screen.scene_mut().surfaces_mut().remove(buffer);
         }
         screen.refresh().map_err(gfx_error)

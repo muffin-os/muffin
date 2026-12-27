@@ -26,6 +26,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::layer::{LayerEvent, LayerRequest, LayerResponse};
 use crate::seat::{SeatEvent, SeatRequest, SeatResponse};
 use crate::window::{ConfigureEvent, WindowEvent, WindowRequest, WindowResponse};
 
@@ -41,12 +42,14 @@ pub const MAX_MESSAGE_BYTES: u32 = 1024 * 1024;
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
     Window(WindowRequest),
+    Layer(LayerRequest),
     Seat(SeatRequest),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Response {
     Window(WindowResponse),
+    Layer(LayerResponse),
     Seat(SeatResponse),
 }
 
@@ -57,6 +60,7 @@ fn unexpected_response(response: &impl fmt::Debug) -> io::Error {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
     Window(WindowEvent),
+    Layer(LayerEvent),
     Seat(SeatEvent),
 }
 

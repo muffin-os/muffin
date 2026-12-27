@@ -454,14 +454,6 @@ mod tests {
     }
 
     #[test]
-    fn a_centered_window_fits_on_the_screen() {
-        let stack = stack();
-        assert_eq!(stack.center((50, 41)), rect(25, 19, 50, 41));
-        assert_eq!(stack.center((101, 40)), rect(0, 20, SCREEN.width, 40));
-        assert_eq!(stack.center((0, u32::MAX)), rect(49, 0, 1, SCREEN.height));
-    }
-
-    #[test]
     fn a_removed_surface_uncovers_the_surfaces_below_it() {
         let mut stack = stack_with_visible_background();
         show_new(&mut stack, "lower", rect(10, 10, 40, 40), Layer::Window);

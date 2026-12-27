@@ -1,4 +1,5 @@
-//! The messages of the `window` area. One connection has one window at most.
+//! The messages of the `window` area. One connection has one surface at most: a
+//! window or a layer surface of the [`layer`](crate::layer) area.
 //!
 //! A client opens its window with these steps:
 //!
@@ -9,7 +10,12 @@
 //!
 //! The compositor can send `Configure` again at any time. The client then does
 //! the steps 3 and 4 again. The old buffer stays on the screen until the
-//! `Finish` for the new buffer.
+//! `Finish` for the new buffer. Such a `Configure` comes when a layer surface
+//! changes the work area, because `OpenWindow` gives a place in the work area.
+//!
+//! `Configure`, `NewBuffer`, `Damage`, `Finish` and `Destroy` are also for a layer
+//! surface. They then apply to it in place of a window. The other messages with a
+//! window are only for a window.
 //!
 //! A new client uses `OpenWindow`. The request `NewWindow` is for a client
 //! that decides the place of its window itself. It gives a window with its first
@@ -22,10 +28,6 @@
 //!
 //! A buffer has `height` rows of `width` pixels with no padding between rows.
 //! Each pixel is one `u32` in `0xAARRGGBB` form.
-//!
-//! The compositor ends the connection when a client without a window sends a
-//! request about its window. It also ends the connection when a client without a
-//! buffer sends `Damage`.
 
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -43,8 +45,8 @@ pub struct DisplayInfoResponse {
     pub height: u32,
 }
 
-/// Asks for a window above all older windows. The window replaces the one that
-/// the client has. The compositor decides its size and its place on the screen
+/// Asks for a window above all older windows. The window replaces the surface
+/// that the client has. The compositor decides its size and its place on the screen
 /// and sends them with [`ConfigureEvent`] after the response.
 ///
 /// The window has no buffer yet. It is on the screen after the first `Finish`
@@ -134,7 +136,7 @@ pub struct NewBufferResponse {
 }
 
 /// Asks for a window with exactly this place and with its first buffer. The
-/// window is above all older windows and replaces the one that the client has.
+/// window is above all older windows and replaces the surface that the client has.
 /// It is on the screen after the first `Finish` that follows a `Damage`.
 ///
 /// A new client uses [`OpenWindowRequest`].

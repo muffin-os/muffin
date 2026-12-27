@@ -1,11 +1,5 @@
-//! This program draws a small `Scene` on `/dev/render0` and reads the picture
-//! back. No client of the compositor can ask for a layer or an opacity, so only
-//! this program proves that the device draws them.
-//!
-//! An opaque window and a notification with an opacity overlap. The top-left
-//! quarter of the notification has a different color, so a wrong offset into
-//! the texture changes the picture. A popup covers the full picture, but it is
-//! hidden.
+//! A client can ask for a fade, but a screenshot cannot select one step of the fade. This
+//! program draws with a fixed opacity, so it can compare the blended colors.
 
 use std::io;
 use std::rc::Rc;

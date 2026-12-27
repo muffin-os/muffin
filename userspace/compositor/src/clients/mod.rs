@@ -1,5 +1,6 @@
 mod frame;
 mod layer;
+mod opened_surface;
 mod outbox;
 mod socket;
 mod surface;
@@ -13,6 +14,8 @@ use std::time::Instant;
 
 use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
+use compositor_layers::Layers;
+use compositor_protocol::layer::{HiddenEvent, LayerEvent};
 use compositor_protocol::seat::{
     ConfigChangedEvent, CursorShape, GetClipboardRequest, GetClipboardResponse,
     MAX_CLIPBOARD_BYTES, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
@@ -23,12 +26,20 @@ use compositor_protocol::window::{WindowEvent, WindowRequest};
 use compositor_protocol::{Event, Request, Response};
 use compositor_scene::Screen;
 use compositor_scene::stack::{SurfaceId, SurfaceStack};
-use compositor_seat::{Seat, Windows};
+use compositor_scene::{CursorLook, Screen};
+use compositor_seat::{
+    Awaited, Dismissed, FramePart, PointerTarget, Routing, Seat, Surfaces, WaitingKeys,
+};
+use compositor_shell::Shell;
+use compositor_wm::{Config, PointerPlace, ShortcutUse, WindowManager};
+use egui_muffin::WindowRect;
 use gfx::backend::virtio::VirtioTexture;
 
 use self::outbox::Outbox;
 pub use self::socket::SocketReader;
+use self::surface::ClientSurface;
 use self::window::Window;
+use crate::gfx_error;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClientId(u64);
@@ -61,24 +72,29 @@ impl fmt::Display for SizeAndPosition {
 
 struct Client {
     outbox: Outbox,
-    window: Option<Window>,
-    /// The cursor has this shape while the pointer is on the window.
+    top_level: Option<TopLevel>,
+    /// The cursor has this shape while the pointer is on the surface.
     cursor_shape: CursorShape,
 }
 
 impl Client {
+    fn window(&self) -> Option<&Window> {
+        self.opened_surface.as_ref()?.window()
+    }
+
     fn serve_window(
         &mut self,
         request: WindowRequest,
+        work_area: Rect,
         screen: &mut Screen,
         is_probing: bool,
-    ) -> io::Result<Option<WindowChange>> {
+    ) -> io::Result<Option<SurfaceChange>> {
         let Answer {
             response,
             fd,
             event,
             change,
-        } = window::answer(&mut self.window, request, screen, is_probing)?;
+        } = window::answer(&mut self.top_level, request, work_area, screen, is_probing)?;
         self.outbox.push_response(response);
         if let Some(fd) = fd {
             self.outbox.push_fd(fd)?;
@@ -118,26 +134,31 @@ impl Client {
     }
 }
 
-/// The seat identifies a window by its client.
-struct ClientWindows<'a> {
+struct ClientSurfaces<'a> {
     clients: &'a BTreeMap<ClientId, Client>,
-    surfaces: &'a SurfaceStack<VirtioTexture>,
+    layers: &'a Layers<ClientId>,
+    stack: &'a SurfaceStack<VirtioTexture>,
 }
 
-impl<'a> ClientWindows<'a> {
-    fn new(clients: &'a BTreeMap<ClientId, Client>, screen: &'a Screen) -> Self {
+impl<'a> ClientSurfaces<'a> {
+    fn new(
+        clients: &'a BTreeMap<ClientId, Client>,
+        layers: &'a Layers<ClientId>,
+        screen: &'a Screen,
+    ) -> Self {
         Self {
             clients,
-            surfaces: screen.scene().surfaces(),
+            layers,
+            stack: screen.scene().surfaces(),
         }
     }
 
     fn owner_of_buffer(&self, buffer: &SurfaceId) -> Option<ClientId> {
         let owns = |client: &Client| {
             client
-                .window
+                .top_level
                 .as_ref()
-                .is_some_and(|window| window.surface().is_finished_buffer(surface))
+                .is_some_and(|top_level| top_level.surface().is_finished_buffer(surface))
         };
         self.clients
             .iter()
@@ -145,7 +166,7 @@ impl<'a> ClientWindows<'a> {
     }
 }
 
-impl Windows for ClientWindows<'_> {
+impl Surfaces for ClientSurfaces<'_> {
     type Id = ClientId;
 
     fn at(&self, screen_position: (u32, u32)) -> Option<PointerTarget<ClientId>> {
@@ -163,19 +184,42 @@ impl Windows for ClientWindows<'_> {
 
     fn origin_on_screen(&self, id: ClientId) -> (u32, u32) {
         self.clients[&id]
-            .window
+            .top_level
             .as_ref()
-            .expect("the seat knows only a client with a window")
+            .expect("the seat knows only a client with a surface")
             .surface()
             .origin()
+    }
+
+    fn is_window(&self, id: ClientId) -> bool {
+        window_of(self.clients, id).is_some()
+    }
+
+    fn top_window(&self) -> Option<ClientId> {
+        self.clients
+            .iter()
+            .filter_map(|(&id, client)| Some((client.window()?.surface().rank(), id)))
+            .max()
+            .map(|(_, id)| id)
+    }
+
+    fn is_visible_layer(&self, id: ClientId) -> bool {
+        self.layers.is_visible(id)
+    }
+
+    fn visible_layer_with_exclusive_keyboard(&self) -> Option<ClientId> {
+        self.layers.surface_with_exclusive_keyboard()
+    }
+
+    fn hidden_by_press_outside(&self) -> Option<ClientId> {
+        self.layers.hidden_by_press_outside()
     }
 }
 
 /// This is the table of the connected clients. It also holds the seat, which
-/// selects the client for each input event.
+/// selects the client for each input event, and the state of the layer surfaces.
 pub struct Clients {
     clients: BTreeMap<ClientId, Client>,
-    /// This has the id of each client whose surface is a layer surface.
     layers: Layers<ClientId>,
     /// This has the id of each client whose surface is an open popup.
     popups: Popups<ClientId>,
@@ -194,10 +238,14 @@ pub struct Clients {
 }
 
 impl Clients {
-    pub fn new(pointer: Pointer, is_probing: bool) -> Self {
+    pub fn new(screen: &Screen, config: Config, is_probing: bool) -> io::Result<Self> {
+        let (width, height) = screen.size();
+        let layers = Layers::new(width, height);
         Self {
             clients: BTreeMap::new(),
-            seat: Seat::new(pointer),
+            work_area: layers.work_area(),
+            layers,
+            seat: Seat::new(Pointer::new(width, height)),
             clipboard: String::new(),
             is_probing,
         }
@@ -210,7 +258,7 @@ impl Clients {
     pub fn cursor(&self) -> Cursor {
         let shape = self
             .seat
-            .pointer_window()
+            .pointer_surface()
             .and_then(|id| self.clients.get(&id))
             .map_or_else(CursorShape::default, |client| client.cursor_shape);
         Cursor {
@@ -350,9 +398,8 @@ impl Clients {
         }
     }
 
-    /// An error in the answer to a request ends only that client, also when
-    /// the screen causes the error. This function returns an error when the
-    /// screen fails to remove the window of a client that ends.
+    /// Fails only on an error of the screen while it closes the surface of a client that ends.
+    /// Each other error ends only its client.
     pub fn handle(&mut self, event: ClientEvent, screen: &mut Screen) -> io::Result<()> {
         match event {
             ClientEvent::Connected { client, stream } => {
@@ -360,7 +407,7 @@ impl Clients {
                     client,
                     Client {
                         outbox: Outbox::new(stream),
-                        window: None,
+                        top_level: None,
                         cursor_shape: CursorShape::default(),
                     },
                 );
@@ -466,25 +513,23 @@ impl Clients {
         };
         match request {
             Request::Window(request) => {
-                match client.serve_window(request, screen, self.is_probing) {
-                    Ok(Some(change)) => self.update_seat(id, &change, screen),
-                    Ok(None) => {}
-                    Err(e) => return self.disconnect(id, &e, screen),
+                match client.serve_window(request, self.work_area, screen, self.is_probing)? {
+                    Some(SurfaceChange::Updated) => self.update_screen(screen),
+                    Some(SurfaceChange::Closed) => self.finish_close(id, screen),
+                    None => Ok(()),
                 }
             }
-            Request::Seat(request) => match client.serve_seat(request, &mut self.clipboard) {
-                Ok(response) => {
-                    let is_config_changed =
-                        matches!(response, SeatResponse::NotifyConfigChanged(_));
-                    client.outbox.push_response(Response::Seat(response));
-                    if is_config_changed {
-                        self.send_config_changed();
-                    }
+            Request::Layer(request) => self.serve_layer(id, request, screen),
+            Request::Seat(request) => {
+                let response = client.serve_seat(request, &mut self.clipboard)?;
+                let is_config_changed = matches!(response, SeatResponse::NotifyConfigChanged(_));
+                client.outbox.push_response(Response::Seat(response));
+                if is_config_changed {
+                    self.send_config_changed();
                 }
-                Err(e) => return self.disconnect(id, &e, screen),
-            },
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     fn send_config_changed(&mut self) {
@@ -495,19 +540,56 @@ impl Clients {
         }
     }
 
-    fn update_seat(&mut self, id: ClientId, change: &WindowChange, screen: &Screen) {
-        let events = match change {
-            WindowChange::Opened => self.seat.window_opened(id),
-            WindowChange::Shown => self
-                .seat
-                .window_shown(&ClientWindows::new(&self.clients, screen)),
-            // The new window is the top window. Thus it has the focus when the
-            // old one had it.
-            WindowChange::Replaced | WindowChange::Closed => self
-                .seat
-                .window_closed(id, &ClientWindows::new(&self.clients, screen)),
-        };
+    /// This function obeys a change of the surfaces: it moves the surfaces to their
+    /// places, draws the changed parts of the screen, and tells the seat.
+    fn update_screen(&mut self, screen: &mut Screen) -> io::Result<()> {
+        self.arrange(screen)?;
+        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, screen);
+        let events = self.seat.surfaces_changed(&surfaces);
         self.send(events);
+        Ok(())
+    }
+
+    /// The surface of the client `id` is closed. This function does the work of
+    /// [`Clients::update_screen`] for this change.
+    fn finish_close(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
+        self.layers.remove(id);
+        self.arrange(screen)?;
+        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, screen);
+        let events = self.seat.surface_closed(id, &surfaces);
+        self.send(events);
+        Ok(())
+    }
+
+    /// This function gives each surface its place for the current work area and draws
+    /// the changed parts of the screen. A window of `OpenWindow` is in the center of
+    /// the work area, and a layer surface is in its bounds. A client gets a `Configure`
+    /// when the place of its surface changes.
+    fn arrange(&mut self, screen: &mut Screen) -> io::Result<()> {
+        let stack = screen.scene_mut().surfaces_mut();
+        let work_area = self.layers.work_area();
+        if work_area != self.windows.work_area() {
+            self.windows.set_work_area(work_area);
+            println!("compositor: work area {}", WindowRect::from(work_area));
+        }
+    }
+
+    fn arrange_windows_and_layers(&mut self, screen: &mut Screen) {
+        let bounds = screen.bounds();
+        let stack = screen.scene_mut().surfaces_mut();
+        for (&id, client) in &mut self.clients {
+            let configure = match &mut client.top_level {
+                Some(TopLevel::Window(window)) => window.set_work_area(work_area, stack),
+                Some(TopLevel::Layer(surface)) => surface.set_rect(self.layers.rect(id), stack),
+                None => None,
+            };
+            if let Some(configure) = configure {
+                client
+                    .outbox
+                    .push_event(Event::Window(WindowEvent::Configure(configure)));
+            }
+        }
+        screen.refresh().map_err(gfx_error)
     }
 
     fn arrange_popups(&mut self, screen: &mut Screen) {
@@ -527,20 +609,41 @@ impl Clients {
         }
     }
 
-    /// This function returns the time at which [`Clients::beat`] has work.
-    pub fn next_beat(&self) -> Option<Instant> {
-        self.clients
-            .values()
-            .filter_map(|client| client.window.as_ref()?.next_beat())
+    /// This function returns the time at which [`Clients::beat`] or
+    /// [`Clients::advance_fades`] has work.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        let clients = || self.clients.values();
+        let beats = clients().filter_map(|client| client.window()?.next_beat());
+        let fade_steps = clients().filter_map(|client| client.surface()?.next_fade_step());
+        beats
+            .chain(fade_steps)
+            .chain(self.waiting_keys.deadline())
+            .chain(self.frames.next_deadline(self.windows.config()))
             .min()
     }
 
     pub fn beat(&mut self, now: Instant) {
         for client in self.clients.values_mut() {
-            if let Some(ping) = client.window.as_mut().and_then(|window| window.beat(now)) {
+            if let Some(ping) = client.window_mut().and_then(|window| window.beat(now)) {
                 client
                     .outbox
                     .push_event(Event::Window(WindowEvent::Ping(ping)));
+            }
+        }
+    }
+
+    /// This function shows each step of a fade that is due.
+    pub fn advance_fades(&mut self, now: Instant, screen: &mut Screen) -> io::Result<()> {
+        let stack = screen.scene_mut().surfaces_mut();
+        for (&id, client) in &mut self.clients {
+            if let Some(TopLevel::Layer(surface)) = &mut client.top_level
+                && let Some(time) = surface.advance_fade(now, stack)
+            {
+                println!(
+                    "compositor: layer {} fade ends after {}ms",
+                    self.layers.options(id).role.name(),
+                    time.as_millis()
+                );
             }
         }
     }
@@ -571,16 +674,15 @@ impl Clients {
         self.remove(id, screen)
     }
 
-    /// This function removes a client and its window. It has no effect after
+    /// This function removes a client and its surface. It has no effect after
     /// the first call for `id`.
     fn remove(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
         let Some(client) = self.clients.remove(&id) else {
             return Ok(());
         };
-        if let Some(window) = client.window {
-            window.close(screen, self.is_probing)?;
+        if let Some(top_level) = client.top_level {
+            top_level.close(screen, self.is_probing)?;
         }
-        self.update_seat(id, &WindowChange::Closed, screen);
-        Ok(())
+        self.finish_close(id, screen)
     }
 }

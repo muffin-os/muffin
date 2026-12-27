@@ -197,6 +197,7 @@ rust_binary(
     deps = [
         ":cursor",
         ":heartbeat",
+        ":layers",
         ":scene",
         ":seat",
         "//kernel/abi",

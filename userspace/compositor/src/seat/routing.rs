@@ -1,5 +1,3 @@
-//! This module selects the window that gets each input event.
-
 use std::collections::BTreeSet;
 use std::mem;
 
@@ -10,44 +8,86 @@ use compositor_protocol::seat::{
 };
 use libinput::{ButtonState, Event, KeyCode, KeyState, Keyboard, Modifiers, MouseButton};
 
-/// The seat asks these questions about the windows on the screen. Each position
-/// is a pixel of the screen.
-pub trait Windows {
+/// The seat asks these questions about the surfaces on the screen. A surface is a
+/// window or a layer surface. Each position is a pixel of the screen.
+pub trait Surfaces {
     type Id: Copy + Eq;
 
-    /// Returns the window that the user sees at `position`.
+    /// Returns the surface that the user sees at `position`.
     fn at(&self, position: (u32, u32)) -> Option<Self::Id>;
+
+    /// Returns the position of the top-left corner of a surface. The seat asks only
+    /// for a surface that [`Surfaces::at`] returned and that is not closed.
+    fn origin(&self, surface: Self::Id) -> (u32, u32);
+
+    fn is_window(&self, surface: Self::Id) -> bool;
 
     /// Returns the window above all other windows. This can be a window that is
     /// not visible yet.
-    fn top(&self) -> Option<Self::Id>;
+    fn top_window(&self) -> Option<Self::Id>;
 
-    /// Returns the position of the top-left corner of a window. The seat asks
-    /// only for a window that [`Windows::at`] returned and that is not closed.
-    fn origin(&self, window: Self::Id) -> (u32, u32);
+    fn is_visible_layer(&self, surface: Self::Id) -> bool;
+
+    /// Returns the visible layer surface that takes the keyboard from all other
+    /// surfaces.
+    fn exclusive_keyboard(&self) -> Option<Self::Id>;
+
+    /// Returns the visible layer surface that a press outside hides.
+    fn hidden_by_press_outside(&self) -> Option<Self::Id>;
 }
 
-/// The pointer is on this window.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct Routing<Id> {
+    pub events: Vec<(Id, SeatEvent)>,
+    /// The user pressed outside this layer surface. The owner of the seat must hide
+    /// it.
+    pub hidden: Option<Id>,
+}
+
 struct PointerFocus<Id> {
-    window: Id,
-    /// This is the position of the last motion event for the window.
-    motion: PointerMotionEvent,
+    surface: Id,
+    last_motion: PointerMotionEvent,
+    // The surface got the press of these buttons, so it must also get their release.
+    pressed_buttons: Vec<MouseButton>,
 }
 
-/// `Seat` holds the state of the mouse and the keyboard, and the windows that
-/// have the pointer and the focus. Each function returns the events for the
-/// windows in sequence.
+struct KeyboardFocus<Id> {
+    surface: Id,
+    // The surface got the press or a repeat of these keys, so it must also get their release.
+    pressed_keys: BTreeSet<KeyCode>,
+}
+
+/// The user pressed this arrow key in a popup and holds it.
+#[derive(Clone, Copy)]
+struct HeldArrow<Id> {
+    code: KeyCode,
+    /// See [`Surfaces::popup_root`].
+    root: Id,
+}
+
+const FIRST_SERIAL: InputSerial = InputSerial(1);
+
+/// `Seat` selects the surfaces that have the pointer and the keyboard.
 ///
-/// The owner of the seat calls [`Seat::window_opened`],
-/// [`Seat::window_shown`] and [`Seat::window_closed`] after it changes the
-/// windows. While one or more windows are open, one of them has the focus.
+/// The keyboard goes to the first of these that is present: the layer surface with
+/// the exclusive keyboard, the activated layer surface, and the focused window. Each
+/// of the three stays selected while one before it has the keyboard. Thus the
+/// keyboard goes back when a layer surface becomes hidden.
+///
+/// The owner of the seat calls [`Seat::surfaces_changed`] or
+/// [`Seat::surface_closed`] after it changes the surfaces. While one or more
+/// windows are open, one of them is the focused window.
 pub struct Seat<Id> {
     pointer: Pointer,
     pointer_focus: Option<PointerFocus<Id>>,
     keyboard: Keyboard,
+    focused_window: Option<Id>,
+    /// A role activation selected this layer surface. It can be hidden.
+    activated_layer: Option<Id>,
+    /// This surface has the keyboard. It has the event `Focus` with `true`.
     keyboard_focus: Option<Id>,
-    /// The focused window has the press of these keys and not their release.
+    /// The surface with the keyboard has the press of these keys and not their
+    /// release.
     held_keys: BTreeSet<KeyCode>,
     /// The user typed text after the last movement of the mouse.
     is_typing: bool,
@@ -60,6 +100,8 @@ impl<Id: Copy + Eq> Seat<Id> {
             pointer,
             pointer_focus: None,
             keyboard: Keyboard::new(),
+            focused_window: None,
+            activated_layer: None,
             keyboard_focus: None,
             focused_window: None,
             activated_layers_oldest_first: Vec::new(),
@@ -74,10 +116,9 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.pointer
     }
 
-    /// Returns the surface that gets the pointer events.
     #[must_use]
     pub fn pointer_surface(&self) -> Option<Id> {
-        self.pointer_focus.map(|focus| focus.surface)
+        self.pointer_focus.as_ref().map(|focus| focus.surface)
     }
 
     #[must_use]
@@ -85,13 +126,41 @@ impl<Id: Copy + Eq> Seat<Id> {
         !self.has_typed_since_mouse_motion
     }
 
-    /// Selects the windows that get one event of an input device.
+    /// Returns the surface that has the keyboard.
+    #[must_use]
+    pub fn keyboard_surface(&self) -> Option<Id> {
+        self.keyboard_focus
+    }
+
+    /// Returns `true` when the focused window has the keyboard, so no menu and no layer
+    /// surface takes it.
+    #[must_use]
+    pub fn has_window_keyboard(&self) -> bool {
+        self.keyboard_focus.is_some() && self.keyboard_focus == self.focused_window
+    }
+
+    /// Returns the serial of the last key event or button event that has one. A key together
+    /// with `Super` and a key that the window management uses have none. The result is 0 before
+    /// the first serial, and no input has the serial 0.
+    #[must_use]
+    pub fn last_input_serial(&self) -> InputSerial {
+        self.last_serial
+    }
+
+    /// Returns `true` when an input of the user has this serial.
+    #[must_use]
+    pub fn is_input_serial(&self, serial: InputSerial) -> bool {
+        (InputSerial(1)..=self.last_serial).contains(&serial)
+    }
+
     pub fn route_input(
         &mut self,
         event: Event,
-        windows: &impl Windows<Id = Id>,
-    ) -> Vec<(Id, SeatEvent)> {
+        surfaces: &impl Surfaces<Id = Id>,
+        windows: &mut impl WindowManagement<Id>,
+    ) -> Routing<Id> {
         let mut events = Vec::new();
+        let mut hidden = None;
         if let Event::Motion { .. } = event {
             self.has_typed_since_mouse_motion = false;
         }
@@ -107,85 +176,119 @@ impl<Id: Copy + Eq> Seat<Id> {
             Event::Motion { .. } | Event::Button { .. } | Event::Position { .. } => {
                 let was_any_button_down = self.pointer.buttons().is_any_down();
                 match self.pointer.apply(event) {
-                    Some(PointerChange::Moved) => self.update_pointer_focus(windows, &mut events),
-                    Some(PointerChange::Button { button, state }) => {
-                        self.change_button(button, state, windows, &mut events);
-                    }
+                    Some(PointerChange::Moved) => self.update_pointer_focus(surfaces, &mut events),
+                    Some(PointerChange::Button {
+                        button,
+                        state: ButtonState::Pressed,
+                    }) => hidden = self.press_button(button, surfaces, &mut events),
+                    Some(PointerChange::Button {
+                        button,
+                        state: ButtonState::Released,
+                    }) => self.release_button(button, surfaces, &mut events),
                     None => {}
                 }
             }
         }
-        events
+        Routing { events, hidden }
     }
 
-    /// The new window gets the focus when no window has it.
-    pub fn window_opened(&mut self, window: Id) -> Vec<(Id, SeatEvent)> {
+    /// A surface opened, moved, became visible or became hidden.
+    pub fn surfaces_changed(&mut self, surfaces: &impl Surfaces<Id = Id>) -> Vec<(Id, SeatEvent)> {
         let mut events = Vec::new();
-        if self.keyboard_focus.is_none() {
-            self.focus_window(Some(window), &mut events);
+        self.update_pointer_focus(surfaces, &mut events);
+        if self.focused_window.is_none() {
+            self.focused_window = surfaces.top_window();
         }
+        self.update_keyboard_focus(surfaces, &mut events);
         events
     }
 
-    /// A new window becomes visible. It can be below the cursor.
-    pub fn window_shown(&mut self, windows: &impl Windows<Id = Id>) -> Vec<(Id, SeatEvent)> {
-        let mut events = Vec::new();
-        self.update_pointer_focus(windows, &mut events);
-        events
-    }
-
-    /// `window` is no longer one of the `windows`. When it had the focus, the
-    /// top window gets it.
+    /// `closed` is no longer one of the `surfaces`. When it was the focused window,
+    /// the top window takes its place.
     ///
-    /// A new window can have the id of the closed one. For the seat, it is a
-    /// different window.
-    pub fn window_closed(
-        &mut self,
-        window: Id,
-        windows: &impl Windows<Id = Id>,
-    ) -> Vec<(Id, SeatEvent)> {
+    /// No other surface gets its place before the next [`Seat::surfaces_changed`]. Thus the owner
+    /// can close more surfaces, and none of them gets the pointer or the keyboard for a short
+    /// time.
+    pub fn surface_closed(&mut self, closed: Id) -> Vec<(Id, SeatEvent)> {
         let mut events = Vec::new();
-        if self
-            .pointer_focus
-            .is_some_and(|focus| focus.window == window)
-        {
-            self.pointer_focus = None;
-            events.push((window, SeatEvent::PointerLeave(PointerLeaveEvent {})));
+        if self.pointer_surface() == Some(closed) {
+            self.leave_pointer_focus(&mut events);
         }
-        self.update_pointer_focus(windows, &mut events);
-        if self.keyboard_focus == Some(window) {
-            self.focus_window(windows.top(), &mut events);
+        for selected in [&mut self.focused_window, &mut self.activated_layer] {
+            selected.take_if(|surface| *surface == closed);
         }
+        events.extend(self.surfaces_changed(surfaces));
         events
     }
 
-    /// Sends the pointer to the window below the cursor. While a button is
-    /// down, the pointer stays with the window of the press. When the press was
-    /// outside all windows, no window gets the pointer.
+    /// Selects `layer` for the keyboard until a different activation, a press in a
+    /// window, or [`Seat::end_activation`]. A hidden surface gets the keyboard when
+    /// it becomes visible.
+    pub fn activate(
+        &mut self,
+        layer: Id,
+        surfaces: &impl Surfaces<Id = Id>,
+    ) -> Vec<(Id, SeatEvent)> {
+        self.remove_activation(layer);
+        self.activated_layers_oldest_first.push(layer);
+        let mut events = Vec::new();
+        self.activated_layer = Some(layer);
+        self.update_keyboard_focus(surfaces, &mut events);
+        events
+    }
+
+    /// Takes the keyboard from `layer` when an activation gave it.
+    pub fn end_activation(
+        &mut self,
+        layer: Id,
+        surfaces: &impl Surfaces<Id = Id>,
+    ) -> Vec<(Id, SeatEvent)> {
+        self.remove_activation(layer);
+        let mut events = Vec::new();
+        self.activated_layer
+            .take_if(|activated| *activated == layer);
+        self.update_keyboard_focus(surfaces, &mut events);
+        events
+    }
+
+    fn remove_activation(&mut self, layer: Id) {
+        self.activated_layers_oldest_first
+            .retain(|&other| other != layer);
+    }
+
     fn update_pointer_focus(
         &mut self,
-        windows: &impl Windows<Id = Id>,
+        surfaces: &impl Surfaces<Id = Id>,
         events: &mut Vec<(Id, SeatEvent)>,
     ) {
         let position = self.pointer.position();
         let surface = if self.pointer.buttons().is_any_down() {
-            before.map(|focus| focus.surface)
+            // The user can drag out of a surface, so the pointer stays with the place of the
+            // first press. No surface gets the pointer when that place was outside all surfaces.
+            self.pointer_surface()
         } else {
-            windows.at(position)
+            match surfaces.at(position) {
+                Some(PointerTarget::Surface(surface)) => Some(surface),
+                Some(PointerTarget::Frame { .. }) | None => None,
+            }
         };
-        self.pointer_focus = window.map(|window| PointerFocus {
-            window,
-            motion: motion_in_window(position, windows.origin(window)),
-        });
-        if self.pointer_focus == before {
-            return;
-        }
         if surface != self.pointer_surface() {
             self.leave_pointer_focus(events);
         }
-        self.pointer_focus = after;
-        if let Some(PointerFocus { surface, motion }) = after {
-            events.push((surface, SeatEvent::PointerMotion(motion)));
+        let Some(surface) = surface else {
+            return;
+        };
+        let motion = motion_in_surface(position, surfaces.origin_on_screen(surface));
+        match &mut self.pointer_focus {
+            Some(focus) if focus.last_motion == motion => return,
+            Some(focus) => focus.last_motion = motion,
+            None => {
+                self.pointer_focus = Some(PointerFocus {
+                    surface,
+                    last_motion: motion,
+                    pressed_buttons: Vec::new(),
+                });
+            }
         }
         events.push((surface, SeatEvent::PointerMotion(motion)));
     }
@@ -193,7 +296,6 @@ impl<Id: Copy + Eq> Seat<Id> {
     fn leave_pointer_focus(&mut self, events: &mut Vec<(Id, SeatEvent)>) {
         self.send_to_pointer_focus(SeatEvent::PointerLeave(PointerLeaveEvent {}), events);
         self.pointer_focus = None;
-        self.held_buttons.clear();
     }
 
     /// Returns the surfaces that this press closes or hides. No surface gets such a press
@@ -204,6 +306,7 @@ impl<Id: Copy + Eq> Seat<Id> {
     fn press_button(
         &mut self,
         button: MouseButton,
+        was_any_button_down: bool,
         surfaces: &impl Surfaces<Id = Id>,
         windows: &mut impl WindowManagement<Id>,
         events: &mut Vec<(Id, SeatEvent)>,
@@ -222,24 +325,75 @@ impl<Id: Copy + Eq> Seat<Id> {
         {
             events.push((left, SeatEvent::PointerLeave(PointerLeaveEvent {})));
         }
-        if let Some(PointerFocus { window, motion }) = self.pointer_focus {
-            events.push((window, SeatEvent::PointerMotion(motion)));
+        self.pointer_focus = after;
+        if let Some(PointerFocus { surface, motion }) = after {
+            events.push((surface, SeatEvent::PointerMotion(motion)));
         }
     }
 
-    fn change_button(
+    fn leave_pointer_focus(&mut self, events: &mut Vec<(Id, SeatEvent)>) {
+        self.send_to_pointer_focus(SeatEvent::PointerLeave(PointerLeaveEvent {}), events);
+        self.pointer_focus = None;
+        self.held_buttons.clear();
+    }
+
+    /// Returns the layer surface that this press hides. No surface gets such a press
+    /// or its release. The pointer stays with the surface that has the press of an
+    /// earlier button. Without an earlier button, no surface gets the pointer until
+    /// the release.
+    fn press_button(
         &mut self,
         button: MouseButton,
-        state: ButtonState,
-        windows: &impl Windows<Id = Id>,
+        surfaces: &impl Surfaces<Id = Id>,
+        events: &mut Vec<(Id, SeatEvent)>,
+    ) -> Option<Id> {
+        let pressed = self.pointer_surface();
+        let hidden = surfaces
+            .hidden_by_press_outside()
+            .filter(|&layer| pressed != Some(layer));
+        if hidden.is_some() {
+            if self.held_buttons.is_empty() {
+                self.leave_pointer_focus(events);
+            }
+            return hidden;
+        }
+        // The window gets the keyboard before the press.
+        if let Some(window) = pressed.filter(|&surface| surfaces.is_window(surface)) {
+            self.focused_window = Some(window);
+            self.activated_layer = None;
+            self.update_keyboard_focus(surfaces, events);
+        }
+        if pressed.is_some() {
+            self.held_buttons.push(button);
+        }
+        self.send_button(button, ButtonState::Pressed, events);
+        None
+    }
+
+    fn release_button(
+        &mut self,
+        button: MouseButton,
+        surfaces: &impl Surfaces<Id = Id>,
         events: &mut Vec<(Id, SeatEvent)>,
     ) {
-        // The window gets the focus before the press.
-        if state == ButtonState::Pressed
-            && let Some(PointerFocus { window, .. }) = self.pointer_focus
+        if let Some(focus) = &mut self.pointer_focus
+            && let Some(index) = focus
+                .pressed_buttons
+                .iter()
+                .position(|&pressed| pressed == button)
         {
-            self.focus_window(Some(window), events);
+            focus.pressed_buttons.swap_remove(index);
+            self.send_button(button, ButtonState::Released, events);
         }
+        self.update_pointer_focus(surfaces, events);
+    }
+
+    fn send_button(
+        &self,
+        button: MouseButton,
+        state: ButtonState,
+        events: &mut Vec<(Id, SeatEvent)>,
+    ) {
         self.send_to_pointer_focus(
             SeatEvent::PointerButton(PointerButtonEvent {
                 button,
@@ -248,9 +402,6 @@ impl<Id: Copy + Eq> Seat<Id> {
             }),
             events,
         );
-        // The release of the last button can leave the cursor on a different
-        // window.
-        self.update_pointer_focus(windows, events);
     }
 
     fn change_key(&mut self, code: KeyCode, state: KeyState, events: &mut Vec<(Id, SeatEvent)>) {
@@ -267,12 +418,37 @@ impl<Id: Copy + Eq> Seat<Id> {
             }
             return;
         }
-        let Some(window) = self.keyboard_focus else {
+        if state != KeyState::Released && self.has_window_keyboard() && windows.press_key(pressed) {
+            return;
+        }
+        if state == KeyState::Pressed && matches!(code, KeyCode::UP | KeyCode::DOWN) {
+            self.held_arrow = self
+                .keyboard_surface()
+                .and_then(|surface| surfaces.popup_root(surface))
+                .map(|popup_root| HeldArrow { code, popup_root });
+        }
+        self.send_key_to_focus(key, state, typed, events);
+    }
+
+    fn send_key_to_focus(
+        &mut self,
+        key: PressedKey,
+        state: KeyState,
+        typed: Option<char>,
+        events: &mut Vec<(Id, SeatEvent)>,
+    ) {
+        let PressedKey {
+            code,
+            unmodified_character,
+            modifiers,
+        } = key;
+        let is_held_arrow = self.held_arrow.is_some_and(|held| held.code == code);
+        let Some(focus) = &mut self.keyboard_focus else {
             return;
         };
-        // A window gets a repeat or a release only for a key that it got the
+        // A surface gets a repeat or a release only for a key that it got the
         // press of.
-        let is_for_window = match state {
+        let is_for_surface = match state {
             KeyState::Pressed => {
                 focus.pressed_keys.insert(code);
                 if matches!(code, KeyCode::UP | KeyCode::DOWN) {
@@ -289,7 +465,7 @@ impl<Id: Copy + Eq> Seat<Id> {
             }
             KeyState::Released => focus.pressed_keys.remove(&code),
         };
-        if !is_for_window {
+        if !is_for_surface {
             return;
         }
         let modifiers = self.keyboard.modifiers();
@@ -304,20 +480,50 @@ impl<Id: Copy + Eq> Seat<Id> {
         events.push((surface, SeatEvent::Key(key)));
     }
 
-    fn focus_window(&mut self, window: Option<Id>, events: &mut Vec<(Id, SeatEvent)>) {
-        if window == self.keyboard_focus {
+    /// Returns the character of [`KeyEvent::unmodified_character`].
+    fn unshifted(&self, code: KeyCode) -> Option<char> {
+        let press = Event::Key {
+            code,
+            state: KeyState::Pressed,
+        };
+        // The key can be a modifier key, which changes the state of the keyboard. We apply
+        // the key to a copy, so `unmodified_keyboard` never gets a modifier key.
+        let mut keyboard = self.unmodified_keyboard.clone();
+        keyboard.apply(press).filter(|c| !c.is_control())
+    }
+
+    fn update_keyboard_focus(
+        &mut self,
+        surfaces: &impl Surfaces<Id = Id>,
+        events: &mut Vec<(Id, SeatEvent)>,
+    ) {
+        let activated_layer = self
+            .activated_layers
+            .iter()
+            .copied()
+            .rfind(|&layer| surfaces.is_visible_layer(layer));
+        let surface = surfaces
+            .popup_keyboard()
+            .or_else(|| surfaces.exclusive_keyboard())
+            .or(last_activated_layer)
+            .or(self.focused_window);
+        if after == self.keyboard_focus {
             return;
         }
         self.release_held_keys(events);
         let focus = |has_focus| SeatEvent::Focus(FocusEvent { has_focus });
-        events.extend(self.keyboard_focus.map(|window| (window, focus(false))));
-        events.extend(window.map(|window| (window, focus(true))));
-        self.keyboard_focus = window;
+        events.extend(self.keyboard_surface().map(|before| (before, focus(false))));
+        events.extend(surface.map(|surface| (surface, focus(true))));
+        self.keyboard_focus = surface.map(|surface| KeyboardFocus {
+            surface,
+            pressed_keys: BTreeSet::new(),
+        });
     }
 
-    /// Sends the release of each key that the focused window thinks is down.
+    /// Sends the release of each key that the surface with the keyboard thinks is
+    /// down.
     fn release_held_keys(&mut self, events: &mut Vec<(Id, SeatEvent)>) {
-        let Some(window) = self.keyboard_focus else {
+        let Some(surface) = self.keyboard_focus else {
             return;
         };
         let surface = focus.surface;
@@ -331,20 +537,16 @@ impl<Id: Copy + Eq> Seat<Id> {
                     ..Modifiers::default()
                 },
             };
-            events.push((window, SeatEvent::Key(release)));
+            events.push((surface, SeatEvent::Key(canceled)));
         }
     }
 
     fn send_to_pointer_focus(&self, event: SeatEvent, events: &mut Vec<(Id, SeatEvent)>) {
-        events.extend(self.pointer_focus.map(|focus| (focus.window, event)));
+        events.extend(self.pointer_surface().map(|surface| (surface, event)));
     }
 }
 
-/// Returns the screen position `(x, y)` relative to the corner of a window.
-///
-/// The corner is on the screen, because the user sees the window at one or more
-/// positions. Thus each difference fits into an `i32`.
-fn motion_in_window((x, y): (u32, u32), (left, top): (u32, u32)) -> PointerMotionEvent {
+fn motion_in_surface((x, y): (u32, u32), (left, top): (u32, u32)) -> PointerMotionEvent {
     PointerMotionEvent {
         x: x.cast_signed() - left.cast_signed(),
         y: y.cast_signed() - top.cast_signed(),
@@ -360,10 +562,19 @@ mod tests {
     const KEY_A: KeyCode = KeyCode(30);
     const KEY_B: KeyCode = KeyCode(48);
 
-    /// This is one window of the test. The last window of a list is on top.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Kind {
+        Window,
+        Bar,
+        /// This layer surface also gets the keyboard only after an activation.
+        Notification,
+        Launcher,
+    }
+
     #[derive(Clone, Copy)]
-    struct Window {
+    struct Surface {
         name: &'static str,
+        kind: Kind,
         left: u32,
         top: u32,
         side: u32,
@@ -407,14 +618,16 @@ mod tests {
         surface_named(surfaces, name).map(|surface| surface.kind)
     }
 
-    const LOWER: Window = Window {
+    const LOWER: Surface = Surface {
         name: "lower",
+        kind: Kind::Window,
         left: 100,
         top: 100,
         side: 200,
     };
-    const UPPER: Window = Window {
+    const UPPER: Surface = Surface {
         name: "upper",
+        kind: Kind::Window,
         left: 200,
         top: 200,
         side: 200,
@@ -424,7 +637,7 @@ mod tests {
         kind: Kind::Bar,
         left: 0,
         top: 0,
-        size: 50,
+        side: 50,
     };
     const NOTIFICATION: Surface = Surface {
         name: "notification",
@@ -438,7 +651,7 @@ mod tests {
         kind: Kind::Launcher,
         left: 250,
         top: 250,
-        size: 100,
+        side: 100,
     };
     const MENU: Surface = Surface {
         name: "menu",
@@ -446,6 +659,20 @@ mod tests {
         left: 220,
         top: 220,
         size: 60,
+    };
+    const BAR: Surface = Surface {
+        name: "bar",
+        kind: Kind::Bar,
+        left: 0,
+        top: 0,
+        size: 50,
+    };
+    const LAUNCHER: Surface = Surface {
+        name: "launcher",
+        kind: Kind::Launcher,
+        left: 250,
+        top: 250,
+        size: 100,
     };
 
     /// The title bar of a window is above the window.
@@ -459,19 +686,15 @@ mod tests {
         type Id = &'static str;
 
         fn at(&self, (x, y): (u32, u32)) -> Option<&'static str> {
-            let covers = |window: &&Window| {
-                (window.left..window.left + window.size).contains(&x)
-                    && (window.top..window.top + window.size).contains(&y)
+            let covers = |surface: &&Surface| {
+                (surface.left..surface.left + surface.size).contains(&x)
+                    && (surface.top..surface.top + surface.size).contains(&y)
             };
-            self.iter().rfind(covers).map(|window| window.name)
-        }
-
-        fn top(&self) -> Option<&'static str> {
-            self.last().map(|window| window.name)
+            self.iter().rfind(covers).map(|surface| surface.name)
         }
 
         fn origin_on_screen(&self, name: &'static str) -> (u32, u32) {
-            let surface = self.iter().find(|surface| surface.name == name).unwrap();
+            let surface = surface_named(self, name).unwrap();
             (surface.left, surface.top)
         }
 
@@ -490,7 +713,7 @@ mod tests {
             kind_of(self, name) == Some(Kind::Bar)
         }
 
-        fn exclusive_keyboard(&self) -> Option<&'static str> {
+        fn visible_layer_with_exclusive_keyboard(&self) -> Option<&'static str> {
             self.iter()
                 .find(|surface| surface.kind == Kind::Launcher)
                 .map(|surface| surface.name)
@@ -562,10 +785,10 @@ mod tests {
         }
     }
 
-    /// `Desk` is a seat with its windows. The screen has 800 x 600 pixels.
+    /// `Desk` is a seat with its surfaces. The screen has 800 x 600 pixels.
     struct Desk {
         seat: Seat<&'static str>,
-        windows: Vec<Window>,
+        surfaces: Vec<Surface>,
     }
 
     type Events = Vec<(&'static str, SeatEvent)>;
@@ -575,7 +798,7 @@ mod tests {
         fn with_two_windows() -> Self {
             let mut desk = Self {
                 seat: Seat::new(Pointer::new(800, 600)),
-                windows: Vec::new(),
+                surfaces: Vec::new(),
             };
             for window in [LOWER, UPPER] {
                 desk.open(window);
@@ -583,20 +806,27 @@ mod tests {
             desk
         }
 
-        fn open(&mut self, window: Window) -> Events {
-            self.windows.push(window);
-            let mut events = self.seat.window_opened(window.name);
-            events.extend(self.seat.window_shown(&self.windows));
-            events
+        fn open(&mut self, surface: Surface) -> Events {
+            self.surfaces.push(surface);
+            self.seat.surfaces_changed(&self.surfaces)
         }
 
         fn close(&mut self, name: &'static str) -> Events {
-            self.windows.retain(|window| window.name != name);
-            self.seat.window_closed(name, &self.windows)
+            self.remove_from_screen(name);
+            let mut events = without_serials(self.seat.surface_closed(name));
+            events.extend(self.update());
+            events
+        }
+
+        fn hide(&mut self, name: &'static str) -> Events {
+            self.remove_from_screen(name);
+            self.seat.surfaces_changed(&self.surfaces)
         }
 
         fn input(&mut self, event: Event) -> Events {
-            self.seat.route_input(event, &self.windows)
+            let Routing { events, hidden } = self.seat.route_input(event, &self.surfaces);
+            assert_eq!(hidden, None);
+            events
         }
 
         fn move_to(&mut self, (x, y): (u32, u32)) -> Events {
@@ -672,7 +902,7 @@ mod tests {
     fn the_first_window_gets_the_focus_and_the_second_does_not() {
         let mut desk = Desk {
             seat: Seat::new(Pointer::new(800, 600)),
-            windows: Vec::new(),
+            surfaces: Vec::new(),
         };
         assert_eq!(desk.type_key(KEY_A), [], "no window gets the key");
         assert_eq!(desk.open(LOWER), [("lower", focus(true))]);
@@ -788,10 +1018,10 @@ mod tests {
     fn a_window_in_place_of_the_closed_one_keeps_the_focus() {
         let mut desk = Desk::with_two_windows();
         desk.move_to((110, 110));
-        desk.windows.retain(|window| window.name != "lower");
-        desk.windows.push(LOWER);
+        desk.remove_from_screen("lower");
+        desk.surfaces.push(LOWER);
         assert_eq!(
-            desk.seat.window_closed("lower", &desk.windows),
+            desk.seat.surface_closed("lower", &desk.surfaces),
             [("lower", LEAVE), ("lower", motion(10, 10))]
         );
         assert_eq!(desk.type_key(KEY_A), [("lower", Some('a'))]);
@@ -839,6 +1069,181 @@ mod tests {
         assert_eq!(desk.key(KEY_A, KeyState::Repeated), []);
         assert_eq!(desk.key(KEY_A, KeyState::Released), []);
         assert_eq!(desk.type_key(KEY_B), [("upper", Some('b'))]);
+    }
+
+    #[test]
+    fn an_exclusive_overlay_takes_the_keyboard_until_it_is_hidden() {
+        let mut desk = Desk::with_two_windows();
+        desk.key(KEY_B, KeyState::Pressed);
+        assert_eq!(
+            desk.open(LAUNCHER),
+            [
+                ("lower", released(KEY_B)),
+                ("lower", focus(false)),
+                ("launcher", focus(true)),
+            ]
+        );
+        assert_eq!(desk.key(KEY_B, KeyState::Released), []);
+        assert_eq!(desk.type_key(KEY_A), [("launcher", Some('a'))]);
+        assert_eq!(
+            desk.hide("launcher"),
+            [("launcher", focus(false)), ("lower", focus(true))]
+        );
+        assert_eq!(desk.type_key(KEY_A), [("lower", Some('a'))]);
+    }
+
+    #[test]
+    fn a_window_that_opens_or_closes_below_an_overlay_gets_no_focus_event() {
+        let mut desk = Desk {
+            seat: Seat::new(Pointer::new(800, 600)),
+            surfaces: Vec::new(),
+        };
+        desk.move_to((0, 0));
+        assert_eq!(desk.open(LAUNCHER), [("launcher", focus(true))]);
+        assert_eq!(desk.open(LOWER), []);
+        assert_eq!(desk.open(UPPER), []);
+        assert_eq!(desk.close("lower"), []);
+        assert_eq!(
+            desk.close("launcher"),
+            [("launcher", focus(false)), ("upper", focus(true))]
+        );
+    }
+
+    #[test]
+    fn a_press_outside_the_launcher_has_no_other_effect() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(LAUNCHER);
+        desk.move_to((210, 210));
+        assert_eq!(
+            desk.seat.route_input(press, &desk.surfaces),
+            Routing {
+                events: vec![("upper", LEAVE)],
+                hidden: Some("launcher"),
+            }
+        );
+        assert_eq!(
+            desk.hide("launcher"),
+            [("launcher", focus(false)), ("lower", focus(true))]
+        );
+        assert_eq!(desk.move_to((211, 211)), []);
+        assert_eq!(desk.release(), [("upper", motion(11, 11))]);
+        assert_eq!(desk.type_key(KEY_A), [("lower", Some('a'))]);
+    }
+
+    #[test]
+    fn a_press_that_hides_the_launcher_does_not_end_an_earlier_press() {
+        for release_order in [
+            [MouseButton::Left, MouseButton::Right],
+            [MouseButton::Right, MouseButton::Left],
+        ] {
+            let mut desk = Desk::with_two_windows();
+            desk.move_to((210, 210));
+            desk.press();
+            desk.open(dismissed);
+            let right_press = Event::Button {
+                button: MouseButton::Right,
+                state: ButtonState::Pressed,
+            };
+            assert_eq!(
+                desk.seat.route_input(press, &desk.surfaces),
+                Routing {
+                    events: Vec::new(),
+                    hidden: Some("launcher"),
+                }
+            );
+            desk.hide("launcher");
+            assert_eq!(desk.move_to((211, 211)), [("upper", motion(11, 11))]);
+            let events = release_order.map(|button| desk.button(button, ButtonState::Released));
+            assert_eq!(
+                events.concat(),
+                [("upper", left_button(ButtonState::Released))],
+                "{release_order:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_on_the_launcher_goes_to_the_launcher() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(LAUNCHER);
+        desk.move_to((260, 260));
+        assert_eq!(
+            desk.press(),
+            [("launcher", left_button(ButtonState::Pressed))]
+        );
+    }
+
+    #[test]
+    fn a_layer_surface_gets_a_press_without_the_keyboard() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        assert_eq!(desk.move_to((10, 10)), [("bar", motion(10, 10))]);
+        assert_eq!(desk.press(), [("bar", left_button(ButtonState::Pressed))]);
+        assert_eq!(desk.type_key(KEY_A), [("lower", Some('a'))]);
+    }
+
+    #[test]
+    fn an_activated_layer_surface_has_the_keyboard_until_a_press_in_a_window() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        assert_eq!(
+            desk.seat.activate("bar", &desk.surfaces),
+            [("lower", focus(false)), ("bar", focus(true))]
+        );
+        assert_eq!(desk.type_key(KEY_A), [("bar", Some('a'))]);
+
+        desk.move_to((210, 210));
+        assert_eq!(
+            desk.press(),
+            [
+                ("bar", focus(false)),
+                ("upper", focus(true)),
+                ("upper", left_button(ButtonState::Pressed)),
+            ]
+        );
+        desk.release();
+
+        desk.seat.activate("bar", &desk.surfaces);
+        assert_eq!(
+            desk.seat.end_activation("lower", &desk.surfaces),
+            [],
+            "a different surface"
+        );
+        assert_eq!(
+            desk.seat.end_activation("bar", &desk.surfaces),
+            [("bar", focus(false)), ("upper", focus(true))]
+        );
+    }
+
+    #[test]
+    fn the_keyboard_goes_back_to_the_activated_surface_below_an_overlay() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        desk.seat.activate("bar", &desk.surfaces);
+        assert_eq!(
+            desk.open(LAUNCHER),
+            [("bar", focus(false)), ("launcher", focus(true))]
+        );
+        assert_eq!(
+            desk.hide("launcher"),
+            [("launcher", focus(false)), ("bar", focus(true))]
+        );
+        assert_eq!(
+            desk.close("bar"),
+            [("bar", focus(false)), ("lower", focus(true))]
+        );
+        assert_eq!(desk.open(BAR), [], "the activation ended");
+    }
+
+    #[test]
+    fn a_hidden_surface_gets_the_keyboard_of_its_activation_when_it_is_visible() {
+        let mut desk = Desk::with_two_windows();
+        assert_eq!(desk.seat.activate("bar", &desk.surfaces), []);
+        assert_eq!(desk.type_key(KEY_A), [("lower", Some('a'))]);
+        assert_eq!(
+            desk.open(BAR),
+            [("lower", focus(false)), ("bar", focus(true))]
+        );
     }
 
     #[test]

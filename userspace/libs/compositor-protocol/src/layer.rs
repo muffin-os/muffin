@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Response, unexpected_area};
+use crate::window::ScreenRect;
 
 pub const MAX_FADE_TIME: Duration = Duration::from_millis(100);
 

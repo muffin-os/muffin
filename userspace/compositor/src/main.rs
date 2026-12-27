@@ -4,8 +4,8 @@
 //! clients and reads their requests. The input thread reads all input
 //! devices through `libinput` into a ring buffer, and the forward thread
 //! sends the buffered events to the channel. The main thread owns the
-//! display and the windows. It draws, writes the responses and sends each
-//! input event to the client that gets it.
+//! display and the surfaces of the clients. It draws, writes the responses and
+//! sends each input event to the client that gets it.
 //!
 //! With `--probe`, the compositor reads pixels back from the display and
 //! prints them. The end-to-end test checks these lines. No other user needs
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
 use compositor_cursor::Cursor;
-use compositor_cursor::pointer::{Buttons, Pointer};
+use compositor_cursor::pointer::Buttons;
 use compositor_cursor::sprite::CursorColors;
 use compositor_protocol::SOCKET_PATH;
 use compositor_protocol::seat::CursorShape;
@@ -176,22 +176,23 @@ impl Compositor {
             self.clients.draw_frames(now, &mut self.screen)?;
             self.clients.advance_fades(now, &mut self.screen);
             self.screen.refresh().map_err(gfx_error)?;
-            self.clients.publish_snapshot_and_flush(&mut self.screen)?;
+            self.clients.flush(&mut self.screen)?;
         }
     }
 
     /// This function returns `None` when it is time to write the unsent
-    /// messages again or to examine the answers of the clients.
+    /// messages again, to examine the answers of the clients, or to draw the next
+    /// step of a fade.
     fn next_event(&self, events: &Receiver<Event>) -> io::Result<Option<Event>> {
         let until_write_retry = self
             .clients
             .has_unsent_messages()
             .then_some(WRITE_RETRY_INTERVAL);
-        let next_beat = self
+        let until_deadline = self
             .clients
-            .next_beat()
+            .next_deadline()
             .map(|at| at.saturating_duration_since(Instant::now()));
-        let received = match write_retry.into_iter().chain(next_beat).min() {
+        let received = match until_write_retry.into_iter().chain(until_deadline).min() {
             Some(timeout) => events.recv_timeout(timeout),
             None => events.recv().map_err(RecvTimeoutError::from),
         };
@@ -209,7 +210,7 @@ impl Compositor {
             Event::Client(event) => self.clients.handle(event, &mut self.screen),
             Event::Input(batch) => {
                 for input in batch {
-                    self.clients.route_input(input.event, &self.screen);
+                    self.clients.route_input(input.event, &mut self.screen)?;
                 }
                 Ok(())
             }
@@ -254,7 +255,7 @@ fn run() -> io::Result<Infallible> {
     })?;
 
     let compositor = Compositor {
-        clients: Clients::new(Pointer::new(width, height), is_probing),
+        clients: Clients::new(&screen, is_probing),
         screen,
         reporter: is_probing.then_some(CursorReporter { reported: None }),
     };
