@@ -1,0 +1,4 @@
+exec: /bin/desktop
+restart: no
+after:
+    - compositor

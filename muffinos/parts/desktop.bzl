@@ -1,3 +1,3 @@
-"""This part holds the desktop."""
-
-FILES = {}
+FILES = {
+    "bin/desktop": "//userspace/system/desktop",
+}
