@@ -612,17 +612,28 @@ fn given_typed_text_when_home_pressed_twice_then_caret_moves_and_then_the_conten
     assert_eq!(window.input_and_caret(), ("als", 1));
 }
 
-    // A press that only ends the selection does not move the contents.
-    window.key("Shift+Home");
-    window.key("Home");
+#[test]
+fn given_selected_input_when_home_pressed_twice_then_selection_ends_and_then_contents_move() {
+    let mut window = Window::new();
+    window.run_echo_commands(40);
+    window.type_text("ls");
+    window.press_key("Shift+Home");
+
+    window.press_key("Home");
     assert!(window.selection().is_empty());
-    assert!(window.is_at_end());
-    window.key("Home");
+    assert!(window.has_caret_in_view());
+    window.press_key("Home");
     assert!(window.has_text("/> echo 0"));
-    // A selection in the output does not change the key.
-    window.key("Ctrl+End");
-    window.drag(window.before("39", 0), window.before("39", 2));
-    window.key("Home");
+}
+
+#[test]
+fn given_selected_output_when_home_pressed_then_contents_move() {
+    let mut window = Window::new();
+    window.run_echo_commands(40);
+    window.drag(window.place_before("39", 0), window.place_before("39", 2));
+
+    window.press_key("Home");
+
     assert!(window.has_text("/> echo 0"));
 }
 

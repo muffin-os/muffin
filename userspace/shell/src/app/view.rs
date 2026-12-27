@@ -65,12 +65,11 @@ impl View {
         Id::unique("terminal")
     }
 
-    /// Applies the keys to the command line and to the selection. Returns `true` if the user
-    /// pressed `Enter`.
-    ///
-    /// The scroll view gets the keys that this function does not take, for example `Page Up`.
-    /// It also gets `Home` and `End` if the caret is already there.
-    pub fn apply_keys(&mut self, ui: &Ui, document: &mut Document) -> bool {
+    pub fn apply_keys_and_take_entered_line(
+        &mut self,
+        ui: &Ui,
+        document: &mut Document,
+    ) -> Option<String> {
         if !keys::has_focus(ui.ctx(), Self::id()) {
             return None;
         }
@@ -122,9 +121,26 @@ impl View {
             document.delete_selected_input_or(motion);
             return true;
         }
-        let old = document.caret();
-        document.move_caret(step);
-        !matches!(step, Step::Start | Step::End) || document.caret() != old
+        if matches!(key, Key::ArrowUp | Key::ArrowDown) && !modifiers.ctrl {
+            let galley = self.rows.lay_out(ui, document.command_line());
+            let caret = cursor(document.caret().column);
+            let (destination, _) = if key == Key::ArrowUp {
+                galley.cursor_up_one_row(&caret, None)
+            } else {
+                galley.cursor_down_one_row(&caret, None)
+            };
+            document.move_caret_to_column(destination.index.0);
+            return true;
+        }
+        let Some(motion) = motion_of_key(key, modifiers) else {
+            return false;
+        };
+        let old_caret = document.caret();
+        let had_selected_input = document.has_selected_input();
+        document.move_caret(motion);
+        // The scroll view applies `Home` and `End` when they change nothing in the command line.
+        let is_edge = matches!(motion, Motion::LineStart | Motion::LineEnd);
+        !is_edge || had_selected_input || document.caret() != old_caret
     }
 
     fn try_extend_selection(
