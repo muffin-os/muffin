@@ -36,6 +36,11 @@ impl Buttons {
         }
     }
 
+    #[must_use]
+    pub fn is_any_down(self) -> bool {
+        self.left || self.right || self.middle
+    }
+
     fn set(&mut self, button: MouseButton, is_pressed: bool) {
         match button {
             MouseButton::Left => self.left = is_pressed,
@@ -53,16 +58,11 @@ pub enum PointerChange {
     /// A button goes down or up. A repeat of the same state is not a change.
     Button {
         button: MouseButton,
-        is_pressed: bool,
+        state: ButtonState,
     },
 }
 
-impl PointerChange {
-    pub fn is_button(self) -> bool {
-        matches!(self, Self::Button { .. })
-    }
-}
-
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pointer {
     x: u32,
     y: u32,
@@ -108,7 +108,7 @@ impl Pointer {
                     return None;
                 }
                 self.buttons.set(button, is_pressed);
-                Some(PointerChange::Button { button, is_pressed })
+                Some(PointerChange::Button { button, state })
             }
             Event::Key { .. } | Event::Wheel { .. } | Event::Position { .. } => None,
         }
@@ -155,7 +155,7 @@ mod tests {
             pointer.apply(button(MouseButton::Right, ButtonState::Pressed)),
             Some(PointerChange::Button {
                 button: MouseButton::Right,
-                is_pressed: true
+                state: ButtonState::Pressed
             })
         );
         assert_eq!(
@@ -167,7 +167,7 @@ mod tests {
             pointer.apply(button(MouseButton::Right, ButtonState::Released)),
             Some(PointerChange::Button {
                 button: MouseButton::Right,
-                is_pressed: false
+                state: ButtonState::Released
             })
         );
         assert_eq!(

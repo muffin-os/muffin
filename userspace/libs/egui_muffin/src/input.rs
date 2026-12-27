@@ -6,7 +6,9 @@ use compositor_cursor::pointer::{Pointer, PointerChange};
 use egui::{
     Event as EguiEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase, Vec2,
 };
-use libinput::{BACKSPACE, ENTER, Event, KeyCode, KeyState, Keyboard, MouseButton, TAB};
+use libinput::{
+    BACKSPACE, ButtonState, ENTER, Event, KeyCode, KeyState, Keyboard, MouseButton, TAB,
+};
 
 /// `WindowRect` is the position of the window on the screen, in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +154,8 @@ impl InputMapper {
                 }
                 self.position = position;
             }
-            Some(PointerChange::Button { button, is_pressed }) => {
+            Some(PointerChange::Button { button, state }) => {
+                let is_pressed = state == ButtonState::Pressed;
                 // A release outside the window still goes to egui, so that a
                 // drag that leaves the window ends.
                 let pos = match self.position {
@@ -439,7 +442,7 @@ mod tests {
         let mut mapper = mapper();
         let press = Event::Button {
             button: MouseButton::Left,
-            state: libinput::ButtonState::Pressed,
+            state: ButtonState::Pressed,
         };
         assert_eq!(
             map(&mut mapper, press),
@@ -455,7 +458,7 @@ mod tests {
         map(&mut mapper, Event::Motion { dx: -10_000, dy: 0 });
         let release = Event::Button {
             button: MouseButton::Left,
-            state: libinput::ButtonState::Released,
+            state: ButtonState::Released,
         };
         assert_eq!(
             map(&mut mapper, release),

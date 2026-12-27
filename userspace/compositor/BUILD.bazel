@@ -41,6 +41,26 @@ rust_test(
     size = "small",
 )
 
+# The seat has no device code, so it builds and tests on the host.
+rust_library(
+    name = "seat",
+    srcs = glob(["src/seat/*.rs"]),
+    crate_name = "compositor_seat",
+    crate_root = "src/seat/lib.rs",
+    edition = "2024",
+    deps = [
+        ":cursor",
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/input",
+    ],
+)
+
+rust_test(
+    name = "seat_test",
+    crate = ":seat",
+    size = "small",
+)
+
 rust_binary(
     name = "compositor",
     srcs = ["src/main.rs"] + glob(["src/clients/**/*.rs"]),
