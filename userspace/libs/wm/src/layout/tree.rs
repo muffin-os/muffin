@@ -7,38 +7,6 @@ use super::geometry::{Axis, DirectionExt, Rect};
 use super::share::FirstShare;
 use super::{SplitId, Tile, WindowId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FirstShare {
-    EqualParts { count_in_second: NonZeroU32 },
-    Ratio { first: u32, second: u32 },
-}
-
-impl FirstShare {
-    const HALF: FirstShare = FirstShare::EqualParts {
-        count_in_second: NonZeroU32::MIN,
-    };
-
-    /// The large window beside the column gets 60 % of the width.
-    const LARGE: Share = Share::Proportion {
-        first: 3,
-        of: NonZeroU32::new(5).unwrap(),
-    };
-
-    fn length(self, extent: u32, gap: u32) -> u32 {
-        match self {
-            FirstShare::EqualParts { count_in_second } => {
-                let gaps = gap.saturating_mul(count_in_second.get());
-                extent.saturating_sub(gaps) / count_in_second.saturating_add(1)
-            }
-            FirstShare::Ratio { first, second } => {
-                let space = u64::from(extent.saturating_sub(gap));
-                let total = u64::from(first) + u64::from(second);
-                (space * u64::from(first)).checked_div(total).unwrap_or(0) as u32
-            }
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(super) enum Node {
     Window(WindowId),
@@ -65,46 +33,38 @@ pub(super) struct PlacedSplit<'a> {
 }
 
 impl Node {
-    /// Puts the first window at the left and the others into a column of
-    /// windows with the same height at the right. The split between them has
-    /// the position of the outer split of `previous`, the tree before the
-    /// change. `None` if there is no window.
-    pub(super) fn large_and_column(windows: &[WindowId], previous: Option<&Node>) -> Option<Node> {
-        let (&large, column) = windows.split_first()?;
-        let large = Node::Window(large);
-        let Some(column) = Node::column(column) else {
-            return Some(large);
-        };
-        let share = match previous {
-            Some(Node::Split(split)) => split.share,
-            _ => Share::LARGE,
-        };
-        Some(Node::Split(Box::new(SplitNode {
-            axis: Axis::Horizontal,
-            share,
-            first: large,
-            second: column,
-        })))
+    pub(super) fn rearrange_with_large_window(
+        &mut self,
+        large: WindowId,
+        column_above_bottom: &[WindowId],
+        bottom_of_column: WindowId,
+    ) {
+        *self = Node::Split(Box::new(SplitNode {
+            movement_axis: Axis::Horizontal,
+            share: match self {
+                Node::Split(split) => split.share,
+                Node::Window(_) => FirstShare::DEFAULT_LARGE_WINDOW,
+            },
+            first: Node::Window(large),
+            second: Node::column(column_above_bottom, bottom_of_column),
+        }));
     }
 
-    /// Puts the windows one below the other with the same height. `None` if
-    /// there is no window.
-    fn column(windows: &[WindowId]) -> Option<Node> {
-        let (&bottom, above) = windows.split_last()?;
-        let mut count = NonZeroU32::MIN;
-        Some(
-            above
-                .iter()
-                .rfold(Node::Window(bottom), |windows_below, &window| {
-                    count = count.saturating_add(1);
-                    Node::Split(Box::new(SplitNode {
-                        axis: Axis::Vertical,
-                        share: Share::EqualPart { count },
-                        first: Node::Window(window),
-                        second: windows_below,
-                    }))
-                }),
-        )
+    fn column(above_bottom: &[WindowId], bottom: WindowId) -> Node {
+        let mut column = Node::Window(bottom);
+        let mut window_count = NonZeroU32::MIN;
+        for &window in above_bottom.iter().rev() {
+            column = Node::Split(Box::new(SplitNode {
+                movement_axis: Axis::Vertical,
+                share: FirstShare::EqualParts {
+                    count_after_first: window_count,
+                },
+                first: Node::Window(window),
+                second: column,
+            }));
+            window_count = window_count.saturating_add(1);
+        }
+        column
     }
 
     pub(super) fn collect_tiles(&self, bounds: Rect, gap: u32, tiles: &mut Vec<Tile>) {
@@ -141,20 +101,6 @@ impl Node {
     }
 
     pub(super) fn first_window(&self) -> WindowId {
-        match self {
-            Node::Window(window) => *window,
-            Node::Split(split) => split.first.first_window(),
-        }
-    }
-
-    fn last_window(&self) -> WindowId {
-        match self {
-            Node::Window(window) => *window,
-            Node::Split(split) => split.second.last_window(),
-        }
-    }
-
-    fn first_window(&self) -> WindowId {
         match self {
             Node::Window(window) => *window,
             Node::Split(split) => split.first.first_window(),

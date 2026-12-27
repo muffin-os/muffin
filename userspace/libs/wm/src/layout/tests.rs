@@ -1,46 +1,20 @@
 use super::*;
 use crate::fixtures::{A, B, C, D, GEOMETRY, rect};
 
-const GAP: u32 = 4;
-
-const GEOMETRY: Geometry = Geometry {
-    work_area: Rect {
-        x: 0,
-        y: 28,
-        width: 1280,
-        height: 772,
-    },
-    gap: GAP,
-    border: 2,
-};
-
-const A: WindowId = WindowId(1);
-const B: WindowId = WindowId(2);
-const C: WindowId = WindowId(3);
-const D: WindowId = WindowId(4);
-
-fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
-    Rect {
-        x,
-        y,
-        width,
-        height,
-    }
-}
-
-/// Opens each window as the user does: each one splits the window before it.
-fn open(geometry: Geometry, windows: &[WindowId]) -> Layout {
-    let mut layout = Layout::new(geometry);
-    let mut focused = None;
-    for &window in windows {
-        layout.insert(window, focused).unwrap();
-        focused = Some(window);
+fn layout_with(tiling: TilingLayout, geometry: Geometry, windows: &[WindowId]) -> Layout {
+    let mut layout = Layout::new(tiling, geometry, windows[0]);
+    for &[previous, window] in windows.array_windows() {
+        layout.insert(window, previous).unwrap();
     }
     layout
 }
 
 fn dwindle(windows: &[WindowId]) -> Layout {
-    open(GEOMETRY, windows)
+    layout_with(TilingLayout::Dwindle, GEOMETRY, windows)
+}
+
+fn large_and_column(windows: &[WindowId]) -> Layout {
+    layout_with(TilingLayout::Column, GEOMETRY, windows)
 }
 
 fn bounds(layout: &Layout) -> Vec<Rect> {
@@ -491,6 +465,211 @@ fn drop_needs_a_different_window_below_the_pointer() {
 }
 
 #[test]
+fn column_layout_has_a_large_window_and_an_equal_column() {
+    assert_eq!(
+        bounds(&large_and_column(&[A, B])),
+        [rect(4, 32, 760, 764), rect(768, 32, 508, 764)]
+    );
+    let layout = large_and_column(&[A, B, C, D]);
+    assert_eq!(layout.windows(), [A, B, C, D]);
+    assert_eq!(
+        bounds(&layout),
+        [
+            rect(4, 32, 760, 764),
+            rect(768, 32, 508, 252),
+            rect(768, 288, 508, 252),
+            rect(768, 544, 508, 252)
+        ]
+    );
+    assert_covers_work_area_one_time(&layout);
+    assert_eq!(layout.neighbor(A, Direction::Right), Ok(Some(C)));
+    assert_eq!(layout.neighbor(D, Direction::Left), Ok(Some(A)));
+}
+
+#[test]
+fn new_window_in_the_column_goes_below_its_target() {
+    let mut layout = large_and_column(&[A, B, C]);
+
+    layout.insert(D, B).unwrap();
+    assert_eq!(layout.windows(), [A, B, D, C]);
+    assert_eq!(bounds(&layout), bounds(&large_and_column(&[A, B, C, D])));
+
+    layout.insert(WindowId(5), A).unwrap();
+    assert_eq!(layout.windows(), [A, WindowId(5), B, D, C]);
+    assert_covers_work_area_one_time(&layout);
+}
+
+#[test]
+fn large_window_keeps_its_width_when_the_column_changes() {
+    let mut layout = large_and_column(&[A, B, C]);
+    layout.move_edge(A, Axis::Horizontal, 40).unwrap();
+
+    layout.insert(D, C).unwrap();
+    assert_eq!(layout.windows(), [A, B, C, D]);
+    assert_eq!(
+        bounds(&layout),
+        [
+            rect(4, 32, 800, 764),
+            rect(808, 32, 468, 252),
+            rect(808, 288, 468, 252),
+            rect(808, 544, 468, 252)
+        ]
+    );
+
+    let before = bounds(&layout);
+    let top_of_b = Point { x: 1000, y: 40 };
+    assert_eq!(layout.drop_window(D, top_of_b), Ok(Some(B)));
+    assert_eq!(layout.windows(), [A, D, B, C]);
+    assert_eq!(bounds(&layout), before);
+}
+
+#[test]
+fn top_of_the_column_replaces_a_closed_large_window() {
+    let mut layout = large_and_column(&[A, B, C, D]);
+    layout.move_edge(A, Axis::Horizontal, 40).unwrap();
+
+    assert_eq!(layout.remove(A), Ok(B));
+
+    assert_eq!(layout.windows(), [B, C, D]);
+    assert_eq!(
+        bounds(&layout),
+        [
+            rect(4, 32, 800, 764),
+            rect(808, 32, 468, 380),
+            rect(808, 416, 468, 380)
+        ]
+    );
+    assert_eq!(layout.remove(D), Ok(C));
+    assert_eq!(layout.remove(C), Ok(B));
+    assert_eq!(bounds(&layout), [rect(4, 32, 1272, 764)]);
+}
+
+#[test]
+fn windows_that_stay_in_the_column_keep_their_proportion() {
+    for (closed, successor, large) in [(A, B, B), (B, C, A)] {
+        let mut layout = large_and_column(&[A, B, C, D]);
+        layout.move_edge(C, Axis::Vertical, 60).unwrap();
+
+        assert_eq!(layout.remove(closed), Ok(successor));
+
+        assert_eq!(layout.windows(), [large, C, D]);
+        assert_eq!(
+            bounds(&layout),
+            [
+                rect(4, 32, 760, 764),
+                rect(768, 32, 508, 470),
+                rect(768, 506, 508, 290)
+            ]
+        );
+        assert_covers_work_area_one_time(&layout);
+    }
+}
+
+#[test]
+fn drop_in_the_column_layout_changes_the_order() {
+    let left_of_a = Point { x: 100, y: 700 };
+    let right_of_a = Point { x: 700, y: 100 };
+    let top_of_b = Point { x: 1000, y: 100 };
+    let bottom_of_b = Point { x: 1000, y: 200 };
+    let cases = [
+        (D, left_of_a, [D, A, B, C]),
+        (D, right_of_a, [A, D, B, C]),
+        (D, top_of_b, [A, D, B, C]),
+        (D, bottom_of_b, [A, B, D, C]),
+        (A, bottom_of_b, [B, A, C, D]),
+    ];
+    for (dragged, point, expected) in cases {
+        let mut layout = large_and_column(&[A, B, C, D]);
+        let outline = layout.drop_outline(dragged, point);
+
+        layout.drop_window(dragged, point).unwrap();
+
+        assert_eq!(layout.windows(), expected);
+        assert_eq!(bounds(&layout), bounds(&large_and_column(&expected)));
+        assert_eq!(outline, Ok(Some(layout.tile(dragged).unwrap().bounds)));
+    }
+}
+
+#[test]
+fn drop_that_keeps_the_order_has_the_present_place_as_its_outline() {
+    let mut layout = large_and_column(&[A, B]);
+    let before = layout.tiles();
+    let right_of_a = Point { x: 700, y: 100 };
+
+    assert_eq!(
+        layout.drop_outline(B, right_of_a),
+        Ok(Some(rect(768, 32, 508, 764)))
+    );
+    assert_eq!(layout.drop_window(B, right_of_a), Ok(Some(A)));
+
+    assert_eq!(layout.tiles(), before);
+}
+
+#[test]
+fn present_tiling_keeps_a_moved_split() {
+    for tiling in [TilingLayout::Dwindle, TilingLayout::Column] {
+        let mut layout = layout_with(tiling, GEOMETRY, &[A, B]);
+        layout.move_edge(A, Axis::Horizontal, 40).unwrap();
+        let before = layout.tiles();
+
+        layout.set_tiling(tiling);
+
+        assert_eq!(layout.tiles(), before);
+    }
+}
+
+#[test]
+fn change_of_the_tiling_keeps_the_order() {
+    let mut layout = dwindle(&[A, B, C, D]);
+
+    layout.set_tiling(TilingLayout::Column);
+    assert_eq!(layout.windows(), [A, B, C, D]);
+    assert_eq!(bounds(&layout), bounds(&large_and_column(&[A, B, C, D])));
+
+    layout.set_tiling(TilingLayout::Dwindle);
+    assert_eq!(layout.windows(), [A, B, C, D]);
+    assert_eq!(bounds(&layout), bounds(&dwindle(&[A, B, C, D])));
+}
+
+#[test]
+fn neighbor_in_order_goes_through_all_windows() {
+    let layout = dwindle(&[A, B, C]);
+
+    assert_eq!(layout.neighbor_in_order(C, Direction::Right), Ok(Some(A)));
+    assert_eq!(layout.neighbor_in_order(A, Direction::Down), Ok(Some(B)));
+    assert_eq!(layout.neighbor_in_order(A, Direction::Left), Ok(Some(C)));
+    assert_eq!(layout.neighbor_in_order(C, Direction::Up), Ok(Some(B)));
+    assert_eq!(
+        layout.neighbor_in_order(D, Direction::Up),
+        Err(LayoutError::UnknownWindow(D))
+    );
+    assert_eq!(
+        dwindle(&[A]).neighbor_in_order(A, Direction::Right),
+        Ok(None)
+    );
+}
+
+#[test]
+fn work_area_can_end_after_the_last_coordinate() {
+    let geometry = Geometry {
+        work_area: rect(u32::MAX - 20, u32::MAX - 20, 100, 100),
+        ..GEOMETRY
+    };
+    let last_pixel = Point {
+        x: u32::MAX,
+        y: u32::MAX,
+    };
+    assert!(geometry.work_area.contains(last_pixel));
+
+    let mut layout = layout_with(TilingLayout::Dwindle, geometry, &[A, B, C, D]);
+
+    assert_eq!(layout.window_at(last_pixel), Some(A));
+    assert_eq!(layout.neighbor(A, Direction::Right), Ok(Some(C)));
+    assert_eq!(layout.drop_window(B, last_pixel), Ok(Some(A)));
+    assert!(layout.split_at(last_pixel).is_some());
+}
+
+#[test]
 fn split_never_fails_in_a_small_work_area() {
     for width in 0..24 {
         for height in 0..24 {
@@ -499,7 +678,8 @@ fn split_never_fails_in_a_small_work_area() {
                 work_area,
                 ..GEOMETRY
             };
-            let tiles = open(geometry, &(0..12).map(WindowId).collect::<Vec<_>>()).tiles();
+            let windows: Vec<_> = (0..12).map(WindowId).collect();
+            let tiles = open(LayoutKind::Dwindle, geometry, &windows).tiles();
 
             assert_eq!(tiles.len(), 12);
             let mut owners = [[0; 24]; 24];
