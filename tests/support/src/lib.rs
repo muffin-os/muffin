@@ -6,6 +6,7 @@
 
 pub mod harness;
 pub mod qmp;
+pub mod screen;
 pub mod vnc;
 
 pub use harness::{HostEnv, KernelTest, Outcome, RunReport, SpawnedProcess};

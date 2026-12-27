@@ -49,6 +49,11 @@ pub struct Image {
     pub height: u32,
     pub rgb: Vec<u8>,
 }
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
 
 impl Image {
     /// This function returns `None` when (`x`, `y`) is outside the image.
