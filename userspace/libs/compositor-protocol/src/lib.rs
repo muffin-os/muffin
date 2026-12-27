@@ -20,6 +20,7 @@ pub mod window;
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::thread::sleep;
 use std::time::Duration;
@@ -116,8 +117,7 @@ fn read_server_message(stream: &UnixStream) -> io::Result<ServerMessage> {
     read_message(&mut &*stream)?.ok_or_else(|| io::Error::other("compositor closed the connection"))
 }
 
-/// `Connection` is the side of a client that reads its events. It returns the
-/// events in the sequence in which the compositor sent them.
+/// The compositor removes the surface of the client when the `Connection` drops.
 pub struct Connection {
     stream: UnixStream,
     queued_events: VecDeque<Event>,
@@ -189,6 +189,16 @@ impl Connection {
                 "response without a request {response:?}"
             ))),
         }
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        // A program that the client started has a copy of the descriptor, because the kernel
+        // does not implement close-on-exec. Without the shutdown, the compositor keeps the
+        // surface until that program ends. The shutdown fails only when the stream has no
+        // peer, and then there is nothing to end.
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 

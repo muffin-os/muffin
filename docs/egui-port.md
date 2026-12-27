@@ -370,6 +370,8 @@ The messages are in `userspace/libs/compositor-protocol/src/window.rs`:
 
 The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
 
+The connection of a client ends when the client drops its `Connection`, for example together with its `App`. The compositor then removes the surface. A program that the client started during the connection has a copy of it, because `fork` copies each file descriptor and the kernel has no close-on-exec flag. Thus a client that ends without this drop, for example with `process::exit` or while its `App` is on a different thread, can leave its surface on the screen until the programs that it started end.
+
 These parts are still open:
 
 - The user cannot move a window or change its size.
