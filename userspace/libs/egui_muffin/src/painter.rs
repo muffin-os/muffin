@@ -126,6 +126,14 @@ impl Painter {
         })
     }
 
+    /// The egui textures stay valid.
+    pub fn set_target(&mut self, target: &VirtioTexture) -> io::Result<()> {
+        self.queue = VirtioQueue::new(self.device.clone(), target).map_err(gfx_error)?;
+        self.width = target.width();
+        self.height = target.height();
+        Ok(())
+    }
+
     /// `Painter::paint` applies the texture changes of `textures`, fills the
     /// target with `clear` and draws the meshes of `primitives` on it. It
     /// returns the fence id of the draws. The fill ignores the alpha of

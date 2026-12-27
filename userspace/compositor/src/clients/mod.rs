@@ -69,11 +69,15 @@ impl Client {
         let Answer {
             response,
             fd,
+            event,
             change,
         } = window::answer(&mut self.window, request, screen, is_probing)?;
         self.outbox.push_response(response);
         if let Some(fd) = fd {
             self.outbox.push_fd(fd)?;
+        }
+        if let Some(event) = event {
+            self.outbox.push_event(event);
         }
         Ok(change)
     }
@@ -127,7 +131,7 @@ impl Windows for ClientWindows<'_> {
             .window
             .as_ref()
             .expect("the seat knows only a client with a window")
-            .origin(self.surfaces)
+            .origin()
     }
 }
 

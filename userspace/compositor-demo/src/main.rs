@@ -1,17 +1,16 @@
 use std::f32::consts::TAU;
-use std::ffi::c_int;
 use std::io;
 use std::os::unix::io::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::process::exit;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use compositor_protocol::connect;
 use compositor_protocol::window::{
-    DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewWindowRequest,
-    NewWindowResponse, WindowRequest, WindowResponse, call,
+    DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewBufferRequest,
+    NewBufferResponse, OpenWindowRequest, OpenWindowResponse, WindowEvent, WindowRequest,
+    WindowResponse,
 };
+use compositor_protocol::{Connection, Event, Request};
 use gfx::api::{
     BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxFence, GfxQueue, PipelineDesc,
 };
@@ -19,13 +18,14 @@ use gfx::backend::virtio::tgsi::{
     GOURAUD_ATTRIBUTES, GOURAUD_FRAGMENT, GOURAUD_STRIDE, GOURAUD_VERTEX,
 };
 use gfx::backend::virtio::{
-    VirtioBackend, VirtioBuffer, VirtioDevice, VirtioPipeline, VirtioQueue, VirtioTexture,
+    VirtioBackend, VirtioBuffer, VirtioDevice, VirtioPipeline, VirtioQueue, VirtioRecorder,
+    VirtioTexture,
 };
 use gfx::error::GfxError;
 use kernel_abi::gfx::BufferDesc;
 
-const WIDTH: u32 = 256;
-const HEIGHT: u32 = 128;
+const PREFERRED_WIDTH: u32 = 256;
+const PREFERRED_HEIGHT: u32 = 128;
 const PIXEL: u32 = 0xFF20_60C0;
 
 const TURN: Duration = Duration::from_secs(8);
@@ -56,7 +56,7 @@ fn triangle_color(x: f32, y: f32) -> [f32; 3] {
     [a, b, 1.0 - a - b]
 }
 
-fn rim_vertex(segment: u32, phase: f32) -> [f32; 5] {
+fn rim_vertex(segment: u32, phase: f32, window_size: (u32, u32)) -> [f32; 5] {
     let angle = segment as f32 * TAU / CIRCLE_SEGMENTS as f32;
     let (sin, cos) = angle.sin_cos();
     let (color_sin, color_cos) = (angle + phase).sin_cos();
@@ -65,26 +65,25 @@ fn rim_vertex(segment: u32, phase: f32) -> [f32; 5] {
         CIRCUMCENTER_Y + CIRCUMRADIUS * color_sin,
     );
     let radius = CIRCLE_RADIUS_PX as f32;
+    let (window_width, window_height) = window_size;
     [
-        radius * cos / (WIDTH as f32 / 2.0),
-        radius * sin / (HEIGHT as f32 / 2.0),
+        radius * cos / (window_width as f32 / 2.0),
+        radius * sin / (window_height as f32 / 2.0),
         r,
         g,
         b,
     ]
 }
 
-// Only the colours depend on `phase`; the geometry never changes, so no
-// clear is needed between frames.
-fn circle_vertices(phase: f32) -> Vec<u8> {
+fn circle_vertices(phase: f32, window_size: (u32, u32)) -> Vec<u8> {
     let [r, g, b] = triangle_color(0.0, CIRCUMCENTER_Y);
     let center = [0.0, 0.0, r, g, b];
     (0..CIRCLE_SEGMENTS)
         .flat_map(|segment| {
             [
                 center,
-                rim_vertex(segment, phase),
-                rim_vertex((segment + 1) % CIRCLE_SEGMENTS, phase),
+                rim_vertex(segment, phase, window_size),
+                rim_vertex((segment + 1) % CIRCLE_SEGMENTS, phase, window_size),
             ]
         })
         .flatten()
@@ -95,14 +94,10 @@ fn circle_vertices(phase: f32) -> Vec<u8> {
 struct Circle {
     pipeline: VirtioPipeline,
     vertices: VirtioBuffer,
-    queue: VirtioQueue,
-    // Keeps the window resource alive while the queue renders into it.
-    _window: VirtioTexture,
 }
 
 impl Circle {
-    fn new(device: Rc<VirtioDevice>, window_fd: c_int) -> io::Result<Self> {
-        let mut backend = VirtioBackend::new(device.clone());
+    fn new(backend: &mut VirtioBackend) -> io::Result<Self> {
         let vert = backend.compile_shader(GOURAUD_VERTEX).map_err(gfx_error)?;
         let frag = backend
             .compile_shader(GOURAUD_FRAGMENT)
@@ -123,53 +118,91 @@ impl Circle {
                 is_dynamic: true,
             })
             .map_err(gfx_error)?;
-        let window = backend
-            .import_texture_fd(window_fd, WIDTH, HEIGHT)
+        Ok(Self { pipeline, vertices })
+    }
+
+    fn set_phase(&mut self, phase: f32, window_size: (u32, u32)) {
+        self.vertices
+            .data_mut()
+            .copy_from_slice(&circle_vertices(phase, window_size));
+    }
+
+    fn record(&self, rec: &mut VirtioRecorder) -> gfx::error::Result<()> {
+        rec.bind_pipeline(&self.pipeline);
+        rec.bind_vertex_buffer(&self.vertices);
+        rec.draw(CIRCLE_SEGMENTS * 3)
+    }
+}
+
+struct DrawnFrame {
+    fence: u64,
+    damage: DamageRequest,
+}
+
+struct Canvas {
+    texture: VirtioTexture,
+    queue: VirtioQueue,
+    is_empty: bool,
+}
+
+impl Canvas {
+    fn new(
+        connection: &mut Connection,
+        device: &Rc<VirtioDevice>,
+        backend: &mut VirtioBackend,
+    ) -> io::Result<Self> {
+        let request = WindowRequest::NewBuffer(NewBufferRequest {});
+        let (width, height) = match call(connection, request)? {
+            WindowResponse::NewBuffer(NewBufferResponse { width, height }) => (width, height),
+            other => return Err(unexpected(other)),
+        };
+        let fd = muffin_sys::recv_fd(connection.stream().as_raw_fd())
+            .map_err(|e| io::Error::other(format!("recv_fd {e:?}")))?;
+        let texture = backend
+            .import_texture_fd(fd, width, height)
             .map_err(gfx_error)?;
-        let queue = VirtioQueue::new(device, &window).map_err(gfx_error)?;
         Ok(Self {
-            pipeline,
-            vertices,
-            queue,
-            _window: window,
+            queue: VirtioQueue::new(device.clone(), &texture).map_err(gfx_error)?,
+            texture,
+            is_empty: true,
         })
     }
 
-    fn damage() -> DamageRequest {
-        DamageRequest {
-            x: WIDTH / 2 - CIRCLE_RADIUS_PX,
-            y: HEIGHT / 2 - CIRCLE_RADIUS_PX,
-            width: 2 * CIRCLE_RADIUS_PX,
-            height: 2 * CIRCLE_RADIUS_PX,
-        }
-    }
-
-    /// Draws the circle and returns the fence id of the submit.
-    fn draw(&mut self, phase: f32) -> io::Result<u64> {
-        self.submit(phase, false)
-    }
-
-    /// Fills the window with `PIXEL` before the first circle.
-    fn clear_and_draw(&mut self, phase: f32) -> io::Result<u64> {
-        self.submit(phase, true)
-    }
-
-    fn submit(&mut self, phase: f32, clear: bool) -> io::Result<u64> {
-        self.vertices
-            .data_mut()
-            .copy_from_slice(&circle_vertices(phase));
+    fn draw(&mut self, circle: &mut Circle, phase: f32) -> io::Result<DrawnFrame> {
+        let (width, height) = (self.texture.width(), self.texture.height());
+        circle.set_phase(phase, (width, height));
+        let is_first = self.is_empty;
         let fence = self
             .queue
             .submit(|rec| {
-                if clear {
+                // The later frames need no clear. Only the colours of the circle change, so each
+                // frame covers the circle of the frame before it.
+                if is_first {
                     rec.clear(PIXEL);
                 }
-                rec.bind_pipeline(&self.pipeline);
-                rec.bind_vertex_buffer(&self.vertices);
-                rec.draw(CIRCLE_SEGMENTS * 3)
+                circle.record(rec)
             })
             .map_err(gfx_error)?;
-        Ok(fence.id())
+        self.is_empty = false;
+        let damage = if is_first {
+            DamageRequest {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            }
+        } else {
+            DamageRequest {
+                x: (width / 2).saturating_sub(CIRCLE_RADIUS_PX),
+                y: (height / 2).saturating_sub(CIRCLE_RADIUS_PX),
+                width: 2 * CIRCLE_RADIUS_PX,
+                height: 2 * CIRCLE_RADIUS_PX,
+            }
+        };
+        Ok(DrawnFrame {
+            fence: fence.id(),
+            damage,
+        })
     }
 }
 
@@ -181,60 +214,78 @@ fn unexpected(response: WindowResponse) -> io::Error {
     io::Error::other(format!("unexpected response {response:?}"))
 }
 
-fn create_window(stream: &UnixStream, request: NewWindowRequest) -> io::Result<c_int> {
-    match call(stream, WindowRequest::NewWindow(request))? {
-        WindowResponse::NewWindow(NewWindowResponse {}) => {}
-        other => return Err(unexpected(other)),
-    }
-    muffin_sys::recv_fd(stream.as_raw_fd()).map_err(|e| io::Error::other(format!("recv_fd {e:?}")))
+fn call(connection: &mut Connection, request: WindowRequest) -> io::Result<WindowResponse> {
+    connection.call(&Request::Window(request))?.try_into()
 }
 
-fn run() -> io::Result<()> {
-    let stream = connect()?;
-    println!("compositor-demo: connected");
+fn open_window(connection: &mut Connection) -> io::Result<()> {
+    let request = WindowRequest::OpenWindow(OpenWindowRequest {
+        title: "Compositor demo".to_owned(),
+        app_id: "compositor-demo".to_owned(),
+        icon: "window".to_owned(),
+        preferred_width: PREFERRED_WIDTH,
+        preferred_height: PREFERRED_HEIGHT,
+    });
+    match call(connection, request)? {
+        WindowResponse::OpenWindow(OpenWindowResponse {}) => {}
+        other => return Err(unexpected(other)),
+    }
+    connection.next_configure()?;
+    Ok(())
+}
 
-    let window_fd = create_window(
-        &stream,
-        NewWindowRequest {
-            x: 0,
-            y: 0,
-            width: WIDTH,
-            height: HEIGHT,
-        },
-    )?;
-    println!("compositor-demo: window created");
+fn pong(connection: &mut Connection, serial: u32) -> io::Result<()> {
+    match call(connection, WindowRequest::Pong(PongRequest { serial }))? {
+        WindowResponse::Pong(PongResponse {}) => Ok(()),
+        other => Err(unexpected(other)),
+    }
+}
 
-    let device = VirtioDevice::open_render().map_err(gfx_error)?;
-    let mut circle = Circle::new(device, window_fd)?;
-    let start = Instant::now();
-    let fence = circle.clear_and_draw(phase(start.elapsed()))?;
-    let full = DamageRequest {
-        x: 0,
-        y: 0,
-        width: WIDTH,
-        height: HEIGHT,
-    };
-    match call(&stream, WindowRequest::Damage(full))? {
+fn present(connection: &mut Connection, frame: DrawnFrame) -> io::Result<()> {
+    let DrawnFrame { fence, damage } = frame;
+    match call(connection, WindowRequest::Damage(damage))? {
         WindowResponse::Damage(DamageResponse {}) => {}
         other => return Err(unexpected(other)),
     }
-    match call(&stream, WindowRequest::Finish(FinishRequest { fence }))? {
-        WindowResponse::Finish(FinishResponse {}) => {}
-        other => return Err(unexpected(other)),
+    match call(connection, WindowRequest::Finish(FinishRequest { fence }))? {
+        WindowResponse::Finish(FinishResponse {}) => Ok(()),
+        other => Err(unexpected(other)),
     }
+}
 
+fn run() -> io::Result<()> {
+    let mut connection = Connection::open()?;
+    println!("compositor-demo: connected");
+
+    open_window(&mut connection)?;
+    let device = VirtioDevice::open_render().map_err(gfx_error)?;
+    let mut backend = VirtioBackend::new(device.clone());
+    let mut canvas = Canvas::new(&mut connection, &device, &mut backend)?;
+    println!("compositor-demo: window created");
+
+    let mut circle = Circle::new(&mut backend)?;
+    let start = Instant::now();
     let mut report_start = Instant::now();
     let mut report_frames = 0u32;
     let mut reports_left = MAX_REPORTS;
     loop {
-        let fence = circle.draw(phase(start.elapsed()))?;
-        match call(&stream, WindowRequest::Damage(Circle::damage()))? {
-            WindowResponse::Damage(DamageResponse {}) => {}
-            other => return Err(unexpected(other)),
-        }
-        match call(&stream, WindowRequest::Finish(FinishRequest { fence }))? {
-            WindowResponse::Finish(FinishResponse {}) => {}
-            other => return Err(unexpected(other)),
+        let frame = canvas.draw(&mut circle, phase(start.elapsed()))?;
+        present(&mut connection, frame)?;
+        // `next_event` would block until an event arrives, and the circle would stop. The
+        // requests of `present` already read the events that came before their responses.
+        while let Some(event) = connection.take_queued_event() {
+            match event {
+                Event::Window(WindowEvent::Configure(_)) => {
+                    canvas = Canvas::new(&mut connection, &device, &mut backend)?;
+                }
+                Event::Window(WindowEvent::Ping(PingEvent { serial })) => {
+                    pong(&mut connection, serial)?;
+                }
+                Event::Window(WindowEvent::CloseRequested(CloseRequestedEvent {})) => {
+                    return Ok(());
+                }
+                _ => {}
+            }
         }
         report_frames += 1;
         if reports_left > 0 && report_start.elapsed() >= REPORT_PERIOD {

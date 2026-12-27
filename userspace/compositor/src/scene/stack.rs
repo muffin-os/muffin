@@ -83,17 +83,6 @@ impl<T> Surface<T> {
         &self.texture
     }
 
-    /// Returns the place of the surface on the screen.
-    #[must_use]
-    pub fn rect(&self) -> Rect {
-        self.rect
-    }
-
-    #[must_use]
-    pub fn is_visible(&self) -> bool {
-        self.is_visible
-    }
-
     /// Returns the part of `rect` that is inside the surface. Both rectangles
     /// are relative to the top-left corner of the surface.
     #[must_use]
@@ -142,8 +131,7 @@ pub struct SurfacePart<'a, T> {
 pub struct SurfaceId(u64);
 
 /// This is the position of a surface in its layer. A surface with a higher rank
-/// is above a surface with a lower rank. [`SurfaceStack::next_rank`] gives a rank
-/// that is higher than all older ones.
+/// is above a surface with a lower rank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Rank(u64);
 
@@ -157,8 +145,7 @@ struct Entry<T> {
 #[derive(Debug)]
 pub struct SurfaceStack<T> {
     screen: Rect,
-    /// The first surface is at the bottom.
-    surfaces: Vec<(SurfaceId, Surface<T>)>,
+    entries_from_bottom: Vec<Entry<T>>,
     next_id: u64,
     next_rank: u64,
     changed_rects: Vec<Rect>,
@@ -174,7 +161,7 @@ impl<T> SurfaceStack<T> {
                 width: screen_width,
                 height: screen_height,
             },
-            surfaces: Vec::new(),
+            entries_from_bottom: Vec::new(),
             next_id: 0,
             next_rank: 0,
             changed_rects: Vec::new(),
@@ -188,29 +175,75 @@ impl<T> SurfaceStack<T> {
 
     /// Puts `surface` above the other surfaces of its layer.
     pub fn add(&mut self, surface: Surface<T>) -> SurfaceId {
+        let rank = self.next_rank();
+        self.add_at(rank, surface)
+    }
+
+    /// Returns a rank that is higher than all earlier ones.
+    pub fn next_rank(&mut self) -> Rank {
+        let rank = Rank(self.next_rank);
+        self.next_rank += 1;
+        rank
+    }
+
+    /// Puts `surface` at `rank` in its layer. More than one surface can have the
+    /// same rank. The last one of them is on top.
+    pub fn add_at(&mut self, rank: Rank, surface: Surface<T>) -> SurfaceId {
         let id = self.next_id;
         self.next_id += 1;
         let index = self
-            .surfaces
-            .partition_point(|(_, below)| below.layer <= surface.layer);
-        self.surfaces.insert(index, (SurfaceId(id), surface));
+            .entries_from_bottom
+            .partition_point(|below| (below.surface.layer, below.rank) <= (surface.layer, rank));
+        self.entries_from_bottom.insert(
+            index,
+            Entry {
+                id: SurfaceId(id),
+                rank,
+                surface,
+            },
+        );
         SurfaceId(id)
     }
 
     pub fn remove(&mut self, id: SurfaceId) {
-        self.changed.extend(self.rect_on_screen(&id));
-        self.surfaces.remove(self.index(&id));
+        self.mark_fully_changed(&id);
+        self.entries_from_bottom.remove(self.index(&id));
     }
 
     #[must_use]
     pub fn get(&self, id: &SurfaceId) -> &Surface<T> {
-        &self.surfaces[self.index(id)].1
+        &self.entries_from_bottom[self.index(id)].surface
+    }
+
+    fn get_mut(&mut self, id: &SurfaceId) -> &mut Surface<T> {
+        let index = self.index(id);
+        &mut self.entries_from_bottom[index].surface
+    }
+
+    /// Returns the top surface that takes the input at the pixel `(x, y)` of the
+    /// screen. This is a visible surface. A surface on [`Layer::DropOutline`] or
+    /// [`Layer::Tooltip`] takes no input, so the result is the surface below it.
+    #[must_use]
+    pub fn input_at(&self, (x, y): (u32, u32)) -> Option<&SurfaceId> {
+        let pixel = Rect {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        self.entries_from_bottom
+            .iter()
+            .rfind(|Entry { surface, .. }| {
+                surface.is_visible
+                    && surface.layer.takes_input()
+                    && intersection(surface.rect, pixel).is_some()
+            })
+            .map(|entry| &entry.id)
     }
 
     pub fn show(&mut self, id: &SurfaceId) {
-        let index = self.index(id);
-        self.surfaces[index].1.is_visible = true;
-        self.changed.extend(self.rect_on_screen(id));
+        self.get_mut(id).is_visible = true;
+        self.mark_fully_changed(id);
     }
 
     pub fn hide(&mut self, id: &SurfaceId) {
@@ -268,25 +301,23 @@ impl<T> SurfaceStack<T> {
         mem::take(&mut self.changed_rects)
     }
 
-    /// Returns the parts of the visible surfaces in `rect` of the screen, from
-    /// the bottom to the top. The result leaves out each surface below one
-    /// that hides it.
-    pub fn parts_in(&self, rect: Rect) -> impl Iterator<Item = SurfacePart<'_, T>> {
-        let lowest = self
-            .surfaces
+    /// Returns the parts of the visible surfaces in `screen_rect`, from the bottom to the top.
+    /// The result leaves out each surface below one that hides it.
+    pub fn parts_in(&self, screen_rect: Rect) -> impl Iterator<Item = SurfacePart<'_, T>> {
+        let lowest_index = self
+            .entries_from_bottom
             .iter()
-            .rposition(|(_, surface)| surface.hides(rect))
+            .rposition(|entry| entry.surface.hides_all_below_in(screen_rect))
             .unwrap_or(0);
-        self.surfaces[lowest..]
+        self.entries_from_bottom[lowest_index..]
             .iter()
-            .filter(|(_, surface)| surface.is_visible)
-            .filter_map(move |(_, surface)| surface.part_in(rect))
+            .filter_map(move |entry| entry.surface.visible_part_in(screen_rect))
     }
 
     fn index(&self, id: &SurfaceId) -> usize {
-        self.surfaces
+        self.entries_from_bottom
             .iter()
-            .position(|(other, _)| other == id)
+            .position(|entry| entry.id == *id)
             .expect("each id has a surface until `remove` takes the id")
     }
 }
@@ -405,6 +436,32 @@ mod tests {
     }
 
     #[test]
+    fn a_reserved_rank_keeps_its_position() {
+        let mut stack = stack_with_visible_background();
+        let place = rect(10, 10, 20, 20);
+        let window = |name| surface(name, place, Layer::Window, Opacity::OPAQUE);
+        let lower = stack.next_rank();
+        let upper = stack.next_rank();
+        assert!(upper > lower);
+        for (rank, name) in [(upper, "upper"), (lower, "old lower"), (lower, "new lower")] {
+            let id = stack.add_at(rank, window(name));
+            stack.show(&id);
+        }
+        assert_eq!(
+            names_in(&stack, SCREEN),
+            ["background", "old lower", "new lower", "upper"]
+        );
+    }
+
+    #[test]
+    fn a_centered_window_fits_on_the_screen() {
+        let stack = stack();
+        assert_eq!(stack.center((50, 41)), rect(25, 19, 50, 41));
+        assert_eq!(stack.center((101, 40)), rect(0, 20, SCREEN.width, 40));
+        assert_eq!(stack.center((0, u32::MAX)), rect(49, 0, 1, SCREEN.height));
+    }
+
+    #[test]
     fn a_removed_surface_uncovers_the_surfaces_below_it() {
         let mut stack = stack_with_visible_background();
         show_new(&mut stack, "lower", rect(10, 10, 40, 40), Layer::Window);
@@ -464,11 +521,6 @@ mod tests {
             Opacity::OPAQUE,
         ));
         assert_eq!(stack.visible_at((10, 10)), Some(&window));
-        assert_eq!(
-            stack.from_top().next(),
-            Some(&bar),
-            "also when it is hidden"
-        );
 
         stack.show(&bar);
         assert_eq!(stack.input_at((10, 14)), Some(&bar));

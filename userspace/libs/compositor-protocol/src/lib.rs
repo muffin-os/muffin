@@ -26,7 +26,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::seat::{SeatEvent, SeatRequest, SeatResponse};
-use crate::window::{WindowEvent, WindowRequest, WindowResponse};
+use crate::window::{ConfigureEvent, WindowEvent, WindowRequest, WindowResponse};
 
 pub const SOCKET_PATH: &str = "/var/run/compositor.sock";
 
@@ -139,10 +139,9 @@ impl Connection {
         })
     }
 
-    /// Returns the oldest event that [`Connection::call`] kept. This function
-    /// does not read the stream, so it does not block.
-    pub fn take_early_event(&mut self) -> Option<Event> {
-        self.early_events.pop_front()
+    /// Returns `None` when the queue is empty, also when an event waits in the stream.
+    pub fn take_queued_event(&mut self) -> Option<Event> {
+        self.queued_events.pop_front()
     }
 
     /// Drops each kept event for which `is_old` returns `true`. This function does
@@ -153,9 +152,29 @@ impl Connection {
 
     /// Blocks until an event arrives, if the queue is empty.
     pub fn next_event(&mut self) -> io::Result<Event> {
-        if let Some(event) = self.take_early_event() {
-            return Ok(event);
+        match self.take_queued_event() {
+            Some(event) => Ok(event),
+            None => self.read_event(),
         }
+    }
+
+    /// Blocks until a [`ConfigureEvent`] arrives. The other events stay in the queue.
+    pub fn next_configure(&mut self) -> io::Result<ConfigureEvent> {
+        let mut index = 0;
+        loop {
+            if index == self.queued_events.len() {
+                let event = self.read_event()?;
+                self.queued_events.push_back(event);
+            }
+            if let Event::Window(WindowEvent::Configure(configure)) = self.queued_events[index] {
+                self.queued_events.remove(index);
+                return Ok(configure);
+            }
+            index += 1;
+        }
+    }
+
+    fn read_event(&self) -> io::Result<Event> {
         match read_server_message(&self.stream)? {
             ServerMessage::Event(event) => Ok(event),
             ServerMessage::Response(response) => Err(io::Error::other(format!(
@@ -212,6 +231,49 @@ mod tests {
         DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest,
         NewWindowResponse,
     };
+
+    #[test]
+    fn given_two_events_when_in_sequence_then_only_the_same_kind_of_state_replaces() {
+        let states = [
+            Event::Seat(SeatEvent::PointerMotion(PointerMotionEvent { x: 1, y: 2 })),
+            Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})),
+            Event::Window(WindowEvent::Configure(configure(3))),
+            Event::Shell(ShellEvent::Snapshot(Snapshot {
+                workspaces: Vec::new(),
+                active_workspace: WorkspaceNumber::new(1).unwrap(),
+                focused_window: None,
+            })),
+        ];
+        let irreplaceable = [
+            focus(true),
+            Event::Shell(ShellEvent::StatusChanged(StatusChangedEvent {
+                key: "count".to_owned(),
+                value: None,
+            })),
+        ];
+
+        for (index, earlier) in states.iter().chain(&irreplaceable).enumerate() {
+            for (other_index, later) in states.iter().chain(&irreplaceable).enumerate() {
+                let is_same_state = index == other_index && index < states.len();
+                assert_eq!(
+                    later.replaces(earlier),
+                    is_same_state,
+                    "{later:?} after {earlier:?}"
+                );
+            }
+        }
+    }
+
+    fn configure(width: u32) -> ConfigureEvent {
+        ConfigureEvent {
+            content: ScreenRect {
+                x: 1,
+                y: 2,
+                width,
+                height: 4,
+            },
+        }
+    }
 
     fn frame(len: u32, body: &[u8]) -> Cursor<Vec<u8>> {
         let mut bytes = len.to_le_bytes().to_vec();
@@ -357,6 +419,31 @@ mod tests {
         assert_eq!(connection.next_event().unwrap(), focus(false));
         assert_eq!(connection.take_queued_event(), None);
         assert_eq!(connection.next_event().unwrap(), focus(true));
+    }
+
+    #[test]
+    fn given_events_around_configure_when_next_configure_then_events_stay_in_sequence() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let configured = |width| Event::Window(WindowEvent::Configure(configure(width)));
+        let finished = Response::Window(WindowResponse::Finish(FinishResponse {}));
+        for message in [
+            ServerMessage::Event(focus(true)),
+            ServerMessage::Event(configured(3)),
+            ServerMessage::Response(finished),
+            ServerMessage::Event(focus(false)),
+            ServerMessage::Event(configured(5)),
+        ] {
+            write_message(&mut &server, &message).unwrap();
+        }
+        let mut connection = Connection::new(client);
+        let request = Request::Window(WindowRequest::Finish(FinishRequest { fence: 0 }));
+        connection.call(&request).unwrap();
+
+        assert_eq!(connection.next_configure().unwrap(), configure(3));
+        assert_eq!(connection.next_configure().unwrap(), configure(5));
+        assert_eq!(connection.next_event().unwrap(), focus(true));
+        assert_eq!(connection.next_event().unwrap(), focus(false));
+        assert_eq!(connection.take_queued_event(), None);
     }
 
     #[test]

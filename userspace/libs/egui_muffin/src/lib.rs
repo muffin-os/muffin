@@ -1,8 +1,8 @@
 //! This crate runs egui in a window of the Muffin OS compositor.
 //!
-//! - [`Window`] connects to the compositor, gets a window texture, shows
-//!   frames with `Damage` and `Finish`, and receives the events of the
-//!   compositor.
+//! - [`Window`] connects to the compositor, gets a texture for each size of the
+//!   window, shows frames with `Damage` and `Finish`, and receives the events of
+//!   the compositor. [`WindowOptions`] has the data of a new window.
 //! - [`InputMapper`] turns the seat events of the compositor into egui events.
 //! - [`Painter`] draws the egui meshes with virgl.
 //! - [`App`] runs the event loop of a window: it waits for an event or for the repaint
@@ -33,7 +33,13 @@ pub use input::{InputMapper, WindowRect};
 #[cfg(target_os = "muffin")]
 pub use painter::{MAX_TEXTURE_SIDE, Painter};
 #[cfg(target_os = "muffin")]
-pub use window::Window;
+pub use popup::{Popup, PopupOutput};
+#[cfg(target_os = "muffin")]
+pub use shell_view::ShellView;
+#[cfg(target_os = "muffin")]
+pub use surface::Surface;
+#[cfg(target_os = "muffin")]
+pub use window::{Window, WindowOptions, screen_size_px};
 
 #[cfg(target_os = "muffin")]
 pub(crate) fn gfx_error(e: gfx::error::GfxError) -> std::io::Error {

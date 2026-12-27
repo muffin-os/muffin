@@ -1,12 +1,31 @@
 //! The messages of the `window` area. One connection has one window at most.
 //!
-//! After `WindowResponse::NewWindow`, the compositor sends one descriptor of
-//! the window memory with `SCM_RIGHTS`, attached to the one byte that follows
-//! the response. A client takes it with `recvmsg` on that byte; a plain read
-//! of the byte closes the descriptor.
+//! A client opens its window with these steps:
+//!
+//! 1. The client sends [`OpenWindowRequest`].
+//! 2. The compositor sends the size and the place with [`ConfigureEvent`].
+//! 3. The client sends [`NewBufferRequest`] and gets a buffer of that size.
+//! 4. The client draws into the buffer and sends [`DamageRequest`] and [`FinishRequest`].
+//!
+//! The compositor can send `Configure` again at any time. The client then does
+//! the steps 3 and 4 again. The old buffer stays on the screen until the
+//! `Finish` for the new buffer.
+//!
+//! A new client uses `OpenWindow`. The request `NewWindow` is for a client
+//! that decides the place of its window itself. It gives a window with its first
+//! buffer, and no `Configure` follows it.
+//!
+//! After `WindowResponse::NewBuffer` and `WindowResponse::NewWindow`, the
+//! compositor sends one descriptor of the buffer with `SCM_RIGHTS`, attached to
+//! the one byte that follows the response. A client takes it with `recvmsg` on
+//! that byte; a plain read of the byte closes the descriptor.
+//!
+//! A buffer has `height` rows of `width` pixels with no padding between rows.
+//! Each pixel is one `u32` in `0xAARRGGBB` form.
 //!
 //! The compositor ends the connection when a client without a window sends a
-//! request about its window.
+//! request about its window. It also ends the connection when a client without a
+//! buffer sends `Damage`.
 
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -25,11 +44,99 @@ pub struct DisplayInfoResponse {
 }
 
 /// Asks for a window above all older windows. The window replaces the one that
-/// the client has. It is on the screen after the first `Finish` that follows a
-/// `Damage`.
+/// the client has. The compositor decides its size and its place on the screen
+/// and sends them with [`ConfigureEvent`] after the response.
 ///
-/// The window memory has `height` rows of `width` pixels with no padding
-/// between rows. Each pixel is one `u32` in `0xAARRGGBB` form.
+/// The window has no buffer yet. It is on the screen after the first `Finish`
+/// that follows a [`NewBufferRequest`] and a `Damage`.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenWindowRequest {
+    /// The name of the document or the place that the window shows.
+    pub title: String,
+    /// All windows of one application have the same id.
+    pub app_id: String,
+    /// The name of the icon of the application, for example `terminal`.
+    pub icon: String,
+    /// The compositor can give a different size. The two sides are in pixels.
+    pub preferred_width: u32,
+    pub preferred_height: u32,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenWindowResponse {}
+
+/// Changes the title of the window.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetTitleRequest {
+    pub title: String,
+    /// The title bar then shows the mark `•` before the title. This is `false` for a new
+    /// window.
+    pub has_unsaved_changes: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetTitleResponse {}
+
+/// Gives all commands of the window. They replace the earlier commands.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetCommandsRequest {
+    pub commands: Vec<WindowCommand>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetCommandsResponse {}
+
+/// Starts or ends the full screen of the window. In the full screen, the content covers the
+/// screen and the surfaces of [`Layer::Bar`](crate::layer::Layer::Bar), and the other
+/// windows are hidden. A start has no effect when the window is not the focused window of
+/// its workspace.
+///
+/// The compositor can also end the full screen itself, for example when a different window
+/// of the workspace gets the focus. No event names this end. The client gets only the
+/// [`ConfigureEvent`] with the new size.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetFullScreenRequest {
+    pub is_full_screen: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetFullScreenResponse {}
+
+/// This is a command that the user can start in a window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowCommand {
+    /// The client identifies the command by this text. Each command of a window
+    /// has a different id.
+    pub id: String,
+    /// The user sees this text.
+    pub label: String,
+    /// A search finds the command by these names and by its label.
+    pub other_names: Vec<String>,
+    /// The text of the keys, for example `Ctrl+S`.
+    pub shortcut: Option<String>,
+    /// A disabled command has the reason here. This is `None` for a command that
+    /// the user can start.
+    pub disabled_reason: Option<String>,
+}
+
+/// The buffer has the size of the last [`ConfigureEvent`]. The surface shows the old buffer until
+/// the first `Finish` that follows a `Damage` of the new one.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewBufferRequest {}
+
+/// The size can be newer than the last [`ConfigureEvent`] that the client read. That event then
+/// follows.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewBufferResponse {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Asks for a window with exactly this place and with its first buffer. The
+/// window is above all older windows and replaces the one that the client has.
+/// It is on the screen after the first `Finish` that follows a `Damage`.
+///
+/// A new client uses [`OpenWindowRequest`].
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewWindowRequest {
     /// The screen column of the left edge of the window, in pixels.
@@ -126,6 +233,8 @@ pub struct CommandRequestedEvent {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowRequest {
     DisplayInfo(DisplayInfoRequest),
+    OpenWindow(OpenWindowRequest),
+    NewBuffer(NewBufferRequest),
     NewWindow(NewWindowRequest),
     Damage(DamageRequest),
     Finish(FinishRequest),
@@ -135,6 +244,8 @@ pub enum WindowRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowResponse {
     DisplayInfo(DisplayInfoResponse),
+    OpenWindow(OpenWindowResponse),
+    NewBuffer(NewBufferResponse),
     NewWindow(NewWindowResponse),
     Damage(DamageResponse),
     Finish(FinishResponse),

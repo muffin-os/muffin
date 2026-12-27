@@ -7,7 +7,13 @@ use kernel_abi::gfx::{TextureDesc, TextureFormat};
 
 use crate::canvas::Canvas;
 use crate::outline;
-use crate::stack::{Layer, Opacity, Rank, Surface, SurfaceId, SurfaceStack};
+use crate::stack::{Layer, Opacity, Rank, Surface, SurfaceId, SurfaceStack, Texture};
+
+impl Texture for VirtioTexture {
+    fn size_px(&self) -> (u32, u32) {
+        (self.width(), self.height())
+    }
+}
 
 /// This is the outline of the place that a dragged window gets.
 struct DropOutline {
@@ -148,10 +154,21 @@ impl Scene {
     /// The new surface is hidden. It has a new texture, and it is above the other surfaces of
     /// `layer`.
     pub fn add(&mut self, rect: Rect, layer: Layer, opacity: Opacity) -> Result<SurfaceId> {
+        let rank = self.surfaces.next_rank();
+        self.add_at(rank, rect, layer, opacity)
+    }
+
+    /// The new surface is hidden, and it has a new texture.
+    pub fn add_at(
+        &mut self,
+        rank: Rank,
+        rect: Rect,
+        layer: Layer,
+        opacity: Opacity,
+    ) -> Result<SurfaceId> {
         let texture = alloc_texture(&mut self.backend, rect.width, rect.height)?;
-        Ok(self
-            .surfaces
-            .add(Surface::new(texture, rect, layer, opacity)))
+        let surface = Surface::new(texture, (rect.x, rect.y), layer, opacity);
+        Ok(self.surfaces.add_at(rank, surface))
     }
 
     #[must_use]

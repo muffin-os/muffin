@@ -10,9 +10,9 @@ use test_support::{KernelTest, host_env, qmp};
 const REQUESTS_PER_FRAME: u32 = 2;
 const SCREEN_WIDTH: u32 = 800;
 const SCREEN_HEIGHT: u32 = 600;
-/// This point is inside the window of the demo, which has 256x128 pixels at the
-/// top-left corner of the screen.
-const CLICK_POSITION: (i32, i32) = (100, 50);
+/// The window of the demo is in the center of the screen, so this point is
+/// inside the window.
+const CLICK_POSITION: (i32, i32) = (SCREEN_WIDTH as i32 / 2, SCREEN_HEIGHT as i32 / 2);
 /// This is the frame rate of a compositor that serves one request for each
 /// client only when a mouse event wakes it.
 const MOUSE_WOKEN_FRAMES_PER_SECOND: u32 =
@@ -58,6 +58,7 @@ fn compositor() {
         "compositor: input /dev/input/event0",
         "compositor-demo: connected",
         "compositor: new window 256x128",
+        "compositor: window \"Compositor demo\" app=compositor-demo icon=window",
         "compositor-demo: window created",
         "compositor: blit 256x128 first=0xff2060c0",
         "frames in the last",

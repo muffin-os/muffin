@@ -11,7 +11,7 @@ use std::io;
 use std::process::exit;
 
 use egui::{CentralPanel, Rect, ScrollArea, Slider, Ui};
-use egui_muffin::{App, WindowRect};
+use egui_muffin::{App, WindowOptions, WindowRect};
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 480;
@@ -152,8 +152,14 @@ fn report_rects(window: WindowRect, rects: &[Rect; 5]) {
 }
 
 fn run() -> io::Result<()> {
-    let mut app = App::open(WIDTH, HEIGHT)?;
-    let window = app.window_rect();
+    let mut app = App::open_with(WindowOptions {
+        title: "egui demo".to_owned(),
+        app_id: "egui-demo".to_owned(),
+        icon: "window".to_owned(),
+        preferred_width: WIDTH,
+        preferred_height: HEIGHT,
+    })?;
+    let mut window = app.window_rect();
     println!("egui-demo: window {window}");
     let mut demo = Demo {
         state: State {
@@ -175,7 +181,12 @@ fn run() -> io::Result<()> {
             println!("egui-demo: frame {frame} {times}");
         }
         demo.state.report_changes(&state);
-        if demo.rects != rects {
+        let old_window = window;
+        window = app.window_rect();
+        if window != old_window {
+            println!("egui-demo: window {window}");
+        }
+        if demo.rects != rects || window != old_window {
             report_rects(window, &demo.rects);
         } else if !is_ready {
             // egui can move the widgets in the frames after the first one,

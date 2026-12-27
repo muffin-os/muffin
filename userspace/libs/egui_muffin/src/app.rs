@@ -9,7 +9,9 @@ use compositor_protocol::window::{CloseRequestedEvent, WindowEvent};
 use egui::{Context, OutputCommand, Pos2, RawInput, Ui, Vec2, ViewportId};
 
 use crate::input::frame_end;
-use crate::{InputMapper, MAX_TEXTURE_SIDE, Painter, Window, WindowRect};
+use crate::{
+    InputMapper, MAX_TEXTURE_SIDE, Painter, Window, WindowOptions, WindowRect, screen_size,
+};
 
 /// `FrameTimes` holds the time of each step of one frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -65,17 +67,25 @@ pub struct App {
 }
 
 impl App {
-    /// `App::open` opens a window of `width` by `height` pixels in the center
-    /// of the screen. The first frame does not wait.
+    /// `App::open` opens a window that prefers a size of `width` by `height`
+    /// pixels. The first frame does not wait.
     pub fn open(width: u32, height: u32) -> io::Result<Self> {
-        Self::open_for_screen(|_, _| (width, height))
+        Self::open_with(WindowOptions::new(width, height))
     }
 
     /// `App::open_for_screen` opens the window as [`App::open`] does. `size`
-    /// gets the screen width and height and returns the window width and
-    /// height.
+    /// gets the screen width and height and returns the width and the height
+    /// that the window prefers.
     pub fn open_for_screen(size: impl FnOnce(u32, u32) -> (u32, u32)) -> io::Result<Self> {
-        let window = Window::open(size)?;
+        let (screen_width, screen_height) = screen_size()?;
+        let (width, height) = size(screen_width, screen_height);
+        Self::open(width, height)
+    }
+
+    /// `App::open_with` opens the window as [`App::open`] does. The compositor
+    /// decides the size of the window, and [`App::window_rect`] gives it.
+    pub fn open_with(options: WindowOptions) -> io::Result<Self> {
+        let window = Window::open(options)?;
         let painter = Painter::new(window.device().clone(), window.texture())?;
         Ok(Self {
             ctx: Context::default(),
@@ -96,6 +106,8 @@ impl App {
         &self.ctx
     }
 
+    /// `App::window_rect` returns the place of the window on the screen in the
+    /// last frame. The compositor can change it before each frame.
     pub fn window_rect(&self) -> WindowRect {
         self.window.rect()
     }
@@ -126,10 +138,9 @@ impl App {
         is_changed
     }
 
-    /// `App::next_frame` waits for an event of the compositor or for the repaint
-    /// time of the last frame. Then it runs `ui`, draws and shows one frame. The
-    /// wait does not use the CPU. When input of an earlier wait remains, the
-    /// frame does not wait.
+    /// Waits for an event of the compositor or for the repaint time of the last frame. Then it
+    /// runs `ui`, and draws and shows one frame. The first frame does not wait. `ui` can run more
+    /// than one time for a frame.
     pub fn next_frame(&mut self, ui: impl FnMut(&mut Ui)) -> io::Result<FrameTimes> {
         self.is_close_requested = false;
         if self.pending.is_empty() {
@@ -148,8 +159,10 @@ impl App {
 
     fn receive_events(&mut self) -> io::Result<()> {
         self.window.wait_events(self.repaint_at, &mut self.events)?;
+        let mut configured = None;
         for event in self.events.drain(..) {
             match event {
+                Event::Window(WindowEvent::Configure(event)) => configured = Some(event),
                 Event::Window(WindowEvent::CloseRequested(CloseRequestedEvent {})) => {
                     self.is_close_requested = true;
                 }
@@ -158,6 +171,11 @@ impl App {
                 }
                 Event::Seat(event) => self.mapper.map(event, &mut self.pending),
             }
+        }
+        if let Some(event) = configured
+            && self.window.configure(event)?
+        {
+            self.painter.set_target(self.window.texture())?;
         }
         Ok(())
     }

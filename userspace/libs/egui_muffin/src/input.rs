@@ -18,22 +18,6 @@ pub struct WindowRect {
 }
 
 impl WindowRect {
-    /// This function returns a window of `width` by `height` in the center of
-    /// a screen of `screen_width` by `screen_height`. A side larger than the
-    /// screen gets the screen side.
-    pub fn centered(
-        (screen_width, screen_height): (u32, u32),
-        (width, height): (u32, u32),
-    ) -> Self {
-        let (width, height) = (width.min(screen_width), height.min(screen_height));
-        Self {
-            x: (screen_width - width) / 2,
-            y: (screen_height - height) / 2,
-            width,
-            height,
-        }
-    }
-
     /// This function returns the window point `local` in screen coordinates.
     pub fn to_screen(self, local: Pos2) -> Pos2 {
         Pos2::new(self.x as f32 + local.x, self.y as f32 + local.y)
@@ -384,18 +368,14 @@ mod tests {
     }
 
     #[test]
-    fn centered_window_is_clamped_to_the_screen() {
-        let window = WindowRect::centered((800, 600), (640, 480));
+    fn a_window_point_moves_by_the_position_of_the_window() {
+        let window = WindowRect {
+            x: 80,
+            y: 60,
+            width: 640,
+            height: 480,
+        };
         assert_eq!(window.to_string(), "640x480 at (80,60)");
-        assert_eq!(
-            WindowRect::centered((800, 600), (1000, 100)),
-            WindowRect {
-                x: 0,
-                y: 250,
-                width: 800,
-                height: 100,
-            }
-        );
         assert_eq!(
             window.to_screen(Pos2::new(10.0, 20.0)),
             Pos2::new(90.0, 80.0)

@@ -1,14 +1,14 @@
 use std::io;
 
-use compositor_protocol::Response;
 use compositor_protocol::window::{
-    DamageRequest, DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest,
-    DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest, NewWindowResponse,
-    WindowRequest, WindowResponse,
+    ConfigureEvent, DamageRequest, DamageResponse, DestroyRequest, DestroyResponse,
+    DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest,
+    NewBufferResponse, NewWindowRequest, NewWindowResponse, OpenWindowRequest, OpenWindowResponse,
+    WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
-use compositor_scene::stack::{Layer, Opacity, Surface, SurfaceId, SurfaceStack};
+use compositor_scene::stack::{Layer, Opacity, Rank, SurfaceId};
 use gfx::api::Rect;
 use gfx::backend::virtio::VirtioTexture;
 
@@ -16,55 +16,85 @@ use super::{Answer, WindowChange};
 use crate::gfx_error;
 
 pub struct Window {
-    surface: SurfaceId,
-    /// The client changed this part of the window since its last `Finish`.
+    data: WindowData,
+    /// This is the place that the compositor gives to the window.
+    rect: Rect,
+    rank: Rank,
+    /// The user sees this buffer.
+    shown: Option<SurfaceId>,
+    /// The client draws into this buffer. It is hidden until the next `Finish`
+    /// that has damage.
+    next: Option<SurfaceId>,
+    /// The client changed this part of its last buffer since its last `Finish`.
     damage: Option<Rect>,
 }
 
 impl Window {
-    fn open(request: NewWindowRequest, screen: &mut Screen) -> io::Result<Self> {
-        let NewWindowRequest {
-            x,
-            y,
-            width,
-            height,
-        } = request;
-        let rect = Rect {
-            x,
-            y,
-            width,
-            height,
-        };
-        let surface = screen
-            .scene_mut()
-            .add(rect, Layer::Window, Opacity::OPAQUE)
-            .map_err(gfx_error)?;
-        println!("compositor: new window {width}x{height}");
-        Ok(Self {
-            surface,
+    /// The new window is above all older windows. It has no buffer.
+    fn open(data: WindowData, rect: Rect, screen: &mut Screen) -> Self {
+        println!("compositor: new window {}x{}", rect.width, rect.height);
+        Self {
+            data,
+            rect,
+            rank: screen.scene_mut().surfaces_mut().next_rank(),
+            shown: None,
+            next: None,
             damage: None,
-        })
+        }
+    }
+
+    /// This function makes a buffer with the size of the window. The client
+    /// draws only into the last buffer.
+    fn add_buffer<'a>(&mut self, screen: &'a mut Screen) -> io::Result<&'a VirtioTexture> {
+        if let Some(unused) = self.next.take() {
+            screen.scene_mut().surfaces_mut().remove(unused);
+        }
+        self.damage = None;
+        let buffer = screen
+            .scene_mut()
+            .add_at(self.rank, self.rect, Layer::Window, Opacity::OPAQUE)
+            .map_err(gfx_error)?;
+        let buffer = self.next.insert(buffer);
+        Ok(screen.scene().surfaces().get(buffer).texture())
     }
 
     pub fn has_surface(&self, id: &SurfaceId) -> bool {
-        self.surface == *id
+        self.shown.as_ref() == Some(id)
+    }
+
+    /// The window with the highest rank is above all other windows.
+    pub fn rank(&self) -> Rank {
+        self.rank
     }
 
     /// This function returns the position of the top-left corner on the screen.
-    pub fn origin(&self, surfaces: &SurfaceStack<VirtioTexture>) -> (u32, u32) {
-        let rect = surfaces.get(&self.surface).rect();
-        (rect.x, rect.y)
+    pub fn origin(&self) -> (u32, u32) {
+        (self.rect.x, self.rect.y)
     }
 
-    fn surface<'a>(&self, screen: &'a Screen) -> &'a Surface<VirtioTexture> {
-        screen.scene().surfaces().get(&self.surface)
+    fn configure_event(&self) -> ConfigureEvent {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = self.rect;
+        ConfigureEvent {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     fn rect_on_screen(&self, screen: &Screen) -> Option<Rect> {
-        screen.scene().surfaces().rect_on_screen(&self.surface)
+        screen
+            .scene()
+            .surfaces()
+            .rect_on_screen(self.shown.as_ref()?)
     }
 
-    fn add_damage(&mut self, request: &DamageRequest, screen: &Screen) {
+    fn add_damage(&mut self, request: &DamageRequest, screen: &Screen) -> io::Result<()> {
         let &DamageRequest {
             x,
             y,
@@ -77,38 +107,53 @@ impl Window {
             width,
             height,
         };
-        if let Some(rect) = self.surface(screen).clip(rect) {
+        let buffer = self
+            .next
+            .as_ref()
+            .or(self.shown.as_ref())
+            .ok_or_else(|| io::Error::other("the client has no buffer"))?;
+        if let Some(rect) = screen.scene().surfaces().get(buffer).clip(rect) {
             self.damage = Some(self.damage.map_or(rect, |damage| damage.union(rect)));
         }
+        Ok(())
     }
 
-    /// This function shows the damage of the window. The first damage makes the
-    /// full window visible. The function returns `true` for this first damage.
+    /// This function shows the damage of the last buffer. The first damage makes
+    /// the full buffer visible in place of the old one. The function returns
+    /// `true` for this first damage.
     fn finish(&mut self, screen: &mut Screen, is_probing: bool) -> io::Result<bool> {
         let Some(damage) = self.damage.take() else {
             return Ok(false);
         };
-        let is_first = !self.surface(screen).is_visible();
         let surfaces = screen.scene_mut().surfaces_mut();
-        if is_first {
-            surfaces.show(&self.surface);
+        let is_new_buffer = if let Some(next) = self.next.take() {
+            surfaces.show(&next);
+            if let Some(old) = self.shown.replace(next) {
+                surfaces.remove(old);
+            }
+            true
         } else {
-            surfaces.mark_changed(&self.surface, damage);
-        }
+            if let Some(shown) = &self.shown {
+                surfaces.mark_changed(shown, damage);
+            }
+            false
+        };
         screen.refresh().map_err(gfx_error)?;
         if is_probing
-            && is_first
+            && is_new_buffer
             && let Some(shown) = self.rect_on_screen(screen)
         {
             print_first_pixel("blit", shown, screen)?;
         }
-        Ok(is_first)
+        Ok(is_new_buffer)
     }
 
     /// This function removes the window from the screen.
     pub fn close(self, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
         let shown = self.rect_on_screen(screen);
-        screen.scene_mut().surfaces_mut().remove(self.surface);
+        for buffer in self.shown.into_iter().chain(self.next) {
+            screen.scene_mut().surfaces_mut().remove(buffer);
+        }
         screen.refresh().map_err(gfx_error)?;
         if is_probing && let Some(shown) = shown {
             print_first_pixel("closed", shown, screen)?;
@@ -133,6 +178,24 @@ fn no_window() -> io::Error {
     io::Error::other("the client has no window")
 }
 
+/// This function puts a new window into `window`. It closes the old one.
+fn replace_window<'a>(
+    window: &'a mut Option<Window>,
+    data: WindowData,
+    rect: Rect,
+    screen: &mut Screen,
+    is_probing: bool,
+) -> io::Result<(&'a mut Window, WindowChange)> {
+    let change = match window.take() {
+        Some(replaced) => {
+            replaced.close(screen, is_probing)?;
+            WindowChange::Replaced
+        }
+        None => WindowChange::Opened,
+    };
+    Ok((window.insert(Window::open(data, rect, screen)), change))
+}
+
 /// This function answers `request` of one client. `window` is the window of
 /// that client, or `None` when the client has no window.
 pub fn answer(
@@ -142,6 +205,7 @@ pub fn answer(
     is_probing: bool,
 ) -> io::Result<Answer> {
     let mut fd = None;
+    let mut event = None;
     let mut change = None;
     let response = match request {
         WindowRequest::DisplayInfo(DisplayInfoRequest {}) => {
@@ -150,19 +214,60 @@ pub fn answer(
                 height: screen.height(),
             })
         }
-        WindowRequest::NewWindow(request) => {
-            change = Some(WindowChange::Opened);
-            if let Some(replaced) = window.take() {
-                replaced.close(screen, is_probing)?;
-                change = Some(WindowChange::Replaced);
-            }
-            let created = window.insert(Window::open(request, screen)?);
-            fd = Some(created.surface(screen).texture().fd());
+        WindowRequest::OpenWindow(OpenWindowRequest {
+            title,
+            app_id,
+            icon,
+            preferred_width,
+            preferred_height,
+        }) => {
+            let data = WindowData {
+                title,
+                app_id,
+                icon,
+            };
+            let rect = screen
+                .scene()
+                .surfaces()
+                .center((preferred_width, preferred_height));
+            let (opened, opening) = replace_window(window, data, rect, screen, is_probing)?;
+            opened.data.print();
+            event = Some(Event::Window(WindowEvent::Configure(
+                opened.configure_event(),
+            )));
+            change = Some(opening);
+            WindowResponse::OpenWindow(OpenWindowResponse {})
+        }
+        WindowRequest::NewBuffer(NewBufferRequest {}) => {
+            let window = window.as_mut().ok_or_else(no_window)?;
+            let texture = window.add_buffer(screen)?;
+            fd = Some(texture.fd());
+            WindowResponse::NewBuffer(NewBufferResponse {
+                width: texture.width(),
+                height: texture.height(),
+            })
+        }
+        WindowRequest::NewWindow(NewWindowRequest {
+            x,
+            y,
+            width,
+            height,
+        }) => {
+            let rect = Rect {
+                x,
+                y,
+                width,
+                height,
+            };
+            let (opened, opening) =
+                replace_window(window, WindowData::default(), rect, screen, is_probing)?;
+            fd = Some(opened.add_buffer(screen)?.fd());
+            change = Some(opening);
             WindowResponse::NewWindow(NewWindowResponse {})
         }
         WindowRequest::Damage(request) => {
             let window = window.as_mut().ok_or_else(no_window)?;
-            window.add_damage(&request, screen);
+            window.add_damage(&request, screen)?;
             WindowResponse::Damage(DamageResponse {})
         }
         WindowRequest::Finish(FinishRequest { fence }) => {
@@ -187,6 +292,7 @@ pub fn answer(
     Ok(Answer {
         response: Response::Window(response),
         fd,
+        event,
         change,
     })
 }

@@ -1,16 +1,17 @@
 //! This module holds a compositor window that the GPU draws.
 
-use std::ffi::c_int;
-use std::io;
 use std::os::unix::io::AsRawFd;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use std::{env, io};
 
 use compositor_protocol::window::{
-    DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse, FinishRequest,
-    FinishResponse, NewWindowRequest, NewWindowResponse, WindowRequest, WindowResponse,
+    ConfigureEvent, DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse,
+    FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse, OpenWindowRequest,
+    OpenWindowResponse, WindowRequest, WindowResponse,
 };
-use compositor_protocol::{Connection, Event, Request};
+use compositor_protocol::{Connection, Event, Request, connect};
 use gfx::backend::virtio::{VirtioBackend, VirtioDevice, VirtioTexture};
 use kernel_abi::{PollEvents, PollFd};
 use muffin_sys::EINTR;
@@ -18,49 +19,121 @@ use muffin_sys::EINTR;
 use crate::gfx_error;
 use crate::input::WindowRect;
 
+/// An app of [`WindowOptions::new`] has this icon.
+const DEFAULT_ICON: &str = "window";
+
+/// The program has or had a window.
+static HAD_WINDOW: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowOptions {
+    /// The title is the name of the document or the place that the window shows.
+    pub title: String,
+    /// All windows of one app have the same id.
+    pub app_id: String,
+    /// This is the name of an icon, for example `terminal`.
+    pub icon: String,
+    /// The compositor decides the real size. The two sides are in display pixels.
+    pub preferred_width: u32,
+    pub preferred_height: u32,
+}
+
+impl Default for WindowOptions {
+    /// The title and the application id are the file name of the program.
+    fn default() -> Self {
+        let program = env::args()
+            .next()
+            .as_deref()
+            .and_then(|path| Path::new(path).file_name()?.to_str())
+            .unwrap_or("app")
+            .to_owned();
+        Self {
+            title: program.clone(),
+            app_id: program,
+            icon: DEFAULT_ICON.to_owned(),
+            preferred_width,
+            preferred_height,
+        }
+    }
+}
+
+pub fn screen_size_px() -> io::Result<(u32, u32)> {
+    let request = WindowRequest::DisplayInfo(DisplayInfoRequest {});
+    match compositor_protocol::window::call(&connect()?, request)? {
+        WindowResponse::DisplayInfo(DisplayInfoResponse { width, height }) => Ok((width, height)),
+        other => Err(unexpected(other)),
+    }
+}
+
 /// `Window` holds one window of the compositor and the render device that draws it.
 pub struct Window {
     connection: Connection,
     device: Rc<VirtioDevice>,
+    /// This is the last buffer of the window. It has the size of the window.
     texture: VirtioTexture,
-    rect: WindowRect,
+    /// This is the screen position of the top-left corner.
+    origin: (u32, u32),
 }
 
 impl Window {
-    /// `Window::open` asks the compositor for a window in the center of the
-    /// screen. `size` gets the screen width and height and returns the window
-    /// width and height. A window larger than the screen gets the screen size.
-    pub fn open(size: impl FnOnce(u32, u32) -> (u32, u32)) -> io::Result<Self> {
+    /// `Window::open` asks the compositor for a window and waits for its size.
+    pub fn open(options: WindowOptions) -> io::Result<Self> {
+        let WindowOptions {
+            title,
+            app_id,
+            icon,
+            preferred_width,
+            preferred_height,
+        } = options;
         let mut connection = Connection::open()?;
-        let display_info = WindowRequest::DisplayInfo(DisplayInfoRequest {});
-        let screen @ (width, height) = match call(&mut connection, display_info)? {
-            WindowResponse::DisplayInfo(DisplayInfoResponse { width, height }) => (width, height),
+        let request = WindowRequest::OpenWindow(OpenWindowRequest {
+            title,
+            app_id,
+            icon,
+            preferred_width,
+            preferred_height,
+        });
+        match call(&mut connection, request)? {
+            WindowResponse::OpenWindow(OpenWindowResponse {}) => {}
             other => return Err(unexpected(other)),
-        };
-        let rect = WindowRect::centered(screen, size(width, height));
-        let fd = create_window(
-            &mut connection,
-            NewWindowRequest {
-                x: rect.x,
-                y: rect.y,
-                width: rect.width,
-                height: rect.height,
-            },
-        )?;
+        }
+        let ConfigureEvent { x, y, .. } = connection.next_configure()?;
         let device = VirtioDevice::open_render().map_err(gfx_error)?;
-        let texture = VirtioBackend::new(device.clone())
-            .import_texture_fd(fd, rect.width, rect.height)
-            .map_err(gfx_error)?;
+        let texture = new_buffer(&mut connection, &device)?;
         Ok(Self {
             connection,
             device,
             texture,
-            rect,
+            origin: (x, y),
         })
     }
 
     pub fn rect(&self) -> WindowRect {
-        self.rect
+        let (x, y) = self.origin;
+        WindowRect {
+            x,
+            y,
+            width: self.texture.width(),
+            height: self.texture.height(),
+        }
+    }
+
+    /// `Window::configure` obeys an event of [`Window::wait_events`]. It returns
+    /// `true` when the window has a new texture. The next frame must draw the
+    /// full texture.
+    pub fn configure(&mut self, event: ConfigureEvent) -> io::Result<bool> {
+        let ConfigureEvent {
+            x,
+            y,
+            width,
+            height,
+        } = event;
+        self.origin = (x, y);
+        if (self.texture.width(), self.texture.height()) == (width, height) {
+            return Ok(false);
+        }
+        self.texture = new_buffer(&mut self.connection, &self.device)?;
+        Ok(true)
     }
 
     pub fn device(&self) -> &Rc<VirtioDevice> {
@@ -77,8 +150,8 @@ impl Window {
         let damage = DamageRequest {
             x: 0,
             y: 0,
-            width: self.rect.width,
-            height: self.rect.height,
+            width: self.texture.width(),
+            height: self.texture.height(),
         };
         match call(&mut self.connection, WindowRequest::Damage(damage))? {
             WindowResponse::Damage(DamageResponse {}) => {}
@@ -150,11 +223,15 @@ fn unexpected(response: WindowResponse) -> io::Error {
     io::Error::other(format!("unexpected response {response:?}"))
 }
 
-fn create_window(connection: &mut Connection, request: NewWindowRequest) -> io::Result<c_int> {
-    match call(connection, WindowRequest::NewWindow(request))? {
-        WindowResponse::NewWindow(NewWindowResponse {}) => {}
+/// `new_buffer` gets a texture with the size of the window from the compositor.
+fn new_buffer(connection: &mut Connection, device: &Rc<VirtioDevice>) -> io::Result<VirtioTexture> {
+    let (width, height) = match call(connection, WindowRequest::NewBuffer(NewBufferRequest {}))? {
+        WindowResponse::NewBuffer(NewBufferResponse { width, height }) => (width, height),
         other => return Err(unexpected(other)),
-    }
-    muffin_sys::recv_fd(connection.stream().as_raw_fd())
-        .map_err(|e| io::Error::other(format!("recv_fd {e:?}")))
+    };
+    let fd = muffin_sys::recv_fd(connection.stream().as_raw_fd())
+        .map_err(|e| io::Error::other(format!("recv_fd {e:?}")))?;
+    VirtioBackend::new(device.clone())
+        .import_texture_fd(fd, width, height)
+        .map_err(gfx_error)
 }

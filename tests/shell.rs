@@ -87,6 +87,7 @@ fn shell() {
     let mut lines = transcript.iter();
     for marker in [
         "compositor: new window 480x360",
+        "compositor: window \"Shell\" app=shell icon=terminal",
         "shell: window 480x360 at (160,120)",
         "compositor: blit 480x360 first=0xff1b1b1b",
         "shell: ready",
