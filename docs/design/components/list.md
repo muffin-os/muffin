@@ -36,9 +36,9 @@ A table is a list that has columns.
 | State | Look |
 |---|---|
 | default | The row shows text and has no fill. A selected row has the `accent` fill and the 2 px bar. |
-| hover | The fill is `fill` (`slate-200` / `slate-700`). All text is in `text`. The fill of a selected row is `accent-hover` (`peach-400` / `peach-200`). |
+| hover | The fill is `fill` (`slate-200` / `slate-700`). All text is in `text`. The fill of a selected row is `accent-hover` (`peach-400` / `peach-200`). In a window without the focus, the fill of a selected row is `fill-hover` (`slate-300` / `slate-600`). |
 | focus | The row has a [focus ring](../behaviors/focus.md) inside its edge. On a row that has an accent fill, the focus ring is `on-accent` (`slate-900` / `slate-900`). |
-| pressed | The fill is `fill-hover` (`slate-300` / `slate-600`). All text is in `text`. The fill of a selected row is `accent-pressed` (`peach-500` / `peach-400`). |
+| pressed | The fill is `fill-hover` (`slate-300` / `slate-600`). All text is in `text`. The fill of a selected row is `accent-pressed` (`peach-500` / `peach-400`). In a window without the focus, the fill of a selected row is `fill-pressed` (`slate-400` / `slate-500`). |
 | disabled | The text is in `text-disabled` (`slate-400` / `slate-600`). A dashed 1 px line in `border-strong` (`slate-500` / `slate-400`) is below the text. The user cannot select the row. |
 
 ## Rules
@@ -46,7 +46,7 @@ A table is a list that has columns.
 - A press selects the row. The selection does not wait for the release. A double press or `Enter` opens the row.
 - The arrow keys move the selection. When the user types a letter, the selection moves to the first row that starts with that letter.
 - `Ctrl` with a press adds a row to the selection. `Shift` with a press selects all rows between two rows.
-- The selection has the accent only in the window that has the focus. In all other windows, the selection is gray. See [focus](../behaviors/focus.md).
+- The selection has the accent only in the window that has the focus. In all other windows, the selection is gray, and its bar is `border-strong`. See [focus](../behaviors/focus.md).
 - The bar at the left is the second sign of the selection. The color is not the only sign.
 - Rows have no lines between them and no alternate fills. The row height gives sufficient separation.
 - Align text to the left. Align numbers to the right. A press on a column header sorts the list by that column.
