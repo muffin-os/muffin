@@ -1,9 +1,4 @@
-//! The popup surfaces of the compositor, and the state that a plugin of egui keeps for
-//! each viewport.
-
-use std::mem;
-
-use egui::{Id, Rect, Vec2, ViewportId, ViewportIdMap, pos2};
+use egui::{Id, Rect, Vec2, pos2};
 use egui_muffin::{PopupKind, Side};
 
 #[cfg(target_os = "muffin")]
@@ -117,9 +112,5 @@ impl Compositor {
         _contents: impl FnOnce(&mut egui::Ui) -> R,
     ) -> Option<R> {
         match *self {}
-    }
-
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.entries.values_mut().map(|entry| &mut entry.value)
     }
 }

@@ -548,8 +548,8 @@ struct MenuWindow {
     far: Option<Interaction>,
     item: Option<Interaction>,
     submenu_item: Option<Interaction>,
-    /// The keys that the menu got in this frame.
-    menu_keys: Vec<Key>,
+    released_on: Vec<&'static str>,
+    keys_pressed_in_menu: Vec<Key>,
 }
 
 pub(super) fn overlay(name: &'static str, kind: OverlayKind, place: OverlayPlace) -> Overlay {
@@ -562,8 +562,29 @@ pub(super) fn overlay(name: &'static str, kind: OverlayKind, place: OverlayPlace
     }
 }
 
+fn menu(name: &'static str, place: OverlayPlace) -> Overlay {
+    overlay(name, OverlayKind::Menu, place)
+}
+
+pub(super) fn first_item_rect(ui: &Ui) -> Rect {
+    Rect::from_min_size(ui.max_rect().min, ITEM_SIZE)
+}
+
+fn is_released_on(ui: &Ui, rect: Rect) -> bool {
+    ui.input(|input| {
+        input.events.iter().any(|event| match *event {
+            Event::PointerButton { pos, pressed, .. } => !pressed && rect.contains(pos),
+            _ => false,
+        })
+    })
+}
+
 impl MenuWindow {
     fn show(&mut self, ui: &Ui) {
+        self.released_on.clear();
+        if is_released_on(ui, FAR) {
+            self.released_on.push("far");
+        }
         control("title", TITLE).act_on_press(ui);
         self.covered = Some(control("covered", COVERED_BY_OVERLAY).act_on_release(ui));
         let far = control("far", FAR).primary().act_on_release(ui);
@@ -586,6 +607,9 @@ impl MenuWindow {
         let shown = OverlayHost::show(ui, menu("menu", place), |ui| {
             let rect = first_item_rect(ui);
             let item = control("item", rect).act_on_release(ui);
+            if is_released_on(ui, rect) {
+                self.released_on.push("menu");
+            }
             if self.has_submenu {
                 let place = OverlayPlace::Beside {
                     item: rect,
@@ -925,4 +949,185 @@ fn given_long_tooltip_at_200_percent_when_shown_then_not_wider_than_the_screen()
         (SCREEN_WIDTH_PIXELS - 40.0..=SCREEN_WIDTH_PIXELS).contains(&width_pixels),
         "{width_pixels}"
     );
+}
+
+const POINT_ON_ITEM: Pos2 = pos2(30.0, 50.0);
+const POINT_ON_SUBMENU: Pos2 = pos2(230.0, 50.0);
+
+#[test]
+fn given_press_on_the_title_when_released_on_a_menu_then_its_item_gets_cursor_and_release() {
+    for scale in [Scale::Percent100, Scale::Percent200] {
+        let factor = scale.factor();
+        let mut window = TestWindow::with_popup_overlays(appearance_at(scale));
+        let mut menus = MenuWindow::default();
+        let mut run = |menus: &mut MenuWindow, event| {
+            window.run(vec![event], |ui| menus.show(ui));
+            [&menus.item, &menus.submenu_item].map(|item| item.as_ref().map(|item| item.state))
+        };
+        let to = |position: Pos2| Event::PointerMoved(position * factor);
+        let states = |item, submenu_item| [Some(item), Some(submenu_item)];
+        run(&mut menus, to(TITLE.center()));
+        run(&mut menus, button_event(TITLE.center() * factor, true));
+        menus.is_open = true;
+        menus.has_submenu = true;
+        for _ in 0..3 {
+            run(&mut menus, to(TITLE.center()));
+        }
+
+        assert_eq!(
+            run(&mut menus, to(POINT_ON_ITEM)),
+            states(State::Hover, State::Default)
+        );
+        assert_eq!(
+            run(&mut menus, to(POINT_ON_SUBMENU)),
+            states(State::Default, State::Hover)
+        );
+        assert_eq!(
+            run(&mut menus, to(FAR.center())),
+            states(State::Default, State::Default)
+        );
+        assert_eq!(
+            run(&mut menus, to(POINT_ON_SUBMENU)),
+            states(State::Default, State::Hover)
+        );
+        run(&mut menus, button_event(POINT_ON_SUBMENU * factor, false));
+        assert_eq!(menus.released_on, ["submenu"]);
+
+        // After the release, the compositor gives the mouse to the menu itself.
+        assert_eq!(
+            run(&mut menus, to(POINT_ON_ITEM)),
+            states(State::Default, State::Hover)
+        );
+        assert_eq!(menus.released_on, [""; 0]);
+        assert!(menus.is_open && menus.has_submenu);
+    }
+}
+
+#[test]
+fn given_press_in_the_submenu_when_released_on_the_menu_or_the_window_then_it_gets_the_release() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, true);
+    let submenu = TITLE.left_bottom() + vec2(ITEM_SIZE.x, 0.0);
+    let local = |position: Pos2| (position - submenu).to_pos2();
+
+    for (target, name) in [(POINT_ON_ITEM, "menu"), (FAR.center(), "far")] {
+        menus.run_with_popup_event(
+            &mut window,
+            "submenu",
+            Event::PointerMoved(local(POINT_ON_SUBMENU)),
+        );
+        menus.run_with_popup_event(
+            &mut window,
+            "submenu",
+            button_event(local(POINT_ON_SUBMENU), true),
+        );
+        assert_eq!(reaction(menus.item.as_ref()), Reaction::REST);
+        window.settle(|ui| menus.show(ui));
+        menus.run_with_popup_event(&mut window, "submenu", Event::PointerMoved(local(target)));
+        assert!(window.wants_a_frame());
+        window.run(vec![], |ui| menus.show(ui));
+        let expected = if name == "menu" {
+            Reaction::HOVER
+        } else {
+            Reaction::REST
+        };
+        assert_eq!(reaction(menus.item.as_ref()), expected);
+        menus.run_with_popup_event(&mut window, "submenu", button_event(local(target), false));
+        window.run(vec![], |ui| menus.show(ui));
+
+        assert_eq!(menus.released_on, [name]);
+        assert_eq!(reaction(menus.far.as_ref()), Reaction::REST);
+        assert!(menus.is_open && menus.has_submenu);
+        // The compositor sends this event when the cursor leaves the menu.
+        menus.run_with_popup_event(&mut window, "menu", Event::PointerGone);
+        window.settle(|ui| menus.show(ui));
+    }
+}
+
+#[test]
+fn given_press_from_before_the_menu_when_menu_open_then_only_a_press_outside_closes_it() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, false);
+
+    for (position, is_open) in [(POINT_ON_ITEM, true), (FAR.center(), false)] {
+        for is_pressed in [true, false] {
+            window.run(vec![button_event(position, is_pressed)], |ui| {
+                menus.show(ui)
+            });
+        }
+        assert_eq!(menus.is_open, is_open);
+        assert!(!menus.far.as_ref().unwrap().is_activated);
+    }
+    assert_eq!(window.focus(), Some(Id::unique("title")));
+}
+
+#[test]
+fn given_submenu_that_covers_its_menu_when_released_there_then_only_the_submenu_gets_it() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut releases = Vec::new();
+    let mut run = |event: Event, is_open: bool| {
+        window.run(vec![event], |ui| {
+            if !is_open {
+                return;
+            }
+            let place = OverlayPlace::TopLeftAt(TITLE.left_bottom());
+            OverlayHost::show(ui, menu("menu", place), |ui| {
+                if is_released_on(ui, ui.max_rect()) {
+                    releases.push("menu");
+                }
+                let place = OverlayPlace::TopLeftAt(pos2(50.0, 0.0));
+                OverlayHost::show(ui, menu("submenu", place), |ui| {
+                    if is_released_on(ui, ui.max_rect()) {
+                        releases.push("submenu");
+                    }
+                });
+            });
+        });
+    };
+    let on_both = TITLE.left_bottom() + vec2(60.0, 10.0);
+
+    run(button_event(TITLE.center(), true), false);
+    run(Event::PointerMoved(TITLE.center()), true);
+    run(Event::PointerMoved(on_both), true);
+    run(button_event(on_both, false), true);
+
+    assert_eq!(releases, ["submenu"]);
+}
+
+#[test]
+fn given_menu_that_closed_during_a_press_when_it_opens_again_then_next_press_ends_at_release() {
+    let mut window = TestWindow::with_popup_overlays(appearance_with(""));
+    let mut menus = MenuWindow::default();
+    menus.open(&mut window, false);
+    let local = |position: Pos2| (position - TITLE.left_bottom()).to_pos2();
+    let secondary = Event::PointerButton {
+        pos: local(POINT_ON_ITEM),
+        button: PointerButton::Secondary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    };
+    menus.run_with_popup_event(&mut window, "menu", secondary);
+    menus.is_open = false;
+    window.settle(|ui| menus.show(ui));
+    menus.is_open = true;
+    window.settle(|ui| menus.show(ui));
+
+    let far = FAR.center();
+    menus.run_with_popup_event(
+        &mut window,
+        "menu",
+        button_event(local(POINT_ON_ITEM), true),
+    );
+    menus.run_with_popup_event(&mut window, "menu", Event::PointerMoved(local(far)));
+    menus.run_with_popup_event(&mut window, "menu", button_event(local(far), false));
+    // After the release, the compositor gives the mouse to the window and takes it from the
+    // menu.
+    window.queue_popup_events("menu", vec![Event::PointerGone]);
+    window.run(vec![Event::PointerMoved(far)], |ui| menus.show(ui));
+    window.settle(|ui| menus.show(ui));
+
+    let cursor = window.ctx.input(|input| input.pointer.hover_pos());
+    assert_eq!(cursor, Some(far));
 }
