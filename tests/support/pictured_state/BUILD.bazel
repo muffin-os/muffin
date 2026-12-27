@@ -1,0 +1,12 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# The demo programs on the disk and the tests on the host both use this crate, so
+# it is not a part of `//tests/support` or `//tests/support/guest`.
+rust_library(
+    name = "pictured_state",
+    srcs = ["src/lib.rs"],
+    edition = "2024",
+    deps = ["//userspace/libs/ui"],
+)
