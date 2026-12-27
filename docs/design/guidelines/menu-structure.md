@@ -21,7 +21,7 @@ The menus go from the largest object to the smallest object.
 
 | Position | Title | Its commands act on | Typical items |
 |---|---|---|---|
-| 1 | The title is the name of the application. It has weight 600. | The application | Settings…, Keyboard shortcuts, About, Quit |
+| 1 | The title is the name of the application. It has weight 600. | The application | Settings, Keyboard shortcuts, About, Quit |
 | 2 | The title is the noun for the document: `Note`, `Image`, `Folder`, `Session`, or `Message`. | The commands act on the open document or place. | New, Open…, Rename, Duplicate, Export…, Print…, Undo, Redo, Delete |
 | 3 | `Selection` | The commands act on the part that the user selects. | The items are Cut, Copy, Paste, Select all, Find…, and the commands for the selected part. |
 | 4 | `Window` | The commands act on this window and on how it shows the document. These commands never change the document. | Zoom in, Zoom out, Sidebar, Sort by |
@@ -38,7 +38,7 @@ The `Window` menu is not a list of windows.
 | File › Quit | The application menu | It acts on the application. |
 | Edit › Undo, Redo | The document menu | They change the document. The item names the change: `Undo typing`. |
 | Edit › Cut, Copy, Paste, Find | `Selection` | They act on the selection, or they make a selection. |
-| Edit › Preferences, Tools › Options | The application menu has the item `Settings…`. | They act on the application. |
+| Edit › Preferences, Tools › Options | The application menu has the item `Settings`. | They act on the application. |
 | View › Zoom, Sidebar, Sort | `Window` | They change how this window shows the document. |
 | The old menu Window is a list of windows. | There is no menu. | The system manages windows. The [launcher](../components/launcher.md) finds a window. |
 | Help | The command search and the application menu replace it. | The search finds each command. `Keyboard shortcuts` is in the application menu. |
@@ -48,9 +48,10 @@ The `Window` menu is not a list of windows.
 - A menu row has a maximum of 7 titles. A menu has a maximum of 12 items and a maximum of one level of submenus.
 - Do not use a title that names no object: `Tools`, `Options`, `More`, `Other`, `Advanced`.
 - Each command is in one menu only.
+- An item that needs more input before it does its command ends with `…`. `Settings` needs no more input, so it has no `…`.
 - An item does not appear and disappear. A command that is not possible now is disabled and gives the reason.
 - The command search at the right end of the menu row finds each command by its name.
-- The search also finds a command by an old name. For example, the word `preferences` finds `Settings…`.
+- The search also finds a command by an old name. For example, the word `preferences` finds `Settings`.
 - A context menu shows the items of `Selection` that apply to the element under the cursor.
 - Use the same title for the same object in all applications. See [writing](writing.md).
 

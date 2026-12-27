@@ -16,7 +16,7 @@ The words are a part of the design. They are short and simple, and one word alwa
 
 - Write a capital letter only for the first word and for names: `Select all`, `About Notes`.
 - A label has no period at its end. A full sentence in a message has a period at its end.
-- An item that needs more input before it does its command ends with `…`.
+- An item that needs more input before it does its command ends with `…`, for example `Export…`. `Settings` has no `…`.
 - Do not use `OK`, `Yes`, and `No` for buttons. Name the action.
 
 ## Messages

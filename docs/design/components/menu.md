@@ -52,7 +52,7 @@ Each window has a menu row with menu titles. The same menu also opens as a conte
 - A menu has one current item. The cursor and the arrow keys change the current item. `Enter` or a release on the current item starts the command.
 - A submenu opens when its menu item becomes the current item. A menu has a maximum of one level of submenus.
 - A menu item always stays in the menu. A command that is not possible now is disabled, and its tooltip tells the reason.
-- A menu item that opens a dialog ends with `…`. A menu item that is on has a check mark.
+- A menu item that needs more input before it does its command ends with `…`. A menu item that is on has a check mark.
 - `Alt` moves the focus to the menu row. `Esc` closes one level.
 - A context menu opens at the cursor on a press of the secondary mouse button. It contains only commands for the element below the cursor.
 - The command search finds each command of the application by its name. The shortcut is `Ctrl`+`/`.
