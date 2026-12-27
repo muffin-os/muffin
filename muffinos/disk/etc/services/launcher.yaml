@@ -1,0 +1,4 @@
+exec: /bin/launcher
+restart: no
+after:
+    - compositor

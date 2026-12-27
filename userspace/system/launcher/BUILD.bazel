@@ -1,4 +1,4 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -13,7 +13,9 @@ rust_library(
     deps = [
         "//userspace/libs/egui_muffin",
         "//userspace/libs/settings",
+        "//userspace/libs/theme",
         "//userspace/libs/ui",
+        "@user_crates//egui",
         "@user_crates//rust-yaml",
     ],
 )
@@ -23,3 +25,19 @@ rust_test(
     crate = ":core",
     size = "small",
 )
+
+rust_binary(
+    name = "launcher",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":core",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/ui",
+    ],
+)
+
+# The disk has this empty file, because the kernel has no system call that makes
+# its directory.
+exports_files(["recent-items"])

@@ -20,12 +20,13 @@ impl FileSearch {
         search
     }
 
-    /// Gives a search that finds the paths of the sender. It is complete when the sender
-    /// drops.
-    #[cfg(test)]
-    pub(crate) fn waiting() -> (Sender<Vec<String>>, Self) {
-        let (sender, paths) = channel();
-        (sender, Self { paths })
+    pub(crate) fn with_sender() -> (Sender<Vec<String>>, Self) {
+        let (sender, receiver) = channel();
+        let search = Self {
+            found_paths: Vec::new(),
+            paths_from_thread: Some(receiver),
+        };
+        (sender, search)
     }
 
     pub fn found_paths(&self) -> &[String] {
