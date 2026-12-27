@@ -393,7 +393,8 @@ fn check_menu_of_the_narrow_strip(ui: &mut UiSession, look: &Look) -> Result<(),
         },
     )?;
     ui.key("f8")?;
-    ui.wait_for("widget tab-3-close")
+    // Only the wide strip has this part.
+    ui.wait_for("widget tab-4-close")
 }
 
 fn check_close_button(ui: &mut UiSession, look: &Look) -> Result<(), String> {
