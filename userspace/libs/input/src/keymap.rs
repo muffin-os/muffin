@@ -1,6 +1,9 @@
+use std::error::Error;
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
-use crate::layouts::US;
+use crate::layouts::{LAYOUTS, Layout};
 use crate::{Event, KeyCode, KeyState};
 
 /// The character that [`Keyboard::apply`] gives for the Enter key.
@@ -20,8 +23,13 @@ pub struct Modifiers {
     pub is_caps_lock_on: bool,
 }
 
-/// `Keyboard` holds the state of a keyboard with the US layout. It tracks the Shift, Ctrl,
-/// Alt and Super keys and Caps Lock, and turns key presses into characters.
+impl Modifiers {
+    pub(crate) fn is_upper_case_selected(self) -> bool {
+        self.is_shift_down != self.is_caps_lock_on
+    }
+}
+
+/// The layout is `US` until [`Keyboard::set_layout`] selects a different one.
 #[derive(Debug, Default, Clone)]
 pub struct Keyboard {
     is_left_shift_down: bool,
@@ -33,11 +41,39 @@ pub struct Keyboard {
     is_left_super_down: bool,
     is_right_super_down: bool,
     is_caps_lock_on: bool,
+    layout: &'static Layout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownLayout;
+
+impl fmt::Display for UnknownLayout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("no keyboard layout has this name")
+    }
+}
+
+impl Error for UnknownLayout {}
+
+impl Modifiers {
+    pub fn is_ctrl_or_alt_down(self) -> bool {
+        self.is_ctrl_down || self.is_alt_down
+    }
 }
 
 impl Keyboard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The modifier keys and Caps Lock keep their state. After an error, the
+    /// keyboard keeps its layout.
+    pub fn set_layout(&mut self, name: &str) -> Result<(), UnknownLayout> {
+        self.layout = LAYOUTS
+            .into_iter()
+            .find(|layout| layout.name == name)
+            .ok_or(UnknownLayout)?;
+        Ok(())
     }
 
     /// Updates the modifier state for a key event. For a press or a repeat
@@ -97,14 +133,9 @@ impl Keyboard {
     }
 
     fn char_of(&self, code: KeyCode) -> Option<char> {
-        // Enter, Backspace, Tab and Space have the same character in each
-        // layout, so the layout tables do not have them.
-        Some(match code {
-            KeyCode::ENTER => ENTER,
-            KeyCode::BACKSPACE => BACKSPACE,
-            KeyCode::TAB => TAB,
-            KeyCode::SPACE => ' ',
-            _ => US.characters_of(code)?.character_for(self.modifiers()),
+        character_in_each_layout(code).or_else(|| {
+            let characters = self.layout.characters_of(code)?;
+            Some(characters.character_for(self.modifiers()))
         })
     }
 }
@@ -124,6 +155,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::layouts::{KEY_BACKSLASH, KEY_GRAVE, KEY_Q, KEY_Z};
 
     const KEY_A: KeyCode = KeyCode(30);
     const KEY_1: KeyCode = KeyCode(2);
@@ -158,13 +190,13 @@ mod tests {
         row(KEY_Z, "zZ xX cC vV bB nN mM ,< .> /?"),
     ];
 
-    const DVORAK_ROWS: ExpectedRows = [
-        (2, "1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) [{ ]}"),
-        (16, "'\" ,< .> pP yY fF gG cC rR lL /? =+"),
-        (30, "aA oO eE uU iI dD hH tT nN sS -_"),
-        (41, "`~"),
-        (43, "\\|"),
-        (44, ";: qQ jJ kK xX bB mM wW vV zZ"),
+    const DVORAK_ROWS: [KeyRow; 6] = [
+        row(KEY_1, "1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) [{ ]}"),
+        row(KEY_Q, "'\" ,< .> pP yY fF gG cC rR lL /? =+"),
+        row(KEY_A, "aA oO eE uU iI dD hH tT nN sS -_"),
+        row(KEY_GRAVE, "`~"),
+        row(KEY_BACKSLASH, "\\|"),
+        row(KEY_Z, ";: qQ jJ kK xX bB mM wW vV zZ"),
     ];
 
     const KEYS_THAT_CHANGE_CHARACTERS: [KeyCode; 3] = [
@@ -224,6 +256,38 @@ mod tests {
     #[test]
     fn each_key_types_its_us_character() {
         assert_only_these_keys_type(&Keyboard::new(), US_ROWS);
+    }
+
+    #[test]
+    fn each_key_types_its_dvorak_character() {
+        let mut keyboard = Keyboard::new();
+        assert_eq!(keyboard.set_layout("Dvorak"), Ok(()));
+        assert_only_these_keys_type(&keyboard, DVORAK_ROWS);
+    }
+
+    #[test]
+    fn unknown_layout_name_keeps_the_layout() {
+        let mut keyboard = Keyboard::new();
+        keyboard.set_layout("Dvorak").unwrap();
+        for name in ["", "dvorak", "Colemak"] {
+            assert_eq!(keyboard.set_layout(name), Err(UnknownLayout), "{name:?}");
+        }
+        assert_eq!(press(&mut keyboard, KEY_SLASH), Some('z'));
+    }
+
+    #[test]
+    fn layout_change_keeps_shift_and_caps_lock() {
+        let mut keyboard = Keyboard::new();
+        press(&mut keyboard, KeyCode::CAPS_LOCK);
+        press(&mut keyboard, KeyCode::LEFT_SHIFT);
+        keyboard.set_layout("Dvorak").unwrap();
+        assert_eq!(press(&mut keyboard, KEY_SLASH), Some('z'));
+        assert_eq!(press(&mut keyboard, KEY_1), Some('!'));
+
+        keyboard.apply(key(KeyCode::LEFT_SHIFT, KeyState::Released));
+        keyboard.set_layout("US").unwrap();
+        assert_eq!(press(&mut keyboard, KEY_SLASH), Some('/'));
+        assert_eq!(press(&mut keyboard, KEY_A), Some('A'));
     }
 
     #[test]

@@ -9,8 +9,7 @@
 //!   fills an [`InputBuffer`]. `DeviceInfo` gives the id, the path and the
 //!   name of each node. [`Decoder`] turns the raw events of one node into
 //!   [`Event`]s.
-//! - [`Keyboard`] turns key presses into characters of the US layout.
-//!   [`Modifiers`] is the state of its modifier keys and of Caps Lock.
+//! - [`Keyboard`] turns key presses into characters of a keyboard layout.
 //!
 //! The library does not start a thread. Start a thread and call
 //! `InputDevices::fill` on it:
@@ -53,4 +52,4 @@ pub use decode::Decoder;
 #[cfg(target_os = "muffin")]
 pub use device::{DeviceInfo, InputDevices};
 pub use event::{ButtonState, DeviceEvent, DeviceId, Event, KeyCode, KeyState, MouseButton};
-pub use keymap::{BACKSPACE, ENTER, Keyboard, Modifiers, TAB};
+pub use keymap::{BACKSPACE, ENTER, Keyboard, Modifiers, TAB, UnknownLayout};

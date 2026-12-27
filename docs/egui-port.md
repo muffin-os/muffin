@@ -305,7 +305,7 @@ This problem no longer exists. The compositor has the only pointer model and sen
 
 ### 4.6 US keymap only and no IME
 
-`libinput::Keyboard` has only the US layout. It tracks Shift, Ctrl, Alt, Super and Caps Lock, but only Shift and Caps Lock change the character of a key. There is no keypad, no F13-F35, no AltGr, no compose and no IME.
+`libinput::Keyboard` has the layouts US and Dvorak. In the compositor, it always uses US, because the compositor does not read the setting `Keyboard layout`. It tracks Shift, Ctrl, Alt, Super and Caps Lock, but only Shift and Caps Lock change the character of a key. There is no keypad, no F13-F35, no AltGr, no compose and no IME.
 
 ### 4.7 `pixels_per_point` = 1
 

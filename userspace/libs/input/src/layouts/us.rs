@@ -1,6 +1,7 @@
 use super::{Layout, Row};
 
 pub static US: Layout = Layout {
+    name: "US",
     grave: Row {
         unshifted: *b"`",
         shifted: *b"~",

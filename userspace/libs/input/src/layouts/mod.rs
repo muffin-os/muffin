@@ -1,13 +1,24 @@
 mod dvorak;
 mod us;
 
-pub use us::US;
+use std::fmt;
+
+use dvorak::DVORAK;
+use us::US;
 
 use crate::{KeyCode, Modifiers};
 
-/// The characters of the keys whose characters depend on the layout. Each field
-/// is a part of an ANSI keyboard and has the name of that part on a US keyboard.
+pub static LAYOUTS: [&Layout; 2] = [&US, &DVORAK];
+
+pub const KEY_1: KeyCode = KeyCode(2);
+pub const KEY_Q: KeyCode = KeyCode(16);
+pub const KEY_A: KeyCode = KeyCode(30);
+pub const KEY_GRAVE: KeyCode = KeyCode(41);
+pub const KEY_BACKSLASH: KeyCode = KeyCode(43);
+pub const KEY_Z: KeyCode = KeyCode(44);
+
 pub struct Layout {
+    pub name: &'static str,
     grave: Row<1>,
     digit_row: Row<12>,
     upper_row: Row<12>,
