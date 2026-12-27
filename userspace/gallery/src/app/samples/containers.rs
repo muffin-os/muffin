@@ -95,19 +95,19 @@ impl Gallery {
     }
 
     fn show_table_context_menu(&mut self, ui: &Ui, table: &Response) {
-        let press = ui.input(|input| {
-            let position = input.pointer.interact_pos();
-            position.filter(|_| input.pointer.secondary_pressed())
-        });
-        let pressed = press
-            .filter(|_| output.response.contains_pointer())
-            .and_then(|position| self.note_at(position));
-        let is_locked_note_pressed = pressed.is_some_and(|note| note.is_locked);
-        let selectable_pressed = pressed.filter(|note| !note.is_locked).map(|note| note.id);
-        if let Some(id) = selectable_pressed
-            && !self.notes.selection.is_selected(&id)
-        {
-            self.notes.selection.select(id);
+        let pressed_note = press_position(ui, PointerState::secondary_pressed)
+            .filter(|_| table.contains_pointer())
+            .and_then(|position| self.notes.note_at(ui.ctx(), position));
+        // The commands of the menu act on the selection, so the press also selects its row. The
+        // user cannot select a locked note, so that note has no context menu.
+        if let Some(note) = pressed_note {
+            if note.is_locked {
+                return;
+            }
+            let id = note.id;
+            if !self.notes.table.is_selected(&id) {
+                self.notes.table.select(id);
+            }
         }
         if !is_locked_note_pressed {
             let command = context_menu(ui, &output.response, || self.selection_entries());
@@ -166,7 +166,7 @@ impl Gallery {
         });
     }
 
-    /// The note of the row below `position`.
+    /// The note of the row at `position`, which is the center of a display pixel.
     fn note_at(&self, position: egui::Pos2) -> Option<&Note> {
         let mut rows = self.notes.selection.visible_rows().iter();
         let (id, _) = rows.find(|(_, place)| place.contains(position))?;

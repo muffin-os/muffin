@@ -525,12 +525,17 @@ impl Window {
         modifiers: Modifiers,
     ) {
         for (point, pressed) in [(start, true), (end, false)] {
-            let position = (point.to_vec2() * scale).to_pos2();
-            self.run_events(vec![Event::PointerMoved(position)]);
+            // The mouse is always on a full display pixel.
+            let position = self.to_pixels(point).round();
+            self.run_with_requested_frames(vec![Event::PointerMoved(position)]);
             if pressed {
                 // A dialog can close in the frames before the press, for example at the end of the
                 // export.
-                self.can_last_press_hide_focus = self.can_press_hide_focus(start);
+                let pressed_pixel = position / self.scale();
+                self.last_press = Some(Press {
+                    start,
+                    can_hide_focus: self.can_press_hide_focus(pressed_pixel),
+                });
             }
             self.run_with_requested_frames(vec![Event::PointerButton {
                 pos: position,
@@ -695,7 +700,6 @@ impl Window {
         }
     }
 
-    /// A press at `point` can move the focus out of the view, or it leaves the focus there.
     fn can_press_hide_focus(&self, point: Pos2) -> bool {
         // An open menu or an open dialog takes each press, so no control below it reacts.
         let order = if self.has_menu_or_search() {
@@ -725,13 +729,8 @@ impl Window {
         if order != Order::Background {
             return false;
         }
-        // The list of the toolkit (`controls/list.rs`) does not move a pressed row that the view
-        // shows only in part away from the mouse, because a second press can open the row.
-        let row_height = appearance.length(Length::SizeRow);
-        let is_cut = |place: &Rect| {
-            // The window gets the point in display pixels, so the point has a rounding error.
-            place.expand(0.01).contains(point) && place.height() < row_height - MAX_CUT
-        };
+        // A double press needs the same row below the mouse two times, so a pressed row does not
+        // move, also if the view cuts it off.
         let app = &self.app;
         self.has_cut_row_at(point, notes::table_id(), &app.notes.table)
             || self.has_cut_row_at(point, notes::bin_list_id(), &app.notes.bin_list)
@@ -1536,6 +1535,42 @@ fn given_row_that_the_page_cuts_off_when_pressed_then_row_stays_for_a_second_pre
     window.hold_button(row.center(), row.center(), PointerButton::Primary);
     assert_eq!(window.focused_id(), Some(notes::table_id()));
     assert_eq!(window.visible_part_of_selected_row(), Some(row));
+}
+
+#[test]
+fn given_first_pixel_of_a_cut_row_when_pressed_then_row_stays_for_a_second_press() {
+    let mut cut_count = 0;
+    for &scale in Scale::ALL {
+        // The places of the rows have rounding errors that depend on the offset of the page.
+        for pixels in 0..24 {
+            let case = format!("{scale:?}, {pixels}");
+            let mut window = Window::with_note_count((vec2(640.0, 350.0), scale), 14);
+            let first = window.app.notes.all()[0].id;
+            window.app.notes.table.select(first);
+            window.open(View::Lists);
+            window.press(Key::Tab, Modifiers::NONE);
+            let line_points = window
+                .ctx
+                .options(|options| options.input_options.line_scroll_speed);
+            window.turn_wheel_up_at(0.75, -pixels as f32 / scale.factor() / line_points);
+            let (id, row) = *window.app.notes.table.visible_rows().last().unwrap();
+            let mut notes = window.app.notes.all().iter();
+            let is_locked = notes.any(|note| note.id == id && note.is_locked);
+            if is_locked || row.height() > ROW_HEIGHT_POINTS - MAX_PLACE_ERROR_POINTS {
+                continue;
+            }
+            cut_count += 1;
+            let first_pixel = pos2(row.center().x, row.top());
+            window.hold_button(first_pixel, first_pixel, PointerButton::Primary);
+            let selected = window.app.notes.selected().map(|note| note.id);
+            assert_eq!(selected.collect::<Vec<_>>(), [id], "{case}");
+            let selected_row = window.visible_part_of_selected_row();
+            let selected_row = selected_row.expect("the page shows the pressed row");
+            let distance = (selected_row.top() - row.top()).abs();
+            assert!(distance < 0.01, "{case}: the row moved by {distance}");
+        }
+    }
+    assert!(cut_count > 40, "the page cuts off only {cut_count} rows");
 }
 
 #[test]

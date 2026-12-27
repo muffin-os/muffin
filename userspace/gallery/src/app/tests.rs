@@ -1129,6 +1129,24 @@ fn given_table_when_used_with_mouse_and_keyboard_then_opened_and_context_menu() 
 }
 
 #[test]
+fn given_each_scale_when_first_pixel_of_a_row_pressed_then_context_menu_of_that_row() {
+    for &scale in Scale::ALL {
+        let mut window = Window::with_scale(WIDE_WINDOW_POINTS, scale);
+        window.open(View::Lists);
+        let selectable_rows = [1, 2, 3, 0];
+        for index in selectable_rows {
+            let (id, place) = window.app.notes.table.visible_rows()[index];
+            let first_pixel = pos2(place.center().x, place.top());
+            window.click_with(first_pixel, PointerButton::Secondary);
+            let selected: Vec<_> = window.app.notes.selected().map(|note| note.id).collect();
+            assert_eq!(selected, [id], "{scale:?}, row {index}");
+            assert!(window.has_text("Clear the selection"), "{scale:?}, {index}");
+            window.key(Key::Escape);
+        }
+    }
+}
+
+#[test]
 fn given_steps_and_menus_when_used_then_view_from_its_start() {
     let mut window = Window::new(vec2(700.0, 300.0));
     assert!(

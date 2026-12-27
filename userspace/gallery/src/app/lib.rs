@@ -585,16 +585,9 @@ fn view_list_id() -> Id {
     Id::unique("views")
 }
 
-/// Tells if the user presses on a selected row of the list in this pass.
-fn is_selected_row_pressed<K: RowKey>(ui: &Ui, list: &ListState<K>) -> bool {
-    let press = ui.input(|input| {
-        let position = input.pointer.interact_pos();
-        position.filter(|_| input.pointer.any_pressed())
-    });
-    let is_pressed = |(row, place): &(K, Rect)| {
-        press.is_some_and(|press| place.contains(press)) && list.is_selected(row)
-    };
-    list.visible_rows().iter().any(is_pressed)
+trait ScrollingList {
+    fn show_current(&mut self);
+    fn is_selected_row_pressed(&self, ui: &Ui) -> bool;
 }
 
 impl<K: RowKey> ScrollingList for ListState<K> {
