@@ -1,0 +1,52 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+load("//tests/ui:defs.bzl", "ui_test")
+
+[
+    rust_binary(
+        name = name,
+        srcs = [name + "/main.rs"],
+        edition = "2024",
+        platform = "//platforms:x86_64-unknown-muffin",
+        deps = [
+            "//tests/support/guest",
+            "//userspace/libs/theme",
+            "//userspace/libs/ui",
+            "@user_crates//egui",
+        ],
+    )
+    for name in [
+        "bad",
+        "good",
+    ]
+]
+
+# `audit-good` starts `audit-bad`, so only `audit-good` is a service.
+ui_test(
+    name = "guideline_audit",
+    files = {
+        "bin/audit-bad": ":bad",
+        "bin/audit-good": ":good",
+    },
+    services = ["audit-good"],
+    deps = [
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+rust_test(
+    name = "design_lint",
+    size = "small",
+    srcs = ["design_lint.rs"],
+    data = [
+        "bad/main.rs",
+        "good/main.rs",
+        "//tools/design_lint",
+    ],
+    edition = "2024",
+    rustc_env = {
+        "BAD_SOURCE": "$(rootpath bad/main.rs)",
+        "DESIGN_LINT": "$(rootpath //tools/design_lint)",
+        "GOOD_SOURCE": "$(rootpath good/main.rs)",
+    },
+)
