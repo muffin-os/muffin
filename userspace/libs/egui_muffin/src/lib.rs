@@ -4,8 +4,9 @@
 //! - [`Painter`] draws the egui meshes with virgl.
 //! - [`App`] runs the event loop of a window: it waits for an event or for the repaint
 //!   time that egui asks for, then runs, draws and shows one frame.
-//! - [`LayerApp`] runs the same event loop for a layer surface. [`wait_for_layers`] is for a
-//!   program with more than one layer surface.
+//! - [`LayerApp`] runs the same event loop for a layer surface, for example the menu bar.
+//!   [`wait_for_layers`] is for a program with more than one layer surface.
+//! - [`Popup`] shows a menu or a tooltip next to a part of a surface.
 //! - [`ShellView`] shows the windows and the workspaces to the UI code of a layer surface,
 //!   and [`ShellClient`] sends the commands for them.
 //!

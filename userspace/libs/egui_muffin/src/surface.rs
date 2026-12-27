@@ -67,6 +67,13 @@ impl Surface {
         &self.connection
     }
 
+    pub(crate) fn poll_fd(&self) -> PollFd {
+        PollFd::new(
+            self.connection().borrow().stream().as_raw_fd(),
+            PollEvents::IN,
+        )
+    }
+
     pub fn rect(&self) -> WindowRect {
         let (x, y) = self.screen_origin;
         WindowRect {
@@ -167,7 +174,9 @@ impl Surface {
             let queued_event = self.connection_mut().take_queued_event();
             let event = match queued_event {
                 Some(event) => event,
-                None if wait_readable([&*self], deadline)? => self.connection_mut().next_event()?,
+                None if wait_readable(&mut [self.poll_fd()], Some(Instant::now()))? => {
+                    self.connection_mut().next_event()?
+                }
                 None => return Ok(()),
             };
             if let Event::Window(WindowEvent::Ping(PingEvent { serial })) = event {
@@ -195,27 +204,11 @@ impl Surface {
     }
 }
 
-/// `wait_readable` waits until the compositor sent an event to one of `surfaces`. It
-/// returns `false` when no event arrives before `deadline`. It does not see the events
-/// that arrived during a request.
-///
-/// This function also returns `true` when the compositor closed a connection. The
-/// next read then gives the error.
-pub(crate) fn wait_readable<'a>(
-    surfaces: impl IntoIterator<Item = &'a Surface>,
-    deadline: Option<Instant>,
-) -> io::Result<bool> {
-    let mut fds: Vec<PollFd> = surfaces
-        .into_iter()
-        .map(|surface| {
-            let fd = surface.connection.borrow().stream().as_raw_fd();
-            PollFd::new(fd, PollEvents::IN)
-        })
-        .collect();
+pub(crate) fn wait_readable(fds: &mut [PollFd], deadline: Option<Instant>) -> io::Result<bool> {
     loop {
         let timeout =
             deadline.map(|at| round_up_to_millis(at.saturating_duration_since(Instant::now())));
-        match muffin_sys::poll(&mut fds, timeout) {
+        match muffin_sys::poll(fds, timeout) {
             Ok(ready) => return Ok(ready != 0),
             Err(EINTR) => {}
             Err(e) => return Err(io::Error::other(format!("poll {e:?}"))),

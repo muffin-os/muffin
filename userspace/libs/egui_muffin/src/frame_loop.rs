@@ -1,13 +1,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use std::{fmt, io, iter, mem};
+use std::{fmt, io, mem};
 
 use compositor_protocol::Event;
 use compositor_protocol::seat::{ConfigChangedEvent, InputSerial, SeatEvent};
 use compositor_protocol::window::WindowEvent;
 use egui::viewport::ViewportIdPair;
 use egui::{Context, FullOutput, OutputCommand, RawInput, Ui, ViewportId};
+use kernel_abi::PollFd;
 
 use crate::cursor::{cursor_shape, take_progress_request};
 use crate::popup::{Popups, run_popup_viewport, run_ui_code_with_popups};
@@ -145,6 +146,38 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         if !self.has_pending_input() {
             self.receive_events(surface, on_event)?;
         }
+        self.frame_with_input(surface, ui)
+    }
+
+    /// This function works as `next_frame` does, but it does not wait. It returns `None`
+    /// when no event arrived, no input of an earlier wait remains, and the repaint time of
+    /// the last frame is later.
+    pub(crate) fn next_frame_if_ready(
+        &mut self,
+        mut on_event: impl FnMut(Event),
+        ui: impl FnMut(&mut Ui),
+    ) -> io::Result<Option<FrameTimes>> {
+        let is_repaint_time = self.repaint_at.is_some_and(|at| at <= Instant::now());
+        let is_ready = self.has_pending_input()
+            || self.receive_arrived_events(surface, &mut on_event)?
+            || is_repaint_time;
+        if !is_ready {
+            return Ok(None);
+        }
+        self.frame_with_input(surface, ui).map(Some)
+    }
+
+    pub(crate) fn add_poll_fds(&self, fds: &mut Vec<PollFd>) {
+        fds.push(self.surface().poll_fd());
+        fds.extend(self.popups.borrow().poll_fds());
+    }
+
+    /// This function runs one frame with the input that arrived.
+    fn frame_with_input(
+        &mut self,
+        surface: &mut Surface,
+        ui: impl FnMut(&mut Ui),
+    ) -> io::Result<FrameTimes> {
         let seconds = self.start.elapsed().as_secs_f64();
         let raw_input = self
             .input
@@ -184,31 +217,20 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         self.input.has_pending() || self.popups.borrow().has_pending_input()
     }
 
-    fn receive_events(
-        &mut self,
-        surface: &mut Surface,
-        mut on_event: impl FnMut(Event),
-    ) -> io::Result<()> {
-        loop {
-            let has_events = self.receive_surface_events(surface, &mut on_event)?;
-            let popups = self.popups.borrow_mut().receive_events()?;
-            if popups.has_closed {
-                // The compositor writes the focus event of the parent before the event of
-                // the closed popup. The parent can get it after the first read.
-                self.receive_surface_events(surface, &mut on_event)?;
-            }
-            if !self.popups.borrow().has_menu_on(ViewportId::ROOT) {
-                self.input.end_kept_focus();
-            }
-            if has_events || popups.has_events || self.has_pending_input() {
-                return Ok(());
-            }
-            let popups = self.popups.borrow();
-            let surfaces = popups.open.iter().map(|popup| &popup.surface);
-            if !wait_readable(iter::once(&*surface).chain(surfaces), self.repaint_at)? {
-                return Ok(());
-            }
+    fn receive_events(&mut self, on_event: &mut impl FnMut(Event)) -> io::Result<bool> {
+        let mut has_events = self.receive_surface_events(on_event)?;
+        has_events |= self.popups.borrow_mut().receive_events()?;
+        if self.popups.borrow().has_popup_closed_by_compositor() {
+            // The keyboard goes back to the parent when its menu closes, but the focus event can
+            // arrive after our first read. If the frame runs without it, the parent loses its
+            // focused look for one frame. The compositor sends it before the event of the closed
+            // popup, so a second read always finds it.
+            self.receive_surface_events(on_event)?;
         }
+        if !self.popups.borrow().has_open_menu_on(ViewportId::ROOT) {
+            self.input.end_focus_kept_below_menu();
+        }
+        Ok(has_events || self.has_pending_input())
     }
 
     pub(crate) fn receive_surface_events(

@@ -1,0 +1,16 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "early-event",
+    srcs = ["early_event.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = ["//userspace/libs/egui_muffin"],
+)
+
+ui_test(
+    name = "wait_for_layers",
+    files = {"bin/early-event": ":early-event"},
+    services = ["early-event"],
+)
