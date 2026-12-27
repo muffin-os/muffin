@@ -700,20 +700,15 @@ impl Launcher {
         }
     }
 
-    /// Shows the menu with the actions of the current result while it is open.
-    fn show_actions(&mut self, ui: &Ui, layout: &Layout, is_requested: bool) -> Option<Effect> {
-        let target = self.current_result().map(|result| result.target.clone());
-        let last = self.open.as_mut()?.shows_actions_of.take();
-        let target = target.filter(|target| {
-            let is_possible = !matches!(target, Target::File(_));
-            is_possible && (is_requested || last.as_ref() == Some(target))
-        })?;
-        let row = layout.row(self.current_index).intersect(layout.results());
-        let actions = self.actions();
-        let sources = self.sources();
-        for window in sources.all_windows() {
-            audit::add_name(ui.ctx(), &sources.window_name(window));
-        }
+    fn show_actions(&mut self, ui: &Ui, layout: &Layout, session: &mut Session, is_opening: bool) {
+        let Stage::ActionsMenu { target } = &session.stage else {
+            return;
+        };
+        let current_index = self.results.current_index();
+        let Some(row_index) = current_index.filter(|_| self.is_current_target(target)) else {
+            session.stage = Stage::default();
+            return;
+        };
         for window in self.sources.all_windows() {
             audit::add_name(ui.ctx(), self.sources.window_name(window));
         }

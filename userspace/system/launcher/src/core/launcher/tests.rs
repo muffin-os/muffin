@@ -737,6 +737,55 @@ fn given_enter_down_when_released_then_opens_only_the_same_result() {
 }
 
 #[test]
+fn given_enter_and_move_in_one_frame_when_run_then_opens_the_earlier_result() {
+    let mut screen = Screen::opened();
+    let second = screen.row_center_after_typing("note", 1);
+    let first = screen.row_center_px(0);
+    screen.move_to(first);
+    assert_eq!(screen.current_name(), "Notes");
+    screen.frame(vec![key_press(Key::Enter)]);
+    let action = screen.frame(vec![key_release(Key::Enter), Event::PointerMoved(second)]);
+    assert_eq!(action, Some(start_program("/bin/notes", &[])));
+    let fills = screen.fills_px(Role::Accent);
+    assert!(fills.len() == 1 && fills[0].contains(first), "{fills:?}");
+}
+
+#[test]
+fn given_tab_and_move_in_one_frame_when_run_then_actions_of_the_earlier_result() {
+    let mut screen = Screen::opened();
+    let second = screen.row_center_after_typing("note", 1);
+    screen.move_to(screen.row_center_px(0));
+    screen.frame(vec![key_press(Key::Tab), Event::PointerMoved(second)]);
+    assert_eq!(screen.current_name(), "Notes");
+    assert_eq!(screen.labels_of_open_menu()[0], "Open the application");
+    screen.press_and_release(Key::Escape);
+    screen.move_to(second);
+    assert_eq!(screen.current_name(), "Notes");
+}
+
+#[test]
+fn given_arrow_key_and_move_in_one_frame_when_run_then_move_selects() {
+    let mut screen = Screen::opened();
+    let third = screen.row_center_after_typing("note", 2);
+    screen.move_to(screen.row_center_px(0));
+    screen.frame(vec![key_press(Key::ArrowDown), Event::PointerMoved(third)]);
+    assert_eq!(screen.current_index(), 2);
+}
+
+#[test]
+fn given_enter_on_a_disabled_result_and_move_in_one_frame_when_run_then_move_selects() {
+    let mut screen = Screen::opened();
+    let first = screen.row_center_after_typing(">m", 0);
+    screen.move_to(first + Vec2::new(1.0, 0.0));
+    screen.press_and_release(Key::ArrowDown);
+    assert_eq!(screen.current_name(), "Merge the notes");
+    screen.frame(vec![key_press(Key::Enter)]);
+    let action = screen.frame(vec![key_release(Key::Enter), Event::PointerMoved(first)]);
+    assert_eq!(action, None);
+    assert_eq!(screen.current_name(), "Move the note");
+}
+
+#[test]
 fn given_esc_when_pressed_then_closes_and_next_time_is_empty() {
     let mut screen = Screen::opened();
     screen.type_text("note");
