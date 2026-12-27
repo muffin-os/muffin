@@ -313,12 +313,24 @@ impl Workspaces {
         }
     }
 
-    /// The workspace on the screen.
-    pub fn active(&self) -> &Workspace {
-        &self.active
+    pub fn display(&self) -> DisplayId {
+        self.display
     }
 
-    /// The number of the workspace on the screen.
+    pub fn set_geometry(&mut self, geometry: Geometry) {
+        self.geometry = geometry;
+        for workspace in self.workspaces_with_windows.values_mut() {
+            workspace.layout.set_geometry(geometry);
+        }
+    }
+
+    pub fn set_tiling(&mut self, tiling: TilingLayout) {
+        self.tiling = tiling;
+        for workspace in self.workspaces_with_windows.values_mut() {
+            workspace.layout.set_tiling(tiling);
+        }
+    }
+
     pub fn active_number(&self) -> WorkspaceNumber {
         self.active_number
     }

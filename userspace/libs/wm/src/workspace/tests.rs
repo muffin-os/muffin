@@ -4,11 +4,6 @@ use crate::layout::Spacing;
 
 const DISPLAY: DisplayId = DisplayId(7);
 
-const A: WindowId = WindowId(1);
-const B: WindowId = WindowId(2);
-const C: WindowId = WindowId(3);
-const D: WindowId = WindowId(4);
-
 fn number(number: u8) -> WorkspaceNumber {
     WorkspaceNumber::new(number).unwrap()
 }
@@ -41,9 +36,17 @@ fn full_screen_window(workspaces: &Workspaces) -> Option<WindowId> {
     workspaces.focus()?.full_screen_window()
 }
 
-/// The areas of the visible windows.
-fn bounds(workspaces: &Workspaces) -> Vec<Rect> {
-    let tiles = workspaces.active().layout().tiles().into_iter();
+fn visible_tiles(workspaces: &Workspaces) -> Vec<Tile> {
+    let screen_bounds = rect(0, 0, 1280, 800);
+    let placed = workspaces.placed_windows(screen_bounds).into_iter();
+    placed
+        .filter(|window| window.is_visible)
+        .map(|window| window.tile)
+        .collect()
+}
+
+fn visible_bounds(workspaces: &Workspaces) -> Vec<Rect> {
+    let tiles = visible_tiles(workspaces).into_iter();
     tiles.map(|tile| tile.bounds).collect()
 }
 
@@ -519,33 +522,32 @@ fn full_screen_needs_the_focus_of_the_workspace() {
 }
 
 #[test]
-fn new_geometry_and_new_kind_change_each_workspace() {
+fn new_geometry_and_new_tiling_change_each_workspace() {
     let geometry = Geometry {
         work_area: rect(0, 0, 1000, 500),
-        gap: 10,
-        border: 1,
+        spacing: Spacing { gap: 10, border: 1 },
     };
-    let mut workspaces = with_windows(&[A, B, C]);
+    let mut workspaces = with_windows_of_user(&[A, B, C]);
     workspaces.go_to(number(2));
     open_by_user(&mut workspaces, D);
 
     workspaces.set_geometry(geometry);
-    workspaces.set_layout_kind(LayoutKind::LargeAndColumn);
+    workspaces.set_tiling(TilingLayout::Column);
 
-    assert_eq!(bounds(&workspaces), [rect(10, 10, 980, 480)]);
+    assert_eq!(visible_bounds(&workspaces), [rect(10, 10, 980, 480)]);
     workspaces.go_to(number(1));
     let expected = [
         rect(10, 10, 582, 480),
         rect(602, 10, 388, 235),
         rect(602, 255, 388, 235),
     ];
-    assert_eq!(bounds(&workspaces), expected);
+    assert_eq!(visible_bounds(&workspaces), expected);
 
     workspaces.go_to(number(3));
     for window in [5, 6, 7].map(WindowId) {
         open_by_user(&mut workspaces, window);
     }
-    assert_eq!(bounds(&workspaces), expected, "workspace 3 is new");
+    assert_eq!(visible_bounds(&workspaces), expected, "workspace 3 is new");
 }
 
 #[test]
