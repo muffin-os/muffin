@@ -3,7 +3,7 @@ use std::mem;
 
 use compositor_cursor::pointer::{Pointer, PointerChange};
 use compositor_protocol::seat::{
-    FocusEvent, KeyEvent, PointerButtonEvent, PointerLeaveEvent, PointerMotionEvent,
+    FocusEvent, KeyChange, KeyEvent, PointerButtonEvent, PointerLeaveEvent, PointerMotionEvent,
     PointerWheelEvent, SeatEvent,
 };
 use libinput::{
@@ -511,7 +511,7 @@ impl<Id: Copy + Eq> Seat<Id> {
         let modifiers = self.keyboard.modifiers();
         let key = KeyEvent {
             code,
-            state,
+            change: state.into(),
             unshifted: self.unshifted(code),
             text: typed
                 .filter(|c| !c.is_control() && !modifiers.is_ctrl_down && !modifiers.is_alt_down),
@@ -555,10 +555,8 @@ impl<Id: Copy + Eq> Seat<Id> {
         });
     }
 
-    /// Sends the release of each key that the surface with the keyboard thinks is
-    /// down.
-    fn release_held_keys(&mut self, events: &mut Vec<(Id, SeatEvent)>) {
-        let Some(surface) = self.keyboard_focus else {
+    fn cancel_pressed_keys(&mut self, events: &mut Vec<(Id, SeatEvent)>) {
+        let (Some(focus), Some(serial)) = (&mut self.keyboard_focus, self.last_serial) else {
             return;
         };
         let surface = focus.surface;
@@ -947,7 +945,7 @@ mod tests {
         })
     }
 
-    fn released(code: KeyCode) -> SeatEvent {
+    fn canceled(code: KeyCode) -> SeatEvent {
         SeatEvent::Key(KeyEvent {
             code,
             change: KeyChange::Canceled,
@@ -1106,8 +1104,8 @@ mod tests {
         assert_eq!(
             desk.key(KeyCode::RIGHT_SUPER, KeyState::Pressed),
             [
-                ("lower", released(KEY_A)),
-                ("lower", released(KeyCode::LEFT_SHIFT)),
+                ("lower", canceled(KEY_A)),
+                ("lower", canceled(KeyCode::LEFT_SHIFT)),
             ]
         );
         assert_eq!(desk.key(KEY_A, KeyState::Released), []);
@@ -1121,7 +1119,7 @@ mod tests {
         assert_eq!(
             desk.press()[..3],
             [
-                ("lower", released(KEY_A)),
+                ("lower", canceled(KEY_A)),
                 ("lower", focus(false)),
                 ("upper", focus(true)),
             ]
@@ -1138,7 +1136,7 @@ mod tests {
         assert_eq!(
             desk.open(LAUNCHER),
             [
-                ("lower", released(KEY_B)),
+                ("lower", canceled(KEY_B)),
                 ("lower", focus(false)),
                 ("launcher", focus(true)),
             ]

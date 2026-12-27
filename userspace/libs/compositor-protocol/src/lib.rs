@@ -231,11 +231,11 @@ pub fn read_message<T: DeserializeOwned>(reader: &mut impl Read) -> io::Result<O
 mod tests {
     use std::io::Cursor;
 
-    use libinput::{KeyCode, KeyState, Modifiers};
+    use libinput::{KeyCode, Modifiers};
 
     use super::*;
     use crate::layer::{HiddenEvent, ShowRequest, ShowResponse};
-    use crate::seat::{FocusEvent, GetClipboardResponse, KeyEvent, MAX_CLIPBOARD_BYTES};
+    use crate::seat::{FocusEvent, GetClipboardResponse, KeyChange, KeyEvent, MAX_CLIPBOARD_BYTES};
     use crate::window::{
         DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest,
         NewWindowResponse,
@@ -391,9 +391,8 @@ mod tests {
     fn given_key_event_when_written_and_read_then_equal() {
         let message = ServerMessage::Event(Event::Seat(SeatEvent::Key(KeyEvent {
             code: KeyCode(30),
-            state: KeyState::Repeated,
-            unshifted: Some('a'),
-            text: Some('A'),
+            change: KeyChange::Repeated { typed: Some('A') },
+            unmodified_character: Some('a'),
             modifiers: Modifiers {
                 is_shift_down: true,
                 ..Modifiers::default()

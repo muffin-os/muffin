@@ -1,12 +1,13 @@
 use std::fmt;
 
 use compositor_protocol::seat::{
-    FocusEvent, KeyEvent, PointerButtonEvent, PointerMotionEvent, PointerWheelEvent, SeatEvent,
+    FocusEvent, KeyChange, KeyEvent, PointerButtonEvent, PointerMotionEvent, PointerWheelEvent,
+    SeatEvent,
 };
 use egui::{
     Event as EguiEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase, Vec2,
 };
-use libinput::{ButtonState, KeyCode, KeyState, MouseButton};
+use libinput::{ButtonState, KeyCode, MouseButton};
 
 /// `WindowRect` is the position of the window on the screen, in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,18 +116,37 @@ impl InputMapper {
         }
     }
 
+    #[cfg(any(target_os = "muffin", test))]
+    pub(crate) fn cancel_key(&mut self, event: KeyEvent, out: &mut Vec<EguiEvent>) {
+        // A control can start its command at the release of a key, so a canceled key must give
+        // no release. Only a loss of the window focus makes egui forget its keys without a
+        // release.
+        const FORGET_KEYS: [EguiEvent; 2] = [
+            EguiEvent::WindowFocused(false),
+            EguiEvent::WindowFocused(true),
+        ];
+        let did_egui_get_press = logical_key(&event).is_some();
+        if !did_egui_get_press {
+            self.map_key(event, out);
+        } else if !out.ends_with(&FORGET_KEYS) {
+            self.modifiers = Modifiers::NONE;
+            out.extend(FORGET_KEYS);
+        }
+    }
+
     fn map_key(&mut self, event: KeyEvent, out: &mut Vec<EguiEvent>) {
         let KeyEvent {
             code,
-            state,
-            unshifted,
-            text,
+            change,
+            unmodified_character: _,
             modifiers,
         } = event;
         self.change_modifiers(modifiers, out);
-        let is_down = state != KeyState::Released;
-        let physical_key = key_at(code);
-        if let Some(key) = unshifted.and_then(key_of).or(physical_key) {
+        let is_down = matches!(
+            change,
+            KeyChange::Pressed { .. } | KeyChange::Repeated { .. }
+        );
+        if let Some(key) = logical_key(&event) {
             if is_down && self.modifiers.command {
                 // egui does not turn Ctrl+C, Ctrl+X and Ctrl+V into these
                 // events. It expects them from the platform.
@@ -139,9 +159,9 @@ impl InputMapper {
             }
             out.push(EguiEvent::Key {
                 key,
-                physical_key,
+                physical_key: physical_key(code),
                 pressed: is_down,
-                repeat: state == KeyState::Repeated,
+                repeat: matches!(change, KeyChange::Repeated { .. }),
                 modifiers: self.modifiers,
             });
         }
@@ -207,13 +227,14 @@ fn pointer_button(button: MouseButton) -> egui::PointerButton {
     }
 }
 
-/// `egui_key` returns the key that egui must see. The character of the key has priority
-/// over its position.
-fn egui_key(event: &KeyEvent) -> Option<Key> {
-    event
-        .unmodified_character
-        .and_then(key_of)
-        .or_else(|| key_at(event.code))
+fn egui_modifiers(modifiers: libinput::Modifiers) -> Modifiers {
+    Modifiers {
+        alt: modifiers.is_alt_down,
+        ctrl: modifiers.is_ctrl_down,
+        shift: modifiers.is_shift_down,
+        mac_cmd: false,
+        command: modifiers.is_ctrl_down,
+    }
 }
 
 fn logical_key(event: &KeyEvent) -> Option<Key> {
@@ -337,7 +358,7 @@ fn physical_key(code: KeyCode) -> Option<Key> {
 
 #[cfg(test)]
 mod tests {
-    use libinput::{Event, Keyboard};
+    use libinput::{Event, KeyState, Keyboard};
 
     use super::*;
 
@@ -370,7 +391,9 @@ mod tests {
         out
     }
 
-    fn key(code: KeyCode, state: KeyState) -> KeyEvent {
+    const PRESSED: KeyChange = KeyChange::Pressed { typed: None };
+
+    fn key(code: KeyCode, change: KeyChange) -> KeyEvent {
         let press = Event::Key {
             code,
             state: KeyState::Pressed,
@@ -384,10 +407,7 @@ mod tests {
     }
 
     fn typed(code: KeyCode, text: char) -> SeatEvent {
-        SeatEvent::Key(KeyEvent {
-            text: Some(text),
-            ..key(code, KeyState::Pressed)
-        })
+        SeatEvent::Key(key(code, KeyChange::Pressed { typed: Some(text) }))
     }
 
     fn press_with_ctrl(code: KeyCode) -> SeatEvent {
@@ -493,7 +513,7 @@ mod tests {
         assert_eq!(
             map(
                 &mut mapper,
-                SeatEvent::Key(key(KeyCode::ENTER, KeyState::Repeated))
+                SeatEvent::Key(key(KeyCode::ENTER, KeyChange::Repeated { typed: None }))
             ),
             [EguiEvent::Key {
                 key: Key::Enter,
@@ -508,13 +528,6 @@ mod tests {
     #[test]
     fn ctrl_gives_clipboard_events() {
         let mut mapper = InputMapper::new();
-        let with_ctrl = |code| {
-            SeatEvent::Key(KeyEvent {
-                modifiers: CTRL,
-                ..key(code, KeyState::Pressed)
-            })
-        };
-        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         assert_eq!(
             map(&mut mapper, press_with_ctrl(KeyCode::RIGHT_CTRL)),
             [EguiEvent::ModifiersChanged(EGUI_CTRL)]
@@ -538,7 +551,7 @@ mod tests {
         let press = SeatEvent::Key(KeyEvent {
             unmodified_character: Some('c'),
             modifiers: CTRL,
-            ..key(key_i, KeyState::Pressed)
+            ..key(us_i_and_dvorak_c, PRESSED)
         });
         assert_eq!(
             map(&mut InputMapper::new(), press),
@@ -560,17 +573,46 @@ mod tests {
     fn each_character_of_a_us_keyboard_gives_the_key_at_its_position() {
         for code in (0..=57).map(KeyCode) {
             if let Some(unshifted) = key(code, PRESSED).unmodified_character {
-                let key = key_with_character(unshifted);
-                assert_eq!(key, physical_key(code), "{unshifted:?}");
+                assert_eq!(key_of(unshifted), key_at(code), "{unshifted:?}");
             }
         }
+    }
+
+    #[test]
+    fn egui_forgets_a_canceled_key_and_sees_no_release() {
+        let mut mapper = InputMapper::new();
+        let mut events = map(&mut mapper, SeatEvent::Key(key(KeyCode::SPACE, PRESSED)));
+        for code in [KeyCode::LEFT_SHIFT, KeyCode::SPACE, KeyCode::RIGHT] {
+            mapper.cancel_key(key(code, KeyChange::Canceled), &mut events);
+        }
+        assert_eq!(
+            events,
+            [
+                egui_press(Key::Space, Modifiers::NONE),
+                EguiEvent::WindowFocused(false),
+                EguiEvent::WindowFocused(true),
+            ]
+        );
+
+        let ctx = egui::Context::default();
+        while !events.is_empty() {
+            let input = egui::RawInput {
+                events: events.drain(..frame_end(&events)).collect(),
+                ..egui::RawInput::default()
+            };
+            ctx.run_ui(input, |ui| {
+                assert!(!ui.input(|input| input.key_released(Key::Space)));
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(!ctx.input(|input| input.key_down(Key::Space)));
     }
 
     #[test]
     fn modifiers_change_again_after_the_window_lost_the_focus() {
         let mut mapper = InputMapper::new();
         let shift_down = SeatEvent::Key(KeyEvent {
-            modifiers: SHIFT,
+            modifiers: shift,
             ..key(KeyCode::LEFT_SHIFT, PRESSED)
         });
         let changed = [EguiEvent::ModifiersChanged(Modifiers::SHIFT)];
@@ -695,9 +737,9 @@ mod tests {
         let frames = frames_of([
             motion(1, 0),
             button(ButtonState::Pressed),
-            shift(KeyState::Pressed, true),
+            shift(KeyChange::Pressed, true),
             motion(2, 0),
-            shift(KeyState::Released, false),
+            shift(KeyChange::Released, false),
             motion(3, 0),
             button(ButtonState::Released),
             motion(4, 0),
@@ -812,14 +854,8 @@ mod tests {
 
     #[test]
     fn a_paste_is_in_a_later_frame_than_the_copy_and_than_enter() {
-        let with_ctrl = |code| {
-            SeatEvent::Key(KeyEvent {
-                modifiers: CTRL,
-                ..key(code, KeyState::Pressed)
-            })
-        };
         let enter = SeatEvent::Key(key(KeyCode::ENTER, PRESSED));
-        let frames = frames_of([press_with_ctrl(KEY_C), enter, press_with_ctrl(KEY_V)]);
+        let frames = frames([with_ctrl(KEY_C), enter, with_ctrl(KEY_V)]);
         let frame_of = |event| {
             frames
                 .iter()
@@ -838,9 +874,10 @@ mod tests {
         let mut value = 50;
         let mut has_window_focus = false;
         let right = SeatEvent::Key(key(KeyCode::RIGHT, PRESSED));
-        let frame_that_focuses_the_slider = frames_of([focus(true)]);
-        let frames = frames_of([right, focus(false)]);
-        for events in frame_that_focuses_the_slider.into_iter().chain(frames) {
+        // The slider asks for the egui focus in the first frame and has it in the
+        // next frames.
+        let first_frame = frames([focus(true)]);
+        for events in first_frame.into_iter().chain(frames([right, focus(false)])) {
             for event in &events {
                 if let EguiEvent::WindowFocused(has_focus) = event {
                     has_window_focus = *has_focus;

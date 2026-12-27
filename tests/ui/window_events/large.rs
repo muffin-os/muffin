@@ -4,7 +4,7 @@
 
 use std::io;
 
-use compositor_protocol::seat::{KeyEvent, SeatEvent};
+use compositor_protocol::seat::{KeyChange, KeyEvent, SeatEvent};
 use compositor_protocol::window::{
     DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewBufferRequest,
     NewBufferResponse, OpenWindowRequest, OpenWindowResponse, PingEvent, PongRequest, PongResponse,
@@ -14,7 +14,6 @@ use compositor_protocol::{Connection, Event, Request};
 use gfx::api::{CommandRecorder, GfxFence, GfxQueue};
 use gfx::backend::virtio::{VirtioBackend, VirtioDevice, VirtioQueue, VirtioTexture};
 use gfx::error::GfxError;
-use libinput::KeyState;
 use muffin_theme::{Base, Focus, Rgb, Role, Theme};
 
 /// Each side is longer than each side of the screen of the test.
@@ -93,7 +92,7 @@ impl Client {
         loop {
             match self.connection.next_event()? {
                 Event::Seat(SeatEvent::Key(KeyEvent {
-                    state: KeyState::Pressed,
+                    change: KeyChange::Pressed { .. },
                     ..
                 })) => return Ok(()),
                 Event::Window(WindowEvent::Ping(PingEvent { serial })) => {

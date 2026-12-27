@@ -135,11 +135,35 @@ pub struct FocusEvent {
     pub has_focus: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyChange {
+    Pressed,
+    /// The key stays down, and the keyboard repeats the press.
+    Repeated,
+    Released,
+    /// The user still holds the key, but the surface must forget it. A control that starts its
+    /// command at the release must not start it.
+    Canceled,
+}
+
+impl KeyChange {
+    /// Returns `None` for a release and a cancel, for a key without a character, for a control
+    /// character such as Enter, and while `Ctrl` or `Alt` is down.
+    #[must_use]
+    pub fn typed(self) -> Option<char> {
+        match self {
+            Self::Pressed { typed } | Self::Repeated { typed } => typed,
+            Self::Released | Self::Canceled => None,
+        }
+    }
+}
+
 /// A key changes while the window has the focus.
 ///
 /// The client gets one release for each press. When the window loses the focus
 /// or the user presses Super, the compositor sends the release of each key that
-/// is down at that time. The `modifiers` of such a release have no modifier key.
+/// is down at that time. Such a release is [`KeyChange::Canceled`], and its
+/// `modifiers` have no modifier key.
 /// The client gets no event for a key that the user presses together with
 /// Super.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

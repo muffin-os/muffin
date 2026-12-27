@@ -1,7 +1,7 @@
 use std::io;
 use std::time::Duration;
 
-use compositor_protocol::seat::{FocusEvent, SeatEvent};
+use compositor_protocol::seat::{FocusEvent, KeyChange, SeatEvent};
 use egui::viewport::ViewportIdPair;
 use egui::{Pos2, RawInput, Rect, ViewportInfo};
 
@@ -30,14 +30,21 @@ impl ViewportInput {
             self.last_input = Some(serial);
         }
         match event {
-            SeatEvent::Focus(FocusEvent { has_focus }) => {
-                self.has_keyboard = has_focus;
-                if has_focus || !has_menu {
-                    self.set_pending_focus(has_focus);
+            SeatEvent::Focus(FocusEvent { has_focus: true }) => self.set_focus(Focus::WithKeyboard),
+            SeatEvent::Focus(FocusEvent { has_focus: false }) => {
+                if has_open_menu && self.focus_after_pending != Focus::Unfocused {
+                    self.set_focus(Focus::KeptBelowMenu);
+                } else {
+                    self.set_focus(Focus::Unfocused);
                 }
             }
-        } else {
-            self.mapper.map(event, &mut self.pending);
+            // The user can still hold the key that opened a menu. A canceled key takes the focus
+            // from the surface for a moment, which can close the menu. Thus the surface gets a
+            // normal release of that key.
+            SeatEvent::Key(key) if key.change == KeyChange::Canceled && !has_open_menu => {
+                self.pending.cancel_key(key);
+            }
+            event => self.mapper.map(event, &mut self.pending),
         }
     }
 
