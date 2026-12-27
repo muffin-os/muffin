@@ -20,6 +20,7 @@ rust_binary(
         kernel_crate_label("virtual_memory"),
         crate_label("spin"),
         crate_label("tracing"),
+        crate_label("virtio-drivers"),
         crate_label("x86_64"),
     ],
 )

@@ -192,6 +192,15 @@ ext2_image(
 )
 
 ext2_image(
+    name = "virtio_share_disk",
+    contents = {"virtio-share": "1\n"},
+    files = {
+        "bin/init": "//tests/bins:test_init",
+        "bin/tests/exit-code": "//tests/bins:exit_code",
+    },
+)
+
+ext2_image(
     name = "cow_clone_disk",
     contents = {"cow-clone": "1\n"},
     files = {
@@ -566,5 +575,6 @@ ext2_image(
         "unmap_race",
         "unwind",
         "vfs_mkdir",
+        "virtio_share",
     ]
 ]

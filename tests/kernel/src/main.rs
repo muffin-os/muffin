@@ -8,11 +8,12 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::c_void;
-use core::ptr;
+use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use kernel::cmdline::cmdline;
 use kernel::driver::block::BlockDevices;
+use kernel::driver::virtio::HalImpl;
 use kernel::file::ext2::VirtualExt2Fs;
 use kernel::file::vfs;
 use kernel::limine::BASE_REVISION;
@@ -37,9 +38,10 @@ use kernel_vfs::path::{AbsolutePath, ROOT};
 use kernel_virtual_memory::Segment;
 use spin::Mutex;
 use tracing::info;
-use x86_64::VirtAddr;
+use virtio_drivers::{BufferDirection, Hal};
 use x86_64::registers::control::{Cr8, PriorityClass};
-use x86_64::structures::paging::{Page, PageSize, PageTableFlags, Size4KiB};
+use x86_64::structures::paging::{Page, PageSize, PageTableFlags, PhysFrame, Size4KiB};
+use x86_64::{PhysAddr, VirtAddr};
 
 const COW_PAGE_COUNT: usize = 3;
 const PAGE_SIZE: usize = Size4KiB::SIZE as usize;
@@ -59,6 +61,8 @@ static COW_CLONE_WROTE: AtomicBool = AtomicBool::new(false);
 static COW_READER_DONE: AtomicBool = AtomicBool::new(false);
 static COW_CLONE_DONE: AtomicBool = AtomicBool::new(false);
 static COW_PROBE_DONE: AtomicBool = AtomicBool::new(false);
+
+static VIRTIO_SHARE_DONE: AtomicBool = AtomicBool::new(false);
 
 const ADOPTION_NAMES: [&str; 3] = ["adoption-ancestor", "adoption-parent", "adoption-child"];
 static ADOPTION_PROCESSES: Mutex<Vec<Arc<Process>>> = Mutex::new(Vec::new());
@@ -196,6 +200,20 @@ unsafe extern "C" fn main() -> ! {
         spawn_task(&clone, cow_clone_task, ptr::null_mut());
         spawn_task(&clone, cow_clone_reader, ptr::null_mut());
         wait_for(&COW_PROBE_DONE);
+    }
+
+    // The virtio drivers share buffers during system calls, so the probe runs
+    // in a process that has an address space of its own.
+    if AbsolutePath::try_new("/virtio-share")
+        .is_ok_and(|marker| vfs().write().open(marker, CreateMode::Never).is_ok())
+    {
+        let process = Process::create_new(
+            Process::root(),
+            "virtio-share".into(),
+            None::<&AbsolutePath>,
+        );
+        spawn_task(&process, probe_virtio_share, ptr::null_mut());
+        wait_for(&VIRTIO_SHARE_DONE);
     }
 
     let attach_exec_sibling = AbsolutePath::try_new("/exec-sibling")
@@ -509,6 +527,161 @@ extern "C" fn cow_clone_reader(_: *mut c_void) {
         );
     }
     COW_READER_DONE.store(true, Ordering::Release);
+}
+
+extern "C" fn probe_virtio_share(_: *mut c_void) {
+    use BufferDirection::{Both, DeviceToDriver, DriverToDevice};
+
+    // We leave frame 2 of the allocation out of the window, so a device that
+    // continues past the end of frame 1 reads and writes a frame that no other
+    // code uses.
+    let first_frame = PhysicalMemory::allocate_frames::<Size4KiB>(4)
+        .expect("should have four frames")
+        .leak()
+        .start;
+    let window = MappedBytes::map_frames(&[first_frame, first_frame + 1, first_frame + 3]);
+    let frame_gap_offset = 2 * PAGE_SIZE;
+    let across_frame_gap = window.slice(frame_gap_offset - 20, 48);
+    let full_page_across_frame_gap = window.slice(frame_gap_offset - 1, PAGE_SIZE);
+
+    for (name, buffer) in [
+        ("inside-page", window.slice(100, 48)),
+        ("last-byte-of-page", window.slice(frame_gap_offset - 1, 1)),
+        ("end-of-page", window.slice(frame_gap_offset - 48, 48)),
+        ("contiguous-frames", window.slice(PAGE_SIZE - 20, 48)),
+        ("two-full-pages", window.slice(0, 2 * PAGE_SIZE)),
+        ("non-contiguous-frames", across_frame_gap),
+        (
+            "non-contiguous-two-bytes",
+            window.slice(frame_gap_offset - 1, 2),
+        ),
+        ("non-contiguous-full-page", full_page_across_frame_gap),
+    ] {
+        probe_shared_buffer(name, buffer, Both);
+    }
+    for (name, direction) in [
+        ("non-contiguous-to-device", DriverToDevice),
+        ("non-contiguous-to-driver", DeviceToDriver),
+    ] {
+        probe_shared_buffer(name, across_frame_gap, direction);
+    }
+
+    // The bounce buffers of one direction are together larger than the heap,
+    // so an allocation fails if `unshare` does not release them.
+    for direction in [DriverToDevice, DeviceToDriver, Both] {
+        for _ in 0..=Heap::size() / PAGE_SIZE {
+            // Safety: a `MappedBytes` is not empty and stays mapped, and only
+            // this task has `full_page_across_frame_gap`. `unshare` gets the
+            // address that `share` returned for it.
+            unsafe {
+                let paddr = HalImpl::share(full_page_across_frame_gap.0, direction);
+                HalImpl::unshare(paddr, full_page_across_frame_gap.0, direction);
+            }
+        }
+    }
+    kernel::serial_println!("test-kernel: virtio share released each bounce buffer");
+    VIRTIO_SHARE_DONE.store(true, Ordering::Release);
+}
+
+fn probe_shared_buffer(name: &str, buffer: MappedBytes, direction: BufferDirection) {
+    let len = buffer.0.len();
+    let driver_pattern: Vec<u8> = (1..=0x7f).cycle().take(len).collect();
+    let device_pattern: Vec<u8> = driver_pattern.iter().map(|byte| byte | 0x80).collect();
+    let pattern_name = |bytes: &[u8]| {
+        if bytes == driver_pattern {
+            "driver"
+        } else if bytes == device_pattern {
+            "device"
+        } else if bytes.iter().all(|byte| *byte == 0) {
+            "zeros"
+        } else {
+            "other"
+        }
+    };
+
+    buffer.write(&driver_pattern);
+    // Safety: a `MappedBytes` is not empty and stays mapped, and only this
+    // task has `buffer`.
+    let phys_addr = PhysAddr::new(unsafe { HalImpl::share(buffer.0, direction) });
+    let in_place =
+        AddressSpace::kernel().translate(VirtAddr::from_ptr(buffer.0.as_ptr())) == Some(phys_addr);
+
+    let shared_frames: Vec<PhysFrame> = PhysFrame::range_inclusive(
+        PhysFrame::containing_address(phys_addr),
+        PhysFrame::containing_address(phys_addr + (len as u64 - 1)),
+    )
+    .collect();
+    let offset_in_frame = phys_addr.as_u64() as usize % PAGE_SIZE;
+    let device_view = MappedBytes::map_frames(&shared_frames).slice(offset_in_frame, len);
+    let device_found = pattern_name(&device_view.read());
+    device_view.write(&device_pattern);
+
+    // Safety: the conditions of `share` still hold, and `share` returned
+    // `phys_addr` for `buffer`.
+    unsafe { HalImpl::unshare(phys_addr.as_u64(), buffer.0, direction) };
+    kernel::serial_println!(
+        "test-kernel: virtio share {} in_place={} frame_count={} device_found={} driver_found={}",
+        name,
+        in_place,
+        shared_frames.len(),
+        device_found,
+        pattern_name(&buffer.read())
+    );
+}
+
+// Two mappings can have the same frame, and the compiler does not know that.
+// Thus `read` and `write` are volatile.
+#[derive(Clone, Copy)]
+struct MappedBytes(NonNull<[u8]>);
+
+impl MappedBytes {
+    fn map_frames(frames: &[PhysFrame]) -> Self {
+        assert!(!frames.is_empty());
+        let window = VirtualMemoryHigherHalf
+            .reserve(frames.len())
+            .expect("should be able to reserve a window");
+        // A mapper asserts that its address space is active, so we map through
+        // the address space of the current process.
+        let address_space = Process::current().address_space();
+        let _kernel_half = AddressSpace::lock_kernel_half();
+        address_space
+            .map_range::<Size4KiB>(
+                &*window,
+                frames.iter().copied(),
+                PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
+            )
+            .expect("should be able to map the window");
+        let first_byte = NonNull::new(window.leak().start.as_mut_ptr())
+            .expect("a reserved window should not start at null");
+        let len = frames.len() * PAGE_SIZE;
+        Self(NonNull::slice_from_raw_parts(first_byte, len))
+    }
+
+    fn slice(self, offset: usize, len: usize) -> Self {
+        assert!(len > 0 && offset + len <= self.0.len());
+        // Safety: the assertion keeps the slice inside these bytes.
+        let first_byte = unsafe { self.0.cast::<u8>().add(offset) };
+        Self(NonNull::slice_from_raw_parts(first_byte, len))
+    }
+
+    fn read(self) -> Vec<u8> {
+        let first_byte = self.0.cast::<u8>();
+        // Safety: each index is inside these bytes, which stay mapped because
+        // `map_frames` leaks the window.
+        (0..self.0.len())
+            .map(|index| unsafe { first_byte.add(index).read_volatile() })
+            .collect()
+    }
+
+    fn write(self, bytes: &[u8]) {
+        assert_eq!(bytes.len(), self.0.len());
+        let first_byte = self.0.cast::<u8>();
+        for (index, byte) in bytes.iter().enumerate() {
+            // Safety: the assertion keeps each index inside these bytes, which
+            // stay mapped because `map_frames` leaks the window.
+            unsafe { first_byte.add(index).write_volatile(*byte) };
+        }
+    }
 }
 
 /// Parks like a task blocked in a syscall, so the execve reaper must wake it
