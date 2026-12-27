@@ -330,35 +330,35 @@ impl<'a> TextInput<'a> {
         if is_restored {
             response.mark_changed();
         }
-        keys::add_stop(ui, &response, self.own_keys);
-        let has_focus = is_enabled && keys::has_focus(&ctx, id);
-        let mut galley = lay_out(ui, self.text);
-        let selection = has_focus
-            .then(|| output.state.cursor.range(&galley))
+        if is_enabled {
+            keys::add_stop(ui, &response, self.own_keys);
+        }
+
+        let mut row = TextRow {
+            galley: row_layout.lay_out(ui, self.text),
+            left_top: output.galley_pos,
+            visible_area: output.text_clip_rect,
+        };
+        let selection = (is_enabled && keys::has_focus(&ctx, id))
+            .then(|| output.state.cursor.range(&row.galley))
             .flatten();
         let caret = selection.map(|range| range.primary);
-        edit.end_pass(
-            &ctx,
-            self.text,
-            has_focus,
-            caret.map(|caret| caret.index.0),
-            response.changed(),
-        );
-
-        if let Some(range) = selection {
-            paint_text_selection(&mut galley, ui.visuals(), &range, None);
+        let caret_index = caret.map(|caret| caret.index);
+        state.end_pass(&ctx, self.text, caret_index, response.changed());
+        if let Some(caret) = caret {
+            // `TextEdit` scrolls a long text before it moves the caret to the
+            // pointer. We show the new caret in this frame, and `TextEdit` scrolls
+            // to it in the next frame.
+            row.scroll_to(caret);
         }
-        // Some letters paint a little outside their place in the row, so we let
-        // them paint 1 point outside the text area.
-        ui.painter_at(output.text_clip_rect.expand(1.0)).galley(
-            output.galley_pos,
-            Arc::clone(&galley),
-            style::color(&ctx, text_role),
-        );
-        let painter = ui.painter();
-        self.paint_inside(painter, &inside, is_enabled);
-        if let Some((square, button)) = &eye {
-            show_eye(ui, *square, button, edit.shows_password);
+        if let Some(selection) = selection {
+            row.paint_selection(ui, selection);
+        }
+        row.paint(ui);
+
+        self.paint_placeholder_and_icons(ui.painter(), &inside, is_enabled);
+        if let Some(eye) = &eye {
+            eye.show(ui, state.is_password_visible);
         }
         if !is_enabled {
             dashed::outline(ui.painter(), box_rect);
@@ -368,12 +368,9 @@ impl<'a> TextInput<'a> {
         if caret.is_some() && self.has_frame {
             focus_ring::outside(ui.painter(), box_rect);
         }
-        let caret = caret.map(|caret| {
-            let left = output.galley_pos.x + galley.pos_from_cursor(caret).min.x;
-            let scale = style::appearance(&ctx).scale();
-            let size = vec2(caret_stroke.width, scale.round(self.size.caret_height()));
-            let left_center = pos2(left, parts.rect.center().y);
-            scale.round_rect(Align2::LEFT_CENTER.anchor_size(left_center, size))
+        let caret_rect = caret.map(|caret| {
+            let left_center = pos2(row.caret_x(caret), box_rect.center().y);
+            caret_rect(ui, left_center, self.size)
         });
         if let Some(caret_rect) = caret_rect
             && state.animate_caret_visibility(&ctx)
@@ -631,9 +628,9 @@ enum EscAction<'a> {
 
 #[derive(Debug, Clone)]
 pub struct TextInputOutput {
-    /// The part of the box that takes the text. `changed` is true in the frame
-    /// in which the user changes the text or restores the old text. Use
-    /// `request_focus` to give the focus to the input.
+    /// The part of the box that takes the text. `Response::changed` is true after
+    /// the user changes the text or restores it with `Esc`. It can also be true
+    /// after `Ctrl`+`Z` if only the caret moves.
     pub response: Response,
     /// The box, without the label and the message.
     pub rect: Rect,
@@ -1281,20 +1278,9 @@ mod tests {
 
         fn selection_rect(&self, form: &Form) -> Option<Rect> {
             let color = form.color(Role::Selection);
-            let mut place = Rect::NOTHING;
-            for shape in &self.shapes {
-                let Shape::Text(shape) = shape else {
-                    continue;
-                };
-                for row in &shape.galley.rows {
-                    let offset = shape.pos.to_vec2() + row.pos.to_vec2();
-                    let vertices = row.visuals.mesh.vertices.iter();
-                    for vertex in vertices.filter(|vertex| vertex.color == color) {
-                        place.extend_with(vertex.pos + offset);
-                    }
-                }
-            }
-            place.is_positive().then_some(place)
+            self.rects()
+                .find(|shape| shape.fill == color)
+                .map(|shape| shape.rect)
         }
 
         fn has_icon(&self, form: &Form, square: Rect, icon: Icon, role: Role) -> bool {
@@ -1608,6 +1594,46 @@ mod tests {
             assert_eq!(middle.height(), f32::from(text_metrics.line_height));
             assert_eq!(others, [middle; 4], "{size:?}");
         }
+    }
+
+    #[test]
+    fn given_long_text_when_drag_leaves_the_box_then_caret_and_selection_stay_in_the_text_area() {
+        let mut form = Form::new(&text_wider_than_the_input(), |input| input);
+        let rect = form.run(vec![]).name_input().rect;
+        let text_area = text_area_of(rect);
+        let start = rect.left_center() + vec2(DISTANCE_INTO_THE_TEXT, 0.0);
+        form.run(vec![Event::PointerMoved(start)]);
+        form.run(vec![button_event(start, true)]);
+
+        let distances = [30.0, 40.0, 50.0];
+        let right_of_the_box = distances.map(|distance| rect.right() + distance);
+        let left_of_the_box = distances.map(|distance| rect.left() - distance);
+        for x in right_of_the_box.into_iter().chain(left_of_the_box) {
+            let frame = form.run(vec![Event::PointerMoved(pos2(x, rect.center().y))]);
+
+            let caret = frame.name_input().caret.unwrap();
+            assert!(
+                text_area.x_range().contains(caret.left()),
+                "{x}: {caret}, {text_area}"
+            );
+            let selection = frame.selection_rect(&form);
+            assert!(
+                selection.is_none_or(|selection| text_area.contains_rect(selection)),
+                "{x}: {selection:?}, {text_area}"
+            );
+        }
+    }
+
+    #[test]
+    fn given_scrolled_text_when_all_selected_then_selection_fills_the_text_area() {
+        let mut form = Form::new(&text_wider_than_the_input(), |input| input);
+        let rect = form.focus_name().name_input().rect;
+        form.run(vec![key_event(Key::End, true, Modifiers::NONE)]);
+
+        let frame = form.select_all();
+
+        let selection = frame.selection_rect(&form).unwrap();
+        assert_eq!(selection.x_range(), text_area_of(rect).x_range());
     }
 
     #[test]
