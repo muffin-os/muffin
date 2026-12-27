@@ -1,0 +1,80 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_library(
+    name = "client",
+    srcs = ["client.rs"],
+    crate_name = "layer_client",
+    edition = "2024",
+    target_compatible_with = ["@platforms//os:none"],
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+[
+    rust_binary(
+        name = name,
+        srcs = [name + ".rs"],
+        edition = "2024",
+        platform = "//platforms:x86_64-unknown-muffin",
+        deps = [
+            ":client",
+            "//tests/support/guest",
+            "//userspace/libs/egui_muffin",
+            "//userspace/libs/theme",
+        ],
+    )
+    for name in [
+        "bar",
+        "launcher",
+        "notification",
+        "sheet",
+        "window",
+    ]
+]
+
+rust_library(
+    name = "steps",
+    testonly = True,
+    srcs = ["steps.rs"],
+    crate_name = "layer_steps",
+    edition = "2024",
+    deps = [
+        "//tests/support",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+[
+    ui_test(
+        name = name,
+        files = {
+            "bin/layers-" + client: ":" + client
+            for client in clients + ["window"]
+        },
+        services = ["layers-" + client for client in clients + ["window"]],
+        deps = [
+            ":steps",
+            "//tests/support/look",
+            "//userspace/libs/settings",
+            "//userspace/libs/theme",
+        ],
+    )
+    for name, clients in {
+        "fade": ["notification"],
+        "overlay_hidden": ["launcher"],
+        "overlay_keyboard": ["launcher"],
+        "overlays": [
+            "bar",
+            "launcher",
+            "sheet",
+        ],
+        "work_area": ["bar"],
+    }.items()
+]
