@@ -7,7 +7,9 @@
 //! the focus of their surfaces. The pointer events go to the top window below the
 //! cursor that is not a tooltip. While a button is down, they stay with the window that
 //! got the first press. A press outside the menus closes them, and a press outside the
-//! launcher hides it. No window gets such a press or its release.
+//! launcher hides it. A press of the left button on a gap between two windows, or on a
+//! border next to the gap, starts a drag of the gap. No window gets such a press or its
+//! release.
 //!
 //! The compositor uses some presses itself, for example to close a menu, to hide the launcher, or
 //! to move a window at its title bar. No surface gets such a press or its release.

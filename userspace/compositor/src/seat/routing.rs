@@ -69,10 +69,9 @@ pub trait WindowManagement<Id> {
     /// and no surface has the pointer until the release.
     fn press_frame(&mut self, window: Id, part: FramePart, position: (u32, u32));
 
-    /// The user pressed the left button at `position` while no surface has the press of a
-    /// different button. The result is `true` when a drag starts. Then no surface gets the
-    /// press, and no surface has the pointer until the release.
-    fn start_drag(&mut self, position: (u32, u32)) -> bool;
+    /// Takes a press of the left button. When the result is `true`, no surface has the pointer
+    /// until the release.
+    fn try_start_drag(&mut self, position: (u32, u32)) -> bool;
 
     /// The user released the left button. This ends a drag and a press on a frame.
     fn release_left_button(&mut self);
@@ -243,7 +242,12 @@ impl<Id: Copy + Eq> Seat<Id> {
                     Some(PointerChange::Button {
                         button,
                         state: ButtonState::Released,
-                    }) => self.release_button(button, surfaces, &mut events),
+                    }) => {
+                        if button == MouseButton::Left {
+                            windows.end_drag();
+                        }
+                        self.release_button(button, surfaces, &mut events);
+                    }
                     None => {}
                 }
             }
@@ -395,42 +399,22 @@ impl<Id: Copy + Eq> Seat<Id> {
             }
             return dismissed;
         }
-        if button == MouseButton::Left
-            && self.held_buttons.is_empty()
-            && windows.start_drag(self.pointer.position())
-        {
-            events.push((left, SeatEvent::PointerLeave(PointerLeaveEvent {})));
-        }
-        self.pointer_focus = after;
-        if let Some(PointerFocus { surface, motion }) = after {
-            events.push((surface, SeatEvent::PointerMotion(motion)));
-        }
-    }
-
-    fn leave_pointer_focus(&mut self, events: &mut Vec<(Id, SeatEvent)>) {
-        self.send_to_pointer_focus(SeatEvent::PointerLeave(PointerLeaveEvent {}), events);
-        self.pointer_focus = None;
-        self.held_buttons.clear();
-    }
-
-    /// Returns the surfaces that this press closes or hides. No surface gets such a press
-    /// or its release. The pointer stays with the surface that has the press of an
-    /// earlier button. Without an earlier button, no surface gets the pointer until
-    /// the release.
-    fn press_button(
-        &mut self,
-        button: MouseButton,
-        surfaces: &impl Surfaces<Id = Id>,
-        windows: &mut impl WindowManagement<Id>,
-        events: &mut Vec<(Id, SeatEvent)>,
-    ) -> Vec<Id> {
-        let pressed = self.pointer_surface();
-        let dismissed = surfaces.dismissed_by_press(pressed);
-        if !dismissed.is_empty() {
-            if self.held_buttons.is_empty() {
-                self.leave_pointer_focus(events);
+        let target = match self.pointer_surface() {
+            Some(surface) => Some(PointerTarget::Surface(surface)),
+            None if was_any_button_down => None,
+            None => surfaces.at(position),
+        };
+        match target {
+            Some(PointerTarget::Surface(surface)) if surfaces.is_window(surface) => {
+                self.press_window(surface, surfaces, windows, events);
             }
-            return dismissed;
+            Some(PointerTarget::Frame { window, part }) => {
+                self.press_window(window, surfaces, windows, events);
+                if button == MouseButton::Left {
+                    windows.press_left_button_on_frame(window, part, position);
+                }
+            }
+            Some(PointerTarget::Surface(_)) | None => {}
         }
         // The window gets the keyboard before the press.
         if let Some(window) = pressed.filter(|&surface| surfaces.is_window(surface)) {
@@ -871,7 +855,7 @@ mod tests {
             self.is_dragging
         }
 
-        fn release_left_button(&mut self) {
+        fn end_drag(&mut self) {
             self.is_dragging = false;
         }
     }
@@ -1157,6 +1141,32 @@ mod tests {
         desk.press();
         assert_eq!(desk.move_to((110, 110)), []);
         assert_eq!(desk.release(), [("lower", motion(10, 10))]);
+    }
+
+    #[test]
+    fn no_surface_has_the_pointer_during_a_drag_of_the_window_management() {
+        let mut desk = Desk::with_two_windows();
+        desk.move_to((150, 150));
+        desk.windows.gap_position = Some((150, 150));
+        assert_eq!(desk.press(), [("lower", LEAVE)]);
+        assert!(desk.windows.is_dragging);
+        assert_eq!(desk.move_to((350, 350)), []);
+        assert_eq!(desk.button(MouseButton::Right, ButtonState::Pressed), []);
+        assert_eq!(desk.button(MouseButton::Right, ButtonState::Released), []);
+        assert!(desk.windows.is_dragging);
+        assert_eq!(desk.release(), [("upper", motion(150, 150))]);
+        assert!(!desk.windows.is_dragging);
+        assert_eq!(desk.windows.pressed_windows, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_press_during_an_earlier_press_starts_no_drag() {
+        let mut desk = Desk::with_two_windows();
+        desk.move_to((150, 150));
+        desk.windows.gap_position = Some((150, 150));
+        desk.button(MouseButton::Right, ButtonState::Pressed);
+        assert_eq!(desk.press(), [("lower", left_button(ButtonState::Pressed))]);
+        assert!(!desk.windows.is_dragging);
     }
 
     #[test]

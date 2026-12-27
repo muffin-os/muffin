@@ -1,11 +1,12 @@
 use std::mem;
 
+use compositor_protocol::seat::CursorShape;
 use compositor_seat::{PressedKey, WindowManagement};
 use gfx::api::Rect;
-use muffin_settings::{Action, WorkspaceNumber};
-use muffin_wm::controller::{self, Controller, Effect, Screen};
+use muffin_settings::{Action, Key, NamedKey, WorkspaceNumber};
+use muffin_wm::controller::{self, Controller, Effect, NewWindow, Screen, Snapshot};
 use muffin_wm::layout::{self, LayoutError, Point, WindowId};
-use muffin_wm::workspace::{DisplayId, NewWindow, Snapshot};
+use muffin_wm::workspace::DisplayId;
 
 use crate::{Config, keys};
 
@@ -28,7 +29,6 @@ pub enum PointerPlace {
     /// The pointer is on the content of a window.
     Window,
     Frame(WindowId, FramePart),
-    /// The pointer is on a gap or on an empty workspace.
     Desktop,
     /// The pointer is not for the window management. For example, it is on the menu bar.
     Elsewhere,
@@ -87,6 +87,13 @@ pub struct WindowManager {
     config: Config,
     controller: Controller,
     screen: Screen,
+    /// This shape has priority over the shape that a client asks for.
+    cursor: Option<CursorShape>,
+    /// This is the pointer of the last [`WindowManager::track_pointer`] outside a drag. It
+    /// is `None` after a drag, because the pointer moved.
+    pointer: Option<(Point, PointerPlace)>,
+    /// The user holds the left button after the press that started the drag of a gap.
+    is_dragging: bool,
     effects: Vec<Effect>,
     has_run_action: bool,
 }
@@ -101,6 +108,8 @@ impl WindowManager {
         Self {
             controller: Controller::new(DISPLAY, screen, config.window_settings()),
             config,
+            pointer: None,
+            is_dragging: false,
             effects: Vec::new(),
             has_run_action: false,
         }
@@ -116,7 +125,6 @@ impl WindowManager {
         screen_rect(self.controller.screen().work_area)
     }
 
-    /// Returns the effects since the last call, in sequence.
     pub fn take_effects(&mut self) -> Vec<Effect> {
         mem::take(&mut self.effects)
     }
@@ -126,10 +134,9 @@ impl WindowManager {
         !self.effects.is_empty()
     }
 
-    /// Returns the shape that the cursor has in place of the shape that a client asks for.
     #[must_use]
-    pub fn cursor(&self) -> Option<CursorShape> {
-        self.cursor
+    pub fn cursor_override(&self) -> Option<CursorShape> {
+        self.controller.cursor_override().map(protocol_shape)
     }
 
     /// Returns `true` while the window management has a press of the left button, for example
@@ -180,14 +187,15 @@ impl WindowManager {
             Effect::Place(tile) if tile.window == id => Some(screen_rect(tile.bounds)),
             _ => None,
         });
-        self.effects.extend(effects);
-        place.expect("a new window gets a place")
+        self.receive_effects(effects);
+        Ok(tile.expect("the controller gives each new window a tile"))
     }
 
     pub fn close_window(&mut self, window: WindowId) -> Result<(), LayoutError> {
         let effects = self.controller.close_window(window)?;
         self.forget_press(window);
-        self.add(effects.expect("the window is open"));
+        self.receive_effects(effects);
+        Ok(())
     }
 
     /// Gives the focus to `window` and shows its workspace.
@@ -209,24 +217,78 @@ impl WindowManager {
 
     pub fn set_title(&mut self, window: WindowId, title: String) {
         let effects = self.controller.set_title(window, title);
-        self.effects.extend(effects.expect("the window is open"));
+        self.add(effects.expect("the window is open"));
     }
 
     pub fn set_work_area(&mut self, work_area: Rect) {
-        self.screen.work_area = wm_rect(work_area);
-        self.effects.extend(self.controller.set_screen(self.screen));
+        let effects = self.controller.set_screen(Screen {
+            work_area: wm_rect(work_area),
+            ..self.controller.screen()
+        });
+        self.receive_effects(effects);
     }
 
     pub fn set_config(&mut self, config: Config) {
         let effects = self.controller.set_settings(config.window_settings());
         self.config = config;
-        self.effects.extend(effects);
+        self.receive_effects(effects);
+    }
+
+    /// Takes the position of the pointer and what is below it. `has_moved` tells that this
+    /// call comes from a movement of the pointer. Each other call comes after a change of
+    /// the surfaces, a key, a button, or the wheel, and it gives the focus to no window.
+    pub fn track_pointer(&mut self, (x, y): (u32, u32), place: PointerPlace, has_moved: bool) {
+        let point = Point { x, y };
+        if self.is_dragging {
+            if has_moved {
+                let effects = self.controller.move_pointer(point);
+                self.add(effects);
+            }
+            return;
+        }
+        if self.pointer == Some((point, place)) {
+            return;
+        }
+        self.pointer = Some((point, place));
+        let effects = match place {
+            // `move_pointer` would give the focus to the window.
+            PointerPlace::Window
+                if self.config.focus_mode() == FocusMode::Pointer && !has_moved =>
+            {
+                self.controller.leave_pointer()
+            }
+            PointerPlace::Window | PointerPlace::Desktop => self.controller.move_pointer(point),
+            PointerPlace::Elsewhere => self.controller.leave_pointer(),
+        };
+        self.add(effects);
     }
 
     pub fn end_size_change(&mut self) {
-        // Outside the mode, the controller ignores the key.
-        let effects = self.controller.press_key(Key::Named(NamedKey::Esc));
-        self.effects.extend(effects.unwrap_or_default());
+        self.controller.end_size_change();
+    }
+
+    fn add(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Cursor(shape) => self.cursor_override = shape.map(protocol_shape),
+                effect => {
+                    if let Effect::Hide(window) = effect {
+                        self.forget_press(window);
+                    }
+                    self.effects.push(effect);
+                }
+            }
+        }
+        self.effects.extend(effects);
+    }
+}
+
+fn protocol_shape(shape: controller::CursorShape) -> CursorShape {
+    match shape {
+        controller::CursorShape::ResizeHorizontal => CursorShape::ResizeHorizontal,
+        controller::CursorShape::ResizeVertical => CursorShape::ResizeVertical,
+        controller::CursorShape::Move => CursorShape::Move,
+        controller::CursorShape::NotAllowed => CursorShape::NotAllowed,
     }
 }
 
@@ -237,20 +299,42 @@ impl<Id: Into<WindowId>> WindowManagement<Id> for WindowManager {
             .and_then(|action| self.controller.run_action(action));
         if let Some(effects) = effects {
             self.has_run_action = true;
-            self.effects.extend(effects);
+            self.add(effects);
         }
     }
 
     fn try_use_key(&mut self, key: PressedKey) -> bool {
         let effects = self.controller.press_key(keys::shortcut_key(key));
         let is_used = effects.is_some();
-        self.effects.extend(effects.unwrap_or_default());
+        self.receive_effects(effects.unwrap_or_default());
         is_used
     }
 
     fn press_window(&mut self, window: Id) {
         let effects = self.controller.focus_window(window.into());
-        self.effects.extend(effects.expect("the window is open"));
+        self.add(effects.expect("the window is open"));
+    }
+
+    fn start_drag(&mut self, (x, y): (u32, u32)) -> bool {
+        if !matches!(
+            self.pointer,
+            Some((_, PointerPlace::Window | PointerPlace::Desktop))
+        ) {
+            return false;
+        }
+        let effects = self.controller.press_gap(Point { x, y });
+        self.is_dragging = effects.is_some();
+        self.add(effects.unwrap_or_default());
+        self.is_dragging
+    }
+
+    fn end_drag(&mut self) {
+        if mem::take(&mut self.is_dragging) {
+            let effects = self.controller.release_pointer();
+            self.add(effects);
+            // The pointer moved during the drag.
+            self.pointer = None;
+        }
     }
 }
 
@@ -370,6 +454,19 @@ mod tests {
             }
         }
 
+        fn move_pointer(&mut self, position: (u32, u32), place: PointerPlace) {
+            self.windows.track_pointer(position, place, true);
+            self.apply_effects();
+        }
+
+        fn try_start_drag(&mut self, position: (u32, u32)) -> bool {
+            WindowManagement::<WindowId>::try_start_drag(&mut self.windows, position)
+        }
+
+        fn end_drag(&mut self) {
+            WindowManagement::<WindowId>::end_drag(&mut self.windows);
+        }
+
         fn press_with_super(&mut self, key: PressedKey) {
             WindowManagement::<WindowId>::press_with_super(&mut self.windows, key);
             self.apply_effects();
@@ -380,6 +477,80 @@ mod tests {
             self.apply_effects();
             is_used
         }
+    }
+
+    #[test]
+    fn a_press_on_the_gap_or_on_a_border_next_to_it_starts_a_drag() {
+        for (x, is_drag) in [(635, false), (636, true), (643, true), (644, false)] {
+            let mut desk = Desk::with_windows(2, Config::default());
+            let place = if (638..642).contains(&x) {
+                PointerPlace::Desktop
+            } else {
+                PointerPlace::WindowContent
+            };
+            desk.move_pointer((x, 300), place);
+            let resize = is_drag.then_some(CursorShape::ResizeHorizontal);
+            assert_eq!(desk.windows.cursor_override(), resize, "x = {x}");
+            assert_eq!(desk.try_start_drag((x, 300)), is_drag, "x = {x}");
+            assert_eq!(desk.windows.cursor_override(), resize, "x = {x}");
+        }
+    }
+
+    #[test]
+    fn a_drag_of_the_gap_changes_the_two_windows_at_each_motion() {
+        let mut desk = Desk::with_windows(2, Config::default());
+        desk.move_pointer((640, 300), PointerPlace::Desktop);
+        assert!(desk.try_start_drag((640, 300)));
+        for (x, width) in [(740, 734), (440, 434)] {
+            desk.move_pointer((x, 20), PointerPlace::WindowContent);
+            assert_eq!(desk.places[&1], rect(4, 4, width, 792));
+            assert_eq!(desk.places[&2], rect(8 + width, 4, 1268 - width, 792));
+        }
+        desk.release();
+        desk.move_pointer((900, 20), PointerPlace::WindowContent);
+        assert_eq!(desk.places[&1], rect(4, 4, 434, 792));
+        assert_eq!(desk.windows.cursor_override(), None);
+    }
+
+    #[test]
+    fn the_cursor_shows_the_axis_of_the_gap() {
+        let mut desk = Desk::with_windows(3, Config::default());
+        desk.move_pointer((900, 400), PointerPlace::Desktop);
+        assert_eq!(
+            desk.windows.cursor_override(),
+            Some(CursorShape::ResizeVertical)
+        );
+        desk.move_pointer((900, 400), PointerPlace::OtherSurface);
+        assert_eq!(desk.windows.cursor_override(), None);
+        assert!(!desk.try_start_drag((900, 400)));
+    }
+
+    #[test]
+    fn the_cursor_changes_when_a_gap_opens_below_the_pointer() {
+        let mut desk = Desk::with_windows(1, Config::default());
+        desk.move_pointer((640, 300), PointerPlace::WindowContent);
+        assert_eq!(desk.windows.cursor_override(), None);
+        desk.open(2, OpenedBy::User);
+        assert_eq!(
+            desk.windows.cursor_override(),
+            Some(CursorShape::ResizeHorizontal)
+        );
+    }
+
+    #[test]
+    fn only_a_movement_of_the_pointer_gives_the_focus_to_the_window_below_it() {
+        let config = load("focus", "window.focus: pointer\n", "");
+        let mut desk = Desk::with_windows(2, config);
+        let window = PointerPlace::WindowContent;
+        desk.windows.track_pointer((300, 300), window, false);
+        desk.apply_effects();
+        assert_eq!(desk.focused, Some(2));
+        desk.move_pointer((301, 300), window);
+        assert_eq!(desk.focused, Some(1));
+
+        let mut desk = Desk::with_windows(2, Config::default());
+        desk.move_pointer((301, 300), window);
+        assert_eq!(desk.focused, Some(2));
     }
 
     #[test]

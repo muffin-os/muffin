@@ -1,8 +1,10 @@
 use std::time::Duration;
 
 use compositor_cursor::sprite::CursorColors;
-use muffin_settings::{Choice, SETTINGS_PATH, Settings, ShortcutTable};
-use muffin_theme::{Base, Focus, Length, Rgb, Role, Theme, ThemeError};
+use muffin_settings::{Choice, Settings, ShortcutTable};
+use muffin_theme::{Focus, Length, Role, Theme};
+use muffin_ui::style::Appearance;
+use muffin_ui::theme_source::ThemeSource;
 use muffin_wm::controller::WindowSettings;
 use muffin_wm::layout::Spacing;
 
@@ -34,6 +36,11 @@ impl Config {
     #[must_use]
     pub fn shortcuts(&self) -> &ShortcutTable {
         &self.appearance.settings.shortcuts
+    }
+
+    #[must_use]
+    pub fn keyboard_layout_name(&self) -> &'static str {
+        self.appearance.settings.keyboard_layout.id()
     }
 
     #[must_use]
@@ -110,7 +117,7 @@ pub(crate) mod tests {
     use std::{env, fs};
 
     use libinput::Keyboard;
-    use muffin_settings::{FocusMode, KeyboardLayout, TilingLayout};
+    use muffin_settings::{KeyboardLayout, TilingLayout};
 
     use super::*;
 

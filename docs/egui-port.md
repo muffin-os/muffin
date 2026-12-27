@@ -85,7 +85,7 @@ The frame flow is as follows:
 | `//userspace/compositor:layers_test` | host | It checks the place of a layer surface, the work area, the longest fade, and the surface that gets an activation. It also checks that the launcher and the shortcut sheet hide each other. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
 | `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, and the hidden cursor. |
-| `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. It also checks the key of each system shortcut and the size change mode. |
+| `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. It also checks the key of each system shortcut, the size change mode, the drag of a gap, and the focus below the pointer. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
 | `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, the events that a client drops, and the longest clipboard text. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
@@ -334,16 +334,18 @@ The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 1
 
 The compositor selects a maximum of one surface for the pointer and a maximum of one surface for the keyboard. Sections 3.8 and 3.9 give the additional rules for a layer surface and for a popup. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
 
-- While no button is down, the top visible surface below the cursor has the pointer. A tooltip does not count. The surface with the pointer gets the pointer events, with the exception of a press that closes a menu or hides the launcher, and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
+- While no button is down, the top visible surface below the cursor has the pointer. A tooltip does not count. The surface with the pointer gets the pointer events, with the exception of a press that closes a menu, hides the launcher, or starts a drag of a gap, and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
 - While a button is down, the pointer stays with the surface that got the first press, also when that layer surface hides. The next rule gives the one exception. When no surface got the first press, or when that surface closes, no surface gets the pointer until the release of all buttons.
-- A press that closes a menu or hides the launcher takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
+- A press that closes a menu, hides the launcher, or starts a drag of a gap takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
 - A window that gets a press becomes the focused window. The same press also goes to the content. A press on a layer surface or on a popup does not change the focused window.
 - A key event goes only to the surface that has the keyboard. This is the focused window when no menu and no layer surface takes the keyboard. A key together with `Super` goes to no surface.
 - A press of a key together with `Super` can be a shortcut of the settings table. `WindowManager` does the actions for the windows and the workspaces. Such an action also closes the open menus, hides a visible surface with the keyboard mode `Exclusive`, and ends the activation of a layer surface, so the keyboard goes back to the windows. The shortcuts for the launcher, the shortcut sheet, the bar, and the notifications have no effect yet.
-- After `Super`+`R`, the arrow keys change the size of the focused window, and no surface gets a key. `Enter` and `Esc` end this mode. It also ends when a menu or a layer surface gets the keyboard, when the focused window changes, and when one window hides the others.
+- After `Super`+`R`, the arrow keys change the size of the focused window, and no surface gets a key. `Enter` and `Esc` end this mode. It also ends when a menu or a layer surface gets the keyboard, when the focused window changes, when one window hides the others, and when a drag of a gap starts.
 - A window that the user opens becomes the focused window. The first window of a workspace also becomes the focused window. When the focused window closes, the window that takes its space becomes the focused window.
 - A window that the user opens also ends the activation of a layer surface, and it closes a menu of a different surface. It does not hide the launcher.
-- The cursor has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
+- A press of the left button on a gap between two windows, or on the border next to the gap, starts a drag of the gap, if no surface waits for the release of a different button. The windows on the two sides of the gap get their new places at each motion. No surface has the pointer until the release of all buttons. While a menu is open or a surface with the keyboard mode `Exclusive` is visible, the gap does not react.
+- When the setting for the focus is `pointer`, a motion of the pointer above a window gives it the focus, if no button is down, no menu is open, and no surface with the keyboard mode `Exclusive` is visible. A window that moves below the pointer does not get the focus.
+- The cursor has a `resize` shape during a drag of a gap. It also has this shape above a gap between two windows and above the borders next to the gap, while a press there starts a drag. At other places, it has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
 - A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
 
 These parts are still open:
@@ -376,7 +378,7 @@ The connection of a client ends when the client drops its `Connection`, for exam
 
 These parts are still open:
 
-- The user can move a window and change its size only with the keyboard.
+- The user can move a window to a different place only with the keyboard.
 - The compositor prints the title, the commands, and the flag `no answer`, but the screen does not show them.
 
 ### 4.4 Pointer drift

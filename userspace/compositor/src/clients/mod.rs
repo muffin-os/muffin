@@ -18,7 +18,7 @@ use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
 use compositor_layers::Layers;
 use compositor_popups::Popups;
-use compositor_protocol::layer::{HiddenEvent, LayerEvent};
+use compositor_protocol::layer::{HiddenEvent, Layer, LayerEvent};
 use compositor_protocol::seat::{
     ConfigChangedEvent, CursorShape, GetClipboardRequest, GetClipboardResponse,
     MAX_CLIPBOARD_BYTES, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
@@ -145,6 +145,14 @@ impl<'a> ClientSurfaces<'a> {
             .iter()
             .find_map(|(&id, client)| owns(client).then_some(id))
     }
+
+    /// This function returns `true` also for a window that has no finished buffer.
+    fn has_window_at(&self, position: (u32, u32)) -> bool {
+        self.clients
+            .values()
+            .filter_map(Client::window)
+            .any(|window| window.surface().is_at(position))
+    }
 }
 
 impl Surfaces for ClientSurfaces<'_> {
@@ -249,11 +257,15 @@ impl Clients {
     }
 
     pub fn cursor(&self) -> Cursor {
-        let shape = self
+        let client = self
             .seat
             .pointer_surface()
-            .and_then(|id| self.clients.get(&id))
-            .map_or_else(CursorShape::default, |client| client.cursor_shape);
+            .and_then(|id| self.clients.get(&id));
+        let shape = self
+            .windows
+            .cursor_override()
+            .or(client.map(|client| client.cursor_shape))
+            .unwrap_or_default();
         Cursor {
             position: self.seat.pointer().position(),
             shape: self.seat.is_cursor_visible().then_some(shape),
@@ -596,6 +608,58 @@ impl Clients {
         let events = self.seat.surfaces_changed(&surfaces);
         self.send(events);
         self.keyboard_changed();
+        self.track_pointer(false, screen);
+    }
+
+    fn update_seat(
+        &mut self,
+        screen: &Screen,
+        update: impl FnOnce(&mut Seat<ClientId>, &ClientSurfaces<'_>) -> Vec<(ClientId, SeatEvent)>,
+    ) {
+        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
+        let events = update(&mut self.seat, &surfaces);
+        self.send_seat_events(events);
+    }
+
+    fn surfaces<'a>(&'a self, screen: &'a Screen) -> ClientSurfaces<'a> {
+        ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen)
+    }
+
+    fn track_pointer(&mut self, has_moved: bool, screen: &Screen) {
+        // Until the release, the place of the press gets the button and gives the cursor its
+        // shape. The place below the pointer has no effect.
+        if self.seat.pointer().buttons().is_any_down() && !self.windows.holds_pointer() {
+            return;
+        }
+        let place = self.pointer_place(screen);
+        let position = self.seat.pointer().position();
+        self.windows.track_pointer(position, place, has_moved);
+    }
+
+    fn pointer_place(&self, screen: &Screen) -> PointerPlace {
+        let pointer = self.seat.pointer();
+        let surfaces = self.surfaces(screen);
+        if surfaces.popup_with_keyboard().is_some()
+            || surfaces.visible_layer_with_exclusive_keyboard().is_some()
+        {
+            return PointerPlace::BlockedByOverlay;
+        }
+        match surfaces.at(pointer.position()) {
+            Some(PointerTarget::Surface(id)) if surfaces.is_window(id) => {
+                PointerPlace::WindowContent
+            }
+            Some(PointerTarget::Surface(id))
+                if self
+                    .layers
+                    .options(id)
+                    .is_some_and(|options| options.layer == Layer::Background) =>
+            {
+                PointerPlace::Desktop
+            }
+            Some(PointerTarget::Surface(_)) => PointerPlace::OtherSurface,
+            Some(PointerTarget::Frame { window, part }) => PointerPlace::Frame(window.into(), part),
+            None => PointerPlace::Desktop,
+        }
     }
 
     fn close_surface(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {

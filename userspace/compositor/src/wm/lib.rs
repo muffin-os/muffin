@@ -3,4 +3,4 @@ mod keys;
 mod manager;
 
 pub use config::Config;
-pub use manager::{WindowManager, screen_rect};
+pub use manager::{PointerPlace, WindowManager, screen_rect};
