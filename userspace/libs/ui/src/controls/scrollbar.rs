@@ -9,8 +9,8 @@
 //! });
 //! ```
 //!
-//! A program that draws only the visible part of its contents, for example a
-//! terminal, uses [`Scrollbar`] alone.
+//! A control that moves its contents itself, for example the list of a select,
+//! uses [`Scrollbar`] alone.
 
 use std::mem;
 use std::ops::Index;

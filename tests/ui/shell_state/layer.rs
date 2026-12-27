@@ -88,7 +88,7 @@ fn bar() -> LayerOptions {
     }
 }
 
-/// Returns a surface in the center of the work area.
+/// Returns the options of a surface in the center of the work area.
 fn centered(role: LayerRole, layer: Layer, keyboard_mode: KeyboardMode) -> LayerOptions {
     LayerOptions {
         role,
