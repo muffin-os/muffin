@@ -461,15 +461,12 @@ impl<'a> ScrollView<'a> {
             })
         });
         let mut views = Views::take(&ctx);
-        // egui already moved the contents to a control that is directly in them. For a
-        // control in an inner view, egui moved only that inner view. Thus we move these
-        // contents so that the user sees the control.
-        let in_inner_view = contents
-            .focused_by_key
-            .and_then(|_| views.focused_by_key.take());
-        let wanted_offset = in_inner_view.map_or(contents.offset, |control| {
-            let control = control.translate(offset - contents.offset);
-            contents.offset + distance_into(control, view)
+        // egui moved the contents only to a place that is directly in them, and it adds
+        // the space between two controls to the distance. In a low view, a part of the
+        // place is then hidden. Thus we move the contents by the rest of the distance.
+        let wanted_offset = contents.wanted.map_or(contents.offset, |place| {
+            let place = place.translate(offset - contents.offset);
+            contents.offset + distance_into(place, view)
         });
         let shown = Shown {
             offset: wanted_offset.clamp(Vec2::ZERO, largest_offset(&bars)),
@@ -488,22 +485,28 @@ impl<'a> ScrollView<'a> {
             }
         }
 
-        if ui.is_enabled() {
-            views.shown.push(ShownView {
-                id,
-                layer: ui.layer_id(),
-                rect: used.intersect(ui.clip_rect()),
-                scrolls: self.scrolls,
-                offset: shown.offset,
-                largest_offset: largest_offset(&bars),
-            });
-        }
-        views.focused_by_key = in_inner_view
-            .or(contents.focused_by_key)
-            .map(|control| control.translate(offset - shown.offset).intersect(used))
-            .filter(Rect::is_positive)
-            .or(views.focused_by_key);
-        views.keep(&ctx);
+        let layer = ui.layer_id();
+        ScrollViews::with(&ctx, |views| {
+            if ui.is_enabled() {
+                views.wheel_targets.push(WheelTarget {
+                    id,
+                    layer,
+                    visible_rect: layout.outer.intersect(ui.clip_rect()),
+                    axes: self.axes,
+                    state,
+                });
+            }
+            // The view around this one scrolls to the part of the target that this view
+            // shows.
+            let visible_target = contents
+                .scroll_target
+                .map(|rect| rect.translate(offset - state.offset))
+                .map(|rect| rect.intersect(layout.outer))
+                .filter(Rect::is_positive);
+            if let Some(rect) = visible_target {
+                views.scroll_target = Some(ScrollTarget { layer, rect });
+            }
+        });
 
         ui.advance_cursor_after_rect(layout.outer);
         let bars = PerAxis::from_fn(|axis| {
@@ -740,10 +743,8 @@ struct Contents<R> {
     inner: R,
     size: Vec2,
     offset: Vec2,
-    /// The place of the control in the contents to which a key moved the focus in
-    /// this pass, with its focus ring.
-    focused_by_key: Option<Rect>,
-    /// The contents painted nothing in this pass, so the user must not see the pass.
+    offset_after_egui_requests: Vec2,
+    scroll_target: Option<Rect>,
     is_invisible: bool,
 }
 
@@ -795,13 +796,14 @@ impl<R> Contents<R> {
             .scroll_source(ScrollSource::NONE)
             .animated(false)
             .scroll_offset(offset)
-            .show(&mut view_ui, |ui| with_focused_control(ui, add_contents));
-        let (inner, focused_by_key) = output.inner;
+            .show(&mut view_ui, |ui| with_wanted_place(ui, add_contents));
+        let (inner, wanted) = output.inner;
         Self {
             inner,
             size: output.content_size,
-            offset: output.state.clamped_offset(),
-            focused_by_key,
+            offset,
+            offset_after_egui_requests: output.state.clamped_offset(),
+            scroll_target,
             is_invisible,
         }
     }
@@ -828,9 +830,19 @@ fn control_focused_by_key(ctx: &Context) -> Option<Id> {
         .filter(|focus| keys::arrival(ctx, *focus).is_some())
 }
 
-/// Adds the contents, and gives the place of the control in them to which a key
-/// moved the focus in this pass.
-fn with_focused_control<R>(
+/// Moves the contents of each [`ScrollView`] around `ui` until the user sees
+/// `place`. `Ui::scroll_to_rect` moves only the contents of the inner view.
+pub(super) fn scroll_to(ui: &Ui, place: Rect) {
+    ui.scroll_to_rect(place, None);
+    ScrollViews::with(ui.ctx(), |views| {
+        views.scroll_target = Some(ScrollTarget {
+            layer: ui.layer_id(),
+            rect: place,
+        });
+    });
+}
+
+fn add_and_find_scroll_target<R>(
     ui: &mut Ui,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> (R, Option<Rect>) {
@@ -843,12 +855,19 @@ fn with_focused_control<R>(
             (widget.layer_id == layer).then_some(widget.rect)
         })
     };
-    let is_before_contents = place().is_some();
+    let is_focus_before_contents = focused_rect().is_some();
+    let target_before_contents = ScrollViews::with(&ctx, |views| views.scroll_target.take());
     let inner = add_contents(ui);
-    let control = place()
-        .filter(|_| !is_before_contents)
+    let requested_target = ScrollViews::with(&ctx, |views| {
+        mem::replace(&mut views.scroll_target, target_before_contents)
+    })
+    // The contents can add an overlay that has its own views.
+    .filter(|target| target.layer == layer)
+    .map(|target| target.rect);
+    let focused_target = focused_rect()
+        .filter(|_| !is_focus_before_contents)
         .map(|control| control.expand(focus_ring::outset(&ctx)));
-    (inner, wanted.or(control))
+    (inner, requested_target.or(focused_target))
 }
 
 fn scroll_distance_to_show(target: Rect, view: Rect) -> Vec2 {
@@ -876,26 +895,18 @@ struct WheelTarget {
     state: ViewState,
 }
 
-/// All scroll views of one viewport. Views can be inside other views, so the
-/// views share the mouse wheel and the place of the control with the focus here.
-#[derive(Debug, Clone, Default)]
-struct Views {
-    pass: u64,
-    /// The enabled views that the program added in this pass. An inner view comes
-    /// before the view around it.
-    shown: Vec<ShownView>,
-    /// The distances that the mouse wheel moves the contents of a view in this
-    /// pass.
-    wheel: Vec<(Id, Vec2)>,
-    /// The place of a control in the view that the program added most recently,
-    /// after a key moved the focus to the control in this pass. The view around
-    /// that view takes it.
-    focused_by_key: Option<Rect>,
-}
+impl WheelTarget {
+    fn is_below_cursor(&self, ctx: &Context) -> bool {
+        ctx.rect_contains_pointer(self.layer, self.visible_rect)
+    }
 
-impl Views {
-    fn data_id(ctx: &Context) -> Id {
-        Id::unique("muffin_ui scroll views").with(ctx.viewport_id())
+    fn wheel_scroll(&self, wheel_axis: Axis, distance: f32) -> Option<WheelScroll> {
+        let axis = self.axes.axis_moved_by_wheel(wheel_axis)?;
+        self.state.can_move(axis, distance).then_some(WheelScroll {
+            view: self.id,
+            axis,
+            distance,
+        })
     }
 }
 
@@ -939,9 +950,17 @@ impl ScrollViews {
         result
     }
 
-    fn keep(self, ctx: &Context) {
-        let id = Self::data_id(ctx);
-        ctx.data_mut(|data| data.insert_temp(id, self));
+    fn begin_pass(self, ctx: &Context, pass: u64) -> Self {
+        let are_targets_on_screen = self.pass + 1 == pass;
+        Self {
+            pass,
+            wheel_scrolls: if are_targets_on_screen {
+                take_wheel(ctx, &self.wheel_targets)
+            } else {
+                Vec::new()
+            },
+            ..Self::default()
+        }
     }
 
     fn take_wheel_distance(&mut self, view: Id) -> Vec2 {
@@ -1876,6 +1895,109 @@ pub(super) mod tests {
         let focus = ctx.memory(|memory| memory.focused());
         assert_eq!(focus, Some(Id::unique("button")));
         assert_shows(views.visible_part, views.button.expand(FOCUS_RING_OUTSET));
+    }
+
+    #[test]
+    fn given_view_in_a_dialog_when_it_scrolls_to_a_place_then_view_below_the_dialog_stays() {
+        let ctx = context(appearance_with(""));
+        let show = || {
+            run(&ctx, vec![], |ui| {
+                let mut ui = part_of_window(ui, VIEW);
+                let page = ScrollView::vertical("page").show(&mut ui, |ui| {
+                    ui.allocate_space(vec2(50.0, 400.0));
+                    let view = OverlayHost::show(ui, dialog(), |ui| {
+                        ScrollView::vertical("rows").show(ui, |ui| {
+                            let (_, rows) = ui.allocate_space(vec2(5.0, 100.0));
+                            scroll_to(ui, rows.with_min_y(rows.bottom() - 10.0));
+                        })
+                    });
+                    view.map(|view| view.offset.y)
+                });
+                (page.offset.y, page.inner)
+            })
+        };
+        show();
+        show();
+
+        assert_eq!(show(), (0.0, Some(80.0)));
+    }
+
+    #[test]
+    fn given_two_views_in_a_page_when_the_first_scrolls_to_a_place_then_page_shows_it() {
+        let ctx = context(appearance_with(""));
+        let show = || {
+            run(&ctx, vec![], |ui| {
+                let mut ui = part_of_window(ui, VIEW);
+                let page = ScrollView::vertical("page").show(&mut ui, |ui| {
+                    ui.allocate_space(vec2(50.0, 200.0));
+                    let [first, _] = ["first", "second"].map(|name| {
+                        let (_, place) = ui.allocate_space(vec2(100.0, 40.0));
+                        let mut ui = part_of_window(ui, place);
+                        ScrollView::vertical(name).show(&mut ui, |ui| {
+                            let (_, rows) = ui.allocate_space(vec2(50.0, 100.0));
+                            if name == "first" {
+                                scroll_to(ui, rows.with_min_y(rows.bottom() - 10.0));
+                            }
+                        });
+                        place
+                    });
+                    ui.allocate_space(vec2(50.0, 400.0));
+                    first
+                });
+                page.inner
+            })
+        };
+        show();
+        show();
+
+        let first_view = show();
+        assert_eq!(first_view.bottom(), VIEW.bottom());
+    }
+
+    #[test]
+    fn given_view_that_is_as_high_as_a_control_with_its_ring_when_tab_pressed_then_ring_visible() {
+        for height in [36.0, 40.0, 44.0, 60.0] {
+            for key in [key(Key::Tab), key_with(Key::Tab, Modifiers::SHIFT)] {
+                let ctx = context(appearance_with(""));
+                let names = ["first", "second", "third"];
+                let show = |events| {
+                    run(&ctx, events, |ui| {
+                        let mut ui = part_of_window(ui, VIEW);
+                        let view = ScrollView::vertical("view").max_height(height);
+                        let output = view.show(&mut ui, |ui| {
+                            ui.allocate_space(vec2(50.0, 100.0));
+                            let places = names.map(|name| {
+                                let (_, rect) = ui.allocate_space(vec2(50.0, 28.0));
+                                Control::new(Id::unique(name), rect).act_on_release(ui);
+                                rect
+                            });
+                            ui.allocate_space(vec2(50.0, 100.0));
+                            places
+                        });
+                        let view = Rect::from_min_size(VIEW.min, vec2(VIEW.width(), height));
+                        (output.response.id, view.y_range(), output.inner)
+                    })
+                };
+                show(vec![]);
+                show(vec![]);
+                let mut reached_control_count = 0;
+                for _ in 0..4 {
+                    let (view_id, view, controls) = show(vec![key.clone()]);
+                    let focus = ctx.memory(|memory| memory.focused());
+                    let focused_control = names
+                        .iter()
+                        .zip(controls)
+                        .find(|(name, _)| focus == Some(Id::unique(name)));
+                    let Some((_, control)) = focused_control else {
+                        assert_eq!(focus, Some(view_id));
+                        continue;
+                    };
+                    reached_control_count += 1;
+                    assert_shows(view, control.y_range().expand(FOCUS_RING_OUTSET));
+                }
+                assert_eq!(reached_control_count, names.len());
+            }
+        }
     }
 
     #[test]

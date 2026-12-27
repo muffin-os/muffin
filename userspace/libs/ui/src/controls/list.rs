@@ -424,7 +424,7 @@ impl<K: RowKey> ListState<K> {
     }
 
     /// Makes `row` the only selected row and the current row. The next frame asks
-    /// the scroll area around the list to scroll to the row. Call this only for a
+    /// each scroll view around the list to scroll to the row. Call this only for a
     /// change, because the user cannot scroll if it occurs in each frame.
     pub fn select(&mut self, row: K) {
         self.selected = HashSet::from([row.clone()]);
@@ -870,7 +870,7 @@ impl<'a, K: RowKey> List<'a, K> {
             // The header row covers the top of the view.
             let mut target = area.row(position);
             target.min.y -= area.header_height;
-            ui.scroll_to_rect(target, None);
+            scrollbar::scroll_to(ui, target);
         }
 
         let row_with_ring = current_position.filter(|_| shows_focus);
@@ -1513,6 +1513,7 @@ mod tests {
     use muffin_settings::Scale;
 
     use super::*;
+    use crate::controls::scrollbar::ScrollView;
     use crate::style::Appearance;
     use crate::style::tests::{WINDOW, appearance_with, context, window_input};
 
@@ -2847,6 +2848,58 @@ mod tests {
         window.key(Key::ArrowDown);
         window.settle();
         assert_eq!(window.place(501).height(), 28.0);
+    }
+
+    #[test]
+    fn given_list_with_its_own_view_in_a_page_when_arrow_key_pressed_then_current_row_visible() {
+        let ctx = context(appearance_with(""));
+        let list_id = Id::unique("list");
+        let rows = notes(20);
+        let mut list = ListState::new();
+        list.select(5);
+        let mut show_and_measure_selected_row = |events| {
+            let input = RawInput {
+                events,
+                ..window_input()
+            };
+            ctx.run_ui(input, |ui| {
+                let page = ScrollView::vertical("page").max_height(100.0);
+                page.show(ui, |ui| {
+                    ui.allocate_space(vec2(50.0, 40.0));
+                    let view = ScrollView::vertical("rows")
+                        .max_height(90.0)
+                        .part_of(list_id);
+                    view.show(ui, |ui| {
+                        List::new(list_id, &rows, EMPTY).show(ui, &mut list)
+                    });
+                    ui.allocate_space(vec2(50.0, 300.0));
+                });
+            })
+            .drop_without_applying_deltas();
+            let selected = *list.selected(&rows).next().unwrap();
+            let mut visible_rows = list.visible_rows().iter();
+            let visible = visible_rows.find(|(key, _)| *key == selected);
+            (selected, visible.map(|(_, place)| place.height()))
+        };
+        show_and_measure_selected_row(vec![]);
+        let stops_until_list = ["page", "list"];
+        for _ in stops_until_list {
+            show_and_measure_selected_row(vec![key_event(Key::Tab, Modifiers::NONE, true)]);
+        }
+        assert!(keys::has_focus(&ctx, list_id));
+        show_and_measure_selected_row(vec![Event::PointerMoved(PAGE_SCROLLBAR)]);
+        show_and_measure_selected_row(vec![wheel_event(-1.0)]);
+        for _ in 0..60 {
+            show_and_measure_selected_row(vec![]);
+        }
+
+        let rows_up = (0..5).rev().map(|row| (Key::ArrowUp, row));
+        let rows_down = (1..20).map(|row| (Key::ArrowDown, row));
+        for (arrow, row) in rows_up.chain(rows_down) {
+            let shown =
+                show_and_measure_selected_row(vec![key_event(arrow, Modifiers::NONE, true)]);
+            assert_eq!(shown, (row, Some(28.0)), "{arrow:?}");
+        }
     }
 
     #[test]
