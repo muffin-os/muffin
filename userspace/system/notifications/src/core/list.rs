@@ -4,7 +4,7 @@ use egui::{
 use muffin_notify::NotificationId;
 use muffin_theme::{Length, Role, TextStyle};
 use muffin_ui::audit::{self, Record};
-use muffin_ui::controls::scrollbar::ScrollView;
+use muffin_ui::controls::scrollbar::{self, ScrollView};
 use muffin_ui::controls::toggle::Toggle;
 use muffin_ui::style::{self, Appearance};
 use muffin_ui::writing::TextKind;
@@ -207,14 +207,15 @@ impl List {
         clock: Clock,
         requested: Option<Target>,
     ) -> RowsOutput {
-        let height = style::appearance(ui.ctx()).length(Length::SizeNotificationHeight);
+        let notification_height =
+            style::appearance(ui.ctx()).length(Length::SizeNotificationHeight);
         let mut output = RowsOutput {
             focused_row: None,
             choice: None,
         };
         let entries = self.rows.iter().filter_map(|id| center.entry(*id));
         for (row, entry) in entries.enumerate() {
-            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), notification_height));
             // A frame that adds each row of a long list is slow. A key can move the focus only to a
             // row that the frame adds, so we also add the hidden rows that the next key can reach.
             let is_visible = ui.clip_rect().intersects(rect);
@@ -683,6 +684,42 @@ mod tests {
         assert_eq!(open.focused_title(), Some(titles[0].as_str()));
         open.press_key(Key::PageUp);
         assert_eq!(open.shown_rows(), rows);
+    }
+
+    #[test]
+    fn given_dragged_scrollbar_when_arrow_key_pressed_then_full_row_visible() {
+        let titles = titles_from_newest(20);
+        let from_oldest: Vec<&str> = titles.iter().rev().map(String::as_str).collect();
+        for &scale in Scale::ALL {
+            let appearance = appearance(Base::Light, scale);
+            let size = vec2(356.0, height_points(&appearance, 3));
+            let outline = appearance.length(Length::LineWidth);
+            let view = outline + header_height(&appearance)..size.y - outline;
+            // Many of these distances put the rows between two display pixels.
+            for drag_distance in (1..50).map(|half_points| half_points as f32 / 2.0) {
+                for key in [Key::ArrowDown, Key::ArrowUp] {
+                    let mut open = OpenList::with_appearance(appearance.clone(), &from_oldest, 3);
+                    for _ in 0..6 {
+                        open.press_key(Key::ArrowDown);
+                    }
+                    let thumb = pos2(size.x - outline - 4.0, 107.0);
+                    let release = thumb + vec2(0.0, drag_distance);
+                    let rows_before = open.shown_rows();
+                    open.show(|surface, show| surface.drag(thumb, release, show));
+                    assert_ne!(open.shown_rows(), rows_before, "the drag moves the rows");
+
+                    open.press_key(key);
+                    let title = open.focused_title().unwrap().to_owned();
+                    let rows = open.shown_rows();
+                    let row = rows.iter().find(|row| row.title == title).unwrap();
+                    let hidden_points = (view.start - row.top).max(row.top + ROW_HEIGHT - view.end);
+                    assert!(
+                        hidden_points * scale.factor() < 0.3,
+                        "{scale:?}, {drag_distance}, {key:?}: the view hides {hidden_points} of {title}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

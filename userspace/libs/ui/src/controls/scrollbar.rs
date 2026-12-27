@@ -237,7 +237,12 @@ impl Scrollbar {
         }
     }
 
-    fn paint(&self, ui: &Ui, offset: f32, is_held: bool) -> ScrollbarOutput {
+    fn add(&self, ui: &Ui, offset: f32, is_held: bool) -> ScrollbarOutput {
+        self.add_mouse_target(ui);
+        self.paint(ui, offset, mouse_state(ui, self.id, is_held))
+    }
+
+    fn add_mouse_target(&self, ui: &Ui) {
         // `Sense::click_and_drag` also lets a widget have the focus, but the focus belongs
         // to the view or to the control that the scrollbar moves.
         ui.interact(self.track, self.id, Sense::CLICK | Sense::DRAG);
@@ -782,9 +787,13 @@ fn control_focused_by_key(ctx: &Context) -> Option<Id> {
         .filter(|focus| keys::arrival(ctx, *focus).is_some())
 }
 
-/// Moves the contents of each [`ScrollView`] around `ui` until the user sees
-/// `place`. `Ui::scroll_to_rect` moves only the contents of the inner view.
-pub(super) fn scroll_to(ui: &Ui, place: Rect) {
+/// Moves the contents of each [`ScrollView`] around `ui` until the user sees `place`. If
+/// `place` is longer than the view, it fills the view.
+///
+/// `Ui::scroll_to_rect` of egui moves only the contents of the inner view. When the offset
+/// of that view is between two display pixels, for example after a drag of the scrollbar, it
+/// can also leave one display pixel of `place` hidden.
+pub fn scroll_to(ui: &Ui, place: Rect) {
     ui.scroll_to_rect(place, None);
     ScrollViews::with(ui.ctx(), |views| {
         views.scroll_target = Some(ScrollTarget {
