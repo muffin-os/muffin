@@ -40,8 +40,18 @@ impl RowPicture {
 
     #[must_use]
     pub const fn look(self) -> RowLook {
-        RowLook {
-            state: self.state.state(),
+        let state = match self.state {
+            PicturedState::Default | PicturedState::Focus => EnabledState::Default,
+            PicturedState::Hover => EnabledState::Hover,
+            PicturedState::Pressed => EnabledState::Pressed,
+            PicturedState::Disabled => {
+                return RowLook::Disabled {
+                    is_selected: self.is_selected,
+                };
+            }
+        };
+        RowLook::Enabled {
+            state,
             is_selected: self.is_selected,
             has_focus: self.state.has_focus(),
         }
