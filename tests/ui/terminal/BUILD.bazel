@@ -1,0 +1,30 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "neighbor",
+    srcs = ["neighbor/main.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+# `terminal-neighbor` starts the shell after its window opened, so only
+# `terminal-neighbor` is a service.
+ui_test(
+    name = "terminal",
+    files = {
+        "bin/shell": "//userspace/shell",
+        "bin/terminal-neighbor": ":neighbor",
+    },
+    services = ["terminal-neighbor"],
+    deps = [
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
