@@ -1,0 +1,4 @@
+name: Terminal
+exec: /bin/shell
+icon: terminal
+keywords: [shell, console, command, prompt]
