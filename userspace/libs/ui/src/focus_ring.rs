@@ -4,13 +4,6 @@ use muffin_theme::{Length, Role};
 use crate::states::Element;
 use crate::style;
 
-/// Paints the ring around `control`, with a gap between them. This is for a
-/// button, an input, or a different control with an edge.
-///
-/// # Panics
-///
-/// This function and the other functions of this module panic if the program
-/// did not call [`style::apply`] before.
 pub fn outside(painter: &Painter, control: Rect) {
     let ctx = painter.ctx();
     let appearance = style::appearance(ctx);
@@ -22,10 +15,10 @@ pub fn outside(painter: &Painter, control: Rect) {
     };
     // The space above and below a button in a toolbar is as high as the ring and its gap. At
     // 125 % and 175 %, the ring and its gap are one display pixel larger than that space,
-    // because each length is rounded alone. We add half a pixel for small rounding errors of
-    // the places.
-    let max_cut = 3.0 * appearance.scale().half_pixel();
-    let ring = moved_into(ring, painter.clip_rect(), max_cut);
+    // because we round each length alone. The toolbar then cuts off an edge of the ring, so we
+    // move that edge into the gap. The half pixel is for the rounding errors of the positions.
+    let max_cut = scale.points_per_pixel() + scale.half_pixel();
+    let ring = scale.round_rect(control).expand(outset);
     painter.rect_stroke(
         move_near_edges_into(painter.clip_rect(), ring, max_cut),
         radius,
@@ -34,19 +27,20 @@ pub fn outside(painter: &Painter, control: Rect) {
     );
 }
 
-/// Moves each edge of `ring` that is outside `area` by `max_distance` or less to the edge
-/// of `area`.
-fn moved_into(ring: Rect, area: Rect, max_distance: f32) -> Rect {
-    let min = |edge: f32, limit: f32| {
-        let is_near = edge < limit && limit - edge <= max_distance;
-        if is_near { limit } else { edge }
+fn move_near_edges_into(area: Rect, rect: Rect, max_distance: f32) -> Rect {
+    let move_min_edge = |edge: f32, area_edge: f32| {
+        let is_near = edge < area_edge && area_edge - edge <= max_distance;
+        if is_near { area_edge } else { edge }
     };
-    let max = |edge: f32, limit: f32| -min(-edge, -limit);
+    let move_max_edge = |edge: f32, area_edge: f32| -move_min_edge(-edge, -area_edge);
     Rect::from_min_max(
-        pos2(min(ring.left(), area.left()), min(ring.top(), area.top())),
         pos2(
-            max(ring.right(), area.right()),
-            max(ring.bottom(), area.bottom()),
+            move_min_edge(rect.left(), area.left()),
+            move_min_edge(rect.top(), area.top()),
+        ),
+        pos2(
+            move_max_edge(rect.right(), area.right()),
+            move_max_edge(rect.bottom(), area.bottom()),
         ),
     )
 }
@@ -73,9 +67,8 @@ pub fn around_circle(painter: &Painter, center: Pos2, outer_radius: f32) {
     painter.circle_stroke(center, outer_radius + gap, stroke(ctx, Role::AccentBorder));
 }
 
-/// The distance from the edge of a control to the outer edge of the ring that
-/// [`outside`] paints.
-pub(crate) fn distance(ctx: &Context) -> f32 {
+#[must_use]
+pub fn outset(ctx: &Context) -> f32 {
     let appearance = style::appearance(ctx);
     appearance.length(Length::LineFocus) + appearance.length(Length::LineFocusGap)
 }
@@ -151,6 +144,45 @@ mod tests {
 
         assert_eq!(ring.rect * 1.5, (CONTROL * 1.5).expand(6.0));
         assert_eq!(ring.stroke.width * 1.5, 3.0);
+    }
+
+    #[test]
+    fn given_padding_of_a_toolbar_when_ring_painted_then_toolbar_cuts_nothing() {
+        for (scale, gap) in [
+            (Scale::Percent100, 2.0),
+            (Scale::Percent125, 2.0),
+            (Scale::Percent150, 3.0),
+            (Scale::Percent175, 3.0),
+            (Scale::Percent200, 4.0),
+        ] {
+            let mut appearance = appearance_with("");
+            appearance.settings.scale = scale;
+            let factor = scale.factor();
+            let toolbar = CONTROL.expand2(vec2(8.0, 4.0));
+
+            let ring = ring_rect(painted(appearance, window_input(), |painter| {
+                outside(&painter.with_clip_rect(toolbar), CONTROL);
+            }));
+
+            assert!(toolbar.expand(0.01).contains_rect(ring.rect), "{scale:?}");
+            for distance in [
+                CONTROL.top() - ring.rect.top(),
+                ring.rect.bottom() - CONTROL.bottom(),
+            ] {
+                let painted_gap = (distance - ring.stroke.width) * factor;
+                assert!((painted_gap - gap).abs() < 0.01, "{scale:?}: {painted_gap}");
+            }
+        }
+    }
+
+    #[test]
+    fn given_control_that_a_view_cuts_off_when_ring_painted_then_view_cuts_the_ring_too() {
+        let ring = ring_rect(painted(appearance_with(""), window_input(), |painter| {
+            let view = CONTROL.with_max_y(CONTROL.center().y);
+            outside(&painter.with_clip_rect(view), CONTROL);
+        }));
+
+        assert_eq!(ring.rect, CONTROL.expand(4.0));
     }
 
     #[test]

@@ -571,7 +571,11 @@ impl Window {
         };
         // The places have small rounding errors at some scales.
         let contains = |outer: Rect, inner| outer.expand(0.01).contains_rect(inner);
-        let is_same = |a, b| contains(a, b) && contains(b, a);
+        // The gap of the ring can be one display pixel narrower than its rounded length.
+        let is_around = |place, ring: Rect| {
+            contains(place, ring) && contains(ring.expand(self.display_pixel()), place)
+        };
+        let outside = control.rect.expand(focus_ring::outset(&self.ctx));
         contains(area, control.rect)
             && self.shapes.iter().any(|shape| match &shape.shape {
                 Shape::Rect(ring) => {
@@ -945,6 +949,32 @@ fn given_toolbar_when_window_narrow_then_icons_only_and_button_for_the_sidebar()
     let window = Window::new(vec2(100.0, 300.0));
     let search_past_the_edge = window.notes.search.unwrap().rect;
     assert_eq!(search_past_the_edge, rect(80.0, 32.0, 120.0, 60.0));
+}
+
+#[test]
+fn given_each_scale_when_control_in_a_row_of_buttons_has_the_focus_then_full_ring_visible() {
+    for &scale in Scale::ALL {
+        let mut window = Window::at_scale(scale, MEDIUM);
+        let row_below_menus = |window: &Window| {
+            let space = window.area_below_menu_row();
+            let height = window.appearance.length(Length::SizeRowLarge);
+            space.with_max_y(space.top() + height)
+        };
+        let toolbar = row_below_menus(&window);
+        let button = window.notes.new_button_id();
+        let search = window.notes.search_id();
+        for control in [button, search] {
+            window.focus(control);
+            assert!(window.is_full_focus_ring_visible_in(toolbar), "{scale:?}");
+        }
+
+        window.tap_keys("Ctrl+,");
+        let page_header = row_below_menus(&window);
+        assert!(
+            window.is_full_focus_ring_visible_in(page_header),
+            "{scale:?}"
+        );
+    }
 }
 
 #[test]
