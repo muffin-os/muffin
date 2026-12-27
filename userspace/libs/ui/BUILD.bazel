@@ -5,8 +5,22 @@ package(default_visibility = ["//visibility:public"])
 rust_library(
     name = "ui",
     srcs = glob(["src/**/*.rs"]),
+    compile_data = [
+        "//userspace/assets/fonts:inter_regular",
+        "//userspace/assets/fonts:inter_semibold",
+        "//userspace/assets/fonts:jetbrains_mono_regular",
+        "@inter//:LICENSE.txt",
+        "@jetbrains_mono//:OFL.txt",
+    ],
     crate_name = "muffin_ui",
     edition = "2024",
+    rustc_env = {
+        "INTER_LICENSE": "$(execpath @inter//:LICENSE.txt)",
+        "INTER_REGULAR": "$(execpath //userspace/assets/fonts:inter_regular)",
+        "INTER_SEMIBOLD": "$(execpath //userspace/assets/fonts:inter_semibold)",
+        "JETBRAINS_MONO_LICENSE": "$(execpath @jetbrains_mono//:OFL.txt)",
+        "JETBRAINS_MONO_REGULAR": "$(execpath //userspace/assets/fonts:jetbrains_mono_regular)",
+    },
     deps = [
         "//userspace/libs/egui_muffin",
         "//userspace/libs/settings",

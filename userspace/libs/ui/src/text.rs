@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use egui::{FontFamily, FontId};
-use muffin_theme::{TextStyle, Theme};
+use egui::FontId;
+use muffin_theme::{TextStyle, Theme, Typeface};
+
+use crate::fonts;
 
 /// The fonts for the egui widgets.
 pub(crate) fn egui_text_styles(theme: &Theme) -> BTreeMap<egui::TextStyle, FontId> {
@@ -21,9 +23,14 @@ pub(crate) fn egui_text_styles(theme: &Theme) -> BTreeMap<egui::TextStyle, FontI
 fn font_id(theme: &Theme, style: TextStyle) -> FontId {
     // The design does not round text sizes. egui multiplies the size by the
     // scale and also does not round it.
-    let family = match style {
-        TextStyle::Code => FontFamily::Monospace,
-        _ => FontFamily::Proportional,
+    let metrics = theme.text_metrics(style);
+    fonts::font_id(typeface_of(style), metrics.weight, f32::from(metrics.size))
+}
+
+const fn typeface_of(style: TextStyle) -> Typeface {
+    match style {
+        TextStyle::Code => Typeface::Code,
+        _ => Typeface::Ui,
     };
-    FontId::new(f32::from(theme.text_metrics(style).size), family)
+    fonts::font_id(typeface, metrics.weight, f32::from(metrics.size))
 }

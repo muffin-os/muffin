@@ -1,4 +1,5 @@
 use std::mem;
+use std::path::Path;
 use std::sync::Arc;
 
 use egui::epaint::Shadow;
@@ -13,7 +14,7 @@ use muffin_settings::Settings;
 use muffin_theme::{Base, Focus, Length, Role, TextStyle, Theme, Times};
 
 use crate::scale::GlobalScale;
-use crate::text;
+use crate::{fonts, text};
 
 /// Some settings of the user change the values of the theme, so read a value of the theme through
 /// the functions of this type.
@@ -254,9 +255,7 @@ const fn focus_of_window(is_focused: bool) -> Focus {
     }
 }
 
-/// The state of the toolkit in one egui context. It changes the scale
-/// and the style only between two passes. Thus one pass never mixes the values of
-/// two appearances.
+#[derive(Default)]
 struct Toolkit {
     // egui applies a new style at once, also in the middle of a pass. A new appearance waits here
     // for the next pass, so one pass does not mix the values of two appearances.
@@ -282,19 +281,13 @@ impl egui::Plugin for Toolkit {
     }
 
     fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
-        if let Some(next) = self.next.take() {
-            ctx.options_mut(|options| {
-                // `Context::set_zoom_factor` computes the size of the window
-                // from the last pass, and that size is wrong for the first
-                // pass. Here, `convert_input` gives the correct size.
-                options.zoom_factor = next.scale().factor();
-                // The user sets the global scale in the settings of the
-                // system. Thus a key press must not change the scale of one
-                // program.
-                options.zoom_with_keyboard = false;
-            });
-            self.current = next;
-            self.style_focus = None;
+        let focus = focus_of_window(input.focused);
+        let unchanged_style = self
+            .in_egui
+            .as_ref()
+            .filter(|style| Arc::ptr_eq(&style.appearance, &self.next));
+        if unchanged_style.is_none() {
+            set_fonts_and_scale(ctx, &self.next);
         }
         if unchanged_style.is_none_or(|style| style.focus != focus) {
             let theme = self.next.egui_theme();
