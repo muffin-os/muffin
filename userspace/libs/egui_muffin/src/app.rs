@@ -5,7 +5,7 @@ use std::{fmt, io, mem};
 
 use compositor_protocol::Event;
 use compositor_protocol::seat::{ConfigChangedEvent, SeatEvent};
-use compositor_protocol::window::{CloseRequestedEvent, WindowEvent};
+use compositor_protocol::window::{CloseRequestedEvent, WindowCommand, WindowEvent};
 use egui::{Context, OutputCommand, Pos2, RawInput, Ui, Vec2, ViewportId};
 
 use crate::input::frame_end;
@@ -109,7 +109,38 @@ impl App {
     /// `App::window_rect` returns the place of the window on the screen in the
     /// last frame. The compositor can change it before each frame.
     pub fn window_rect(&self) -> WindowRect {
-        self.window.rect()
+        self.window.surface().rect()
+    }
+
+    /// `App::screen_origin` returns the screen position of the top-left corner
+    /// of the content of the window, in display pixels. The app adds it to a
+    /// position in the content to report where a part is on the screen.
+    pub fn screen_origin(&self) -> Pos2 {
+        self.window.surface().rect().to_screen(Pos2::ZERO)
+    }
+
+    /// Sends only a change, so an app can call it for each frame.
+    pub fn set_title(&mut self, title: &str, has_unsaved_changes: bool) -> io::Result<()> {
+        self.frames
+            .surface_owner_mut()
+            .set_title(title, has_unsaved_changes)
+    }
+
+    /// `commands` replace all earlier commands of the window. The function sends only a change,
+    /// as [`App::set_title`] does.
+    pub fn set_commands(&mut self, commands: Vec<WindowCommand>) -> io::Result<()> {
+        self.frames.surface_owner_mut().set_commands(commands)
+    }
+
+    /// `App::set_full_screen` starts or ends the full screen of the window. In the full
+    /// screen, the window covers the screen and the menu bar. A start has no effect when the
+    /// window does not have the focus of its workspace. The full screen also ends when a
+    /// different window of the workspace gets the focus, when the window moves to a
+    /// different workspace, with the shortcut that fills the workspace, and with the shortcut
+    /// that moves the focus to the menu bar.
+    /// [`App::window_rect`] shows the change after a later frame.
+    pub fn set_full_screen(&mut self, is_full_screen: bool) -> io::Result<()> {
+        self.window.set_full_screen(is_full_screen)
     }
 
     /// Returns `true` when the user asked to close the window during the wait of the last frame.

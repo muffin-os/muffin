@@ -28,7 +28,21 @@ mod painter;
 mod window;
 
 #[cfg(target_os = "muffin")]
-pub use app::{App, FrameTimes};
+pub use app::App;
+pub use compositor_protocol::layer::{
+    ActivateEvent, Anchor, Bounds, Edge, ExclusiveZone, KeyboardMode, Layer, LayerOptions,
+    LayerRole, Placement, ScreenRect,
+};
+pub use compositor_protocol::popup::{PopupKind, Side};
+pub use compositor_protocol::seat::InputSerial;
+pub use compositor_protocol::shell::{
+    FillPosition, FocusedWindow, ShellClient, ShellState, ShellWindow, Snapshot, WindowId,
+    Workspace,
+};
+pub use compositor_protocol::window::{ScreenRect, WindowCommand};
+pub use cursor::request_progress_cursor;
+#[cfg(target_os = "muffin")]
+pub use frame_loop::FrameTimes;
 pub use input::{InputMapper, WindowRect};
 #[cfg(target_os = "muffin")]
 pub use painter::{MAX_TEXTURE_SIDE, Painter};

@@ -4,6 +4,7 @@ use compositor_protocol::window::{
     ConfigureEvent, DamageRequest, DamageResponse, DestroyRequest, DestroyResponse,
     DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest,
     NewBufferResponse, NewWindowRequest, NewWindowResponse, OpenWindowRequest, OpenWindowResponse,
+    SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCommand,
     WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
@@ -225,6 +226,7 @@ pub fn answer(
                 title,
                 app_id,
                 icon,
+                ..WindowData::default()
             };
             let rect = screen
                 .scene()
@@ -237,6 +239,19 @@ pub fn answer(
             )));
             change = Some(opening);
             WindowResponse::OpenWindow(OpenWindowResponse {})
+        }
+        WindowRequest::SetTitle(SetTitleRequest {
+            title,
+            has_unsaved_changes,
+        }) => {
+            let window = window.as_mut().ok_or_else(no_window)?;
+            window.data.set_title(title, has_unsaved_changes);
+            WindowResponse::SetTitle(SetTitleResponse {})
+        }
+        WindowRequest::SetCommands(SetCommandsRequest { commands }) => {
+            let window = window.as_mut().ok_or_else(no_window)?;
+            window.data.set_commands(commands);
+            WindowResponse::SetCommands(SetCommandsResponse {})
         }
         WindowRequest::NewBuffer(NewBufferRequest {}) => {
             let window = window.as_mut().ok_or_else(no_window)?;

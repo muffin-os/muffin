@@ -9,7 +9,8 @@ use std::{env, io};
 use compositor_protocol::window::{
     ConfigureEvent, DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse,
     FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse, OpenWindowRequest,
-    OpenWindowResponse, WindowRequest, WindowResponse,
+    OpenWindowResponse, SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse,
+    WindowCommand, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, Event, Request, connect};
 use gfx::backend::virtio::{VirtioBackend, VirtioDevice, VirtioTexture};
@@ -73,6 +74,9 @@ pub struct Window {
     texture: VirtioTexture,
     /// This is the screen position of the top-left corner.
     origin: (u32, u32),
+    title: String,
+    has_unsaved_changes: bool,
+    commands: Vec<WindowCommand>,
 }
 
 impl Window {
@@ -87,7 +91,7 @@ impl Window {
         } = options;
         let mut connection = Connection::open()?;
         let request = WindowRequest::OpenWindow(OpenWindowRequest {
-            title,
+            title: title.clone(),
             app_id,
             icon,
             preferred_width,
@@ -105,6 +109,9 @@ impl Window {
             device,
             texture,
             origin: (x, y),
+            title,
+            has_unsaved_changes: false,
+            commands: Vec::new(),
         })
     }
 
@@ -116,6 +123,40 @@ impl Window {
             width: self.texture.width(),
             height: self.texture.height(),
         }
+    }
+
+    /// `Window::set_title` sends only a change, so an app can call it for each
+    /// frame.
+    pub fn set_title(&mut self, title: &str, has_unsaved_changes: bool) -> io::Result<()> {
+        if self.title == title && self.has_unsaved_changes == has_unsaved_changes {
+            return Ok(());
+        }
+        let request = WindowRequest::SetTitle(SetTitleRequest {
+            title: title.to_owned(),
+            has_unsaved_changes,
+        });
+        match call(&mut self.connection, request)? {
+            WindowResponse::SetTitle(SetTitleResponse {}) => {}
+            other => return Err(unexpected(other)),
+        }
+        title.clone_into(&mut self.title);
+        self.has_unsaved_changes = has_unsaved_changes;
+        Ok(())
+    }
+
+    pub fn set_commands(&mut self, commands: Vec<WindowCommand>) -> io::Result<()> {
+        if self.commands == commands {
+            return Ok(());
+        }
+        let request = WindowRequest::SetCommands(SetCommandsRequest {
+            commands: commands.clone(),
+        });
+        match call(&mut self.connection, request)? {
+            WindowResponse::SetCommands(SetCommandsResponse {}) => {}
+            other => return Err(unexpected(other)),
+        }
+        self.commands = commands;
+        Ok(())
     }
 
     /// `Window::configure` obeys an event of [`Window::wait_events`]. It returns

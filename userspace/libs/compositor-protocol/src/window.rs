@@ -65,7 +65,6 @@ pub struct OpenWindowRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenWindowResponse {}
 
-/// Changes the title of the window.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetTitleRequest {
     pub title: String,
@@ -77,7 +76,6 @@ pub struct SetTitleRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetTitleResponse {}
 
-/// Gives all commands of the window. They replace the earlier commands.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetCommandsRequest {
     pub commands: Vec<WindowCommand>,
@@ -102,21 +100,24 @@ pub struct SetFullScreenRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetFullScreenResponse {}
 
-/// This is a command that the user can start in a window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowCommand {
-    /// The client identifies the command by this text. Each command of a window
-    /// has a different id.
+    /// Each command of a window has a different id.
     pub id: String,
-    /// The user sees this text.
     pub label: String,
     /// A search finds the command by these names and by its label.
     pub other_names: Vec<String>,
     /// The text of the keys, for example `Ctrl+S`.
     pub shortcut: Option<String>,
-    /// A disabled command has the reason here. This is `None` for a command that
-    /// the user can start.
+    /// The user can start only a command without a reason.
     pub disabled_reason: Option<String>,
+}
+
+impl WindowCommand {
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.disabled_reason.is_none()
+    }
 }
 
 /// The buffer has the size of the last [`ConfigureEvent`]. The surface shows the old buffer until
@@ -234,6 +235,8 @@ pub struct CommandRequestedEvent {
 pub enum WindowRequest {
     DisplayInfo(DisplayInfoRequest),
     OpenWindow(OpenWindowRequest),
+    SetTitle(SetTitleRequest),
+    SetCommands(SetCommandsRequest),
     NewBuffer(NewBufferRequest),
     NewWindow(NewWindowRequest),
     Damage(DamageRequest),
@@ -245,6 +248,8 @@ pub enum WindowRequest {
 pub enum WindowResponse {
     DisplayInfo(DisplayInfoResponse),
     OpenWindow(OpenWindowResponse),
+    SetTitle(SetTitleResponse),
+    SetCommands(SetCommandsResponse),
     NewBuffer(NewBufferResponse),
     NewWindow(NewWindowResponse),
     Damage(DamageResponse),
