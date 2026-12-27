@@ -39,6 +39,8 @@ mod shell_view;
 #[cfg(target_os = "muffin")]
 mod surface;
 #[cfg(any(target_os = "muffin", test))]
+mod textures;
+#[cfg(any(target_os = "muffin", test))]
 mod type_ahead;
 #[cfg(target_os = "muffin")]
 mod viewport;

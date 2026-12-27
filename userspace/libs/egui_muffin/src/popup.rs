@@ -175,16 +175,10 @@ struct OpenPopup {
     surface: Surface,
     render_queue: VirtioQueue,
     input: ViewportInput,
-    /// This is the input of the current frame. The first pass of the frame takes its
-    /// events.
-    raw_input: egui::RawInput,
-    /// This is the result of the current frame. The textures are in
-    /// [`Popups::textures`].
-    pub(crate) output: Option<FullOutput>,
-    /// The UI code showed the popup in the last pass.
-    is_shown: bool,
-    /// The compositor closed the popup.
-    is_closed: bool,
+    frame_input: egui::RawInput,
+    frame_output: Option<FullOutput>,
+    was_shown_in_last_pass: bool,
+    was_closed_by_compositor: bool,
 }
 
 impl OpenPopup {
@@ -318,9 +312,6 @@ pub(crate) struct Popups {
     device: Rc<VirtioDevice>,
     /// A popup is after its parent.
     pub(crate) open: Vec<OpenPopup>,
-    /// These are the changes of the egui textures in the passes of the popups, in
-    /// sequence.
-    pub(crate) textures: TexturesDelta,
     /// This is the time of the current frame, in seconds since the start of the app.
     seconds: f64,
     /// `Popup::show` cannot return an error. The frame loop returns it after the frame.
@@ -333,7 +324,6 @@ impl Popups {
             root_connection: root.connection().clone(),
             device: root.device().clone(),
             open: Vec::new(),
-            textures: TexturesDelta::default(),
             seconds: 0.0,
             error: None,
         }

@@ -224,6 +224,7 @@ The files in `userspace/libs/egui_muffin/src` are as follows:
 - `painter.rs` has `Painter` with `MAX_TEXTURE_SIDE = 2048`. For each frame, it uploads the texture deltas. It packs all meshes into one vertex buffer and one `u32` index buffer. It records one `submit` with one `draw_indexed` for each mesh. Then it drains `textures_delta.free`, and the drop releases the GPU resources. `set_target` selects a new window texture and keeps the egui textures.
 - `app.rs` has `App`, and `layer_app.rs` has `LayerApp`.
 - `viewport.rs` has `ViewportInput`. It sets the focus state of egui from `Focus` and builds the `RawInput` of one surface.
+- `textures.rs` collects the texture changes of all passes of a frame, in the sequence of the passes.
 - `popup.rs` has `Popup` and the list of the open popups of an app. `type_ahead.rs` selects the keys that a closed menu gives to its parent.
 - `frame_loop.rs` has the loop of the two apps. When no input of an earlier wait remains, `next_frame` waits until `repaint_at` or the next event and obeys the last `Configure`. The wait includes the events of the popups. Then `next_frame` runs the UI. After that, it tessellates, draws and presents the surface and each popup.
 

@@ -12,6 +12,7 @@ use egui::{Context, FullOutput, OutputCommand, RawInput, Ui, ViewportId};
 use crate::cursor::{cursor_shape, take_progress_request};
 use crate::popup::{Popups, run_popup_viewport, run_ui_code_with_popups};
 use crate::surface::{Surface, wait_readable};
+use crate::textures::TextureChangesOfAllPasses;
 use crate::viewport::ViewportInput;
 use crate::{Painter, WindowRect};
 
@@ -78,9 +79,10 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
     pub(crate) fn new(surface_owner: O) -> io::Result<Self> {
         Context::set_immediate_viewport_renderer(run_popup_viewport);
         let ctx = Context::default();
-        ctx.add_plugin(TextureChanges::default());
+        ctx.add_plugin(TextureChangesOfAllPasses::default());
+        let surface = surface_owner.as_ref();
         Ok(Self {
-            ctx: Context::default(),
+            ctx,
             painter: Painter::new(surface.device().clone(), surface.texture())?,
             input: ViewportInput::default(),
             popups: Rc::new(RefCell::new(Popups::new(surface))),
@@ -236,26 +238,12 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         Ok(has_events)
     }
 
-    fn frame(
-        &mut self,
-        raw_input: RawInput,
-        surface: &mut Surface,
-        mut ui: impl FnMut(&mut Ui),
-    ) -> io::Result<FrameTimes> {
-        let mut times = FrameTimes::default();
+    /// This function draws `frame` and presents the surface and its popups.
+    pub(crate) fn show(&mut self, surface: &mut Surface, frame: Frame) -> io::Result<FrameTimes> {
+        let Frame { output, mut times } = frame;
+        let mut popups = self.popups.borrow_mut();
+        let mut textures = TextureChangesOfAllPasses::take(&self.ctx);
         let started = Instant::now();
-        let popups = self.popups.clone();
-        let mut output = popup::run_with(&popups, || {
-            self.ctx.run_ui(raw_input, |root| {
-                popups.borrow_mut().start_pass();
-                ui(root);
-            })
-        });
-        times.run = started.elapsed();
-
-        let mut popups = popups.borrow_mut();
-        let mut textures = mem::take(&mut popups.textures);
-        textures.append(mem::take(&mut output.textures_delta));
         self.painter.set_textures(&mut textures)?;
         times.paint += started.elapsed();
         popups.take_show_error()?;
