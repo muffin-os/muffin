@@ -224,7 +224,7 @@ impl<T> SurfaceStack<T> {
     /// screen. This is a visible surface. A surface on [`Layer::DropOutline`] or
     /// [`Layer::Tooltip`] takes no input, so the result is the surface below it.
     #[must_use]
-    pub fn input_at(&self, (x, y): (u32, u32)) -> Option<&SurfaceId> {
+    pub fn input_target_at(&self, (x, y): (u32, u32)) -> Option<&SurfaceId> {
         let pixel = Rect {
             x,
             y,
@@ -252,7 +252,7 @@ impl<T> SurfaceStack<T> {
     }
 
     /// An invisible surface with an opacity of 0 is different from a hidden one:
-    /// [`SurfaceStack::input_at`] finds it.
+    /// [`SurfaceStack::input_target_at`] finds it.
     pub fn set_opacity(&mut self, id: &SurfaceId, opacity: Opacity) {
         self.get_mut(id).opacity = opacity;
         self.mark_fully_changed(id);
@@ -536,7 +536,7 @@ mod tests {
             Opacity(0),
         ));
         stack.show(&id);
-        assert_eq!(stack.visible_at((10, 10)), Some(&id));
+        assert_eq!(stack.input_target_at((10, 10)), Some(&id));
         assert_eq!(names_in(&stack, place), ["background", "notification"]);
         let _ = stack.take_changed_rects();
 
@@ -555,29 +555,29 @@ mod tests {
             Layer::Bar,
             Opacity::OPAQUE,
         ));
-        assert_eq!(stack.visible_at((10, 10)), Some(&window));
+        assert_eq!(stack.input_target_at((10, 10)), Some(&window));
 
         stack.show(&bar);
-        assert_eq!(stack.input_at((10, 14)), Some(&bar));
-        assert_eq!(stack.input_at((10, 15)), Some(&window));
-        let background = stack.input_at((30, 15)).unwrap();
+        assert_eq!(stack.input_target_at((10, 14)), Some(&bar));
+        assert_eq!(stack.input_target_at((10, 15)), Some(&window));
+        let background = stack.input_target_at((30, 15)).unwrap();
         assert_eq!(stack.get(background).texture().name, "background");
-        assert_eq!(stack.input_at((SCREEN.width, 0)), None);
+        assert_eq!(stack.input_target_at((SCREEN.width, 0)), None);
     }
 
     #[test]
     fn a_drop_outline_and_a_tooltip_take_no_input() {
-        let mut stack = stack();
+        let mut stack = stack_with_visible_background();
         let window = show_new(&mut stack, "window", rect(0, 0, 50, 50), Layer::Window);
         show_new(&mut stack, "outline", rect(0, 0, 20, 2), Layer::DropOutline);
         assert_eq!(names_in(&stack, rect(0, 0, 1, 1)), ["outline"]);
         assert_eq!(stack.input_at((0, 0)), Some(&window));
         show_new(&mut stack, "tooltip", rect(0, 0, 20, 20), Layer::Tooltip);
         assert_eq!(names_in(&stack, rect(0, 0, 1, 1)), ["tooltip"]);
-        assert_eq!(stack.input_at((0, 0)), Some(&window));
+        assert_eq!(stack.input_target_at((0, 0)), Some(&window));
 
-        let menu = show_new(&mut stack, "menu", rect(0, 0, 10, 10), Layer::Popup);
-        assert_eq!(stack.input_at((0, 0)), Some(&menu));
+        let menu = show_new(&mut stack, "menu", rect(0, 0, 10, 10), Layer::Menu);
+        assert_eq!(stack.input_target_at((0, 0)), Some(&menu));
     }
 
     #[test]
