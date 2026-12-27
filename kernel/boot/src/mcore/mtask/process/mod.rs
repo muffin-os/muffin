@@ -583,6 +583,13 @@ impl Process {
         if live == 0 {
             self.threads.lock().clear();
             self.addr_waiters.lock().clear();
+            // `executable_segments` holds an `Arc` of this process, so the
+            // process never drops and never closes its descriptors. Without
+            // the close here, the peer of a socket waits forever for the end
+            // of the stream. The destructors can notify socket peers, so they
+            // run without the table lock.
+            let descriptors = core::mem::take(&mut *self.file_descriptors.write());
+            drop(descriptors);
         } else if self.terminating.load(Ordering::Acquire) {
             // `terminate_all_tasks` runs in interrupt context, where it is
             // unsafe to take these locks. Instead, the cleanup of each task

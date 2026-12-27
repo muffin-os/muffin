@@ -11,10 +11,15 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::{Command, exit};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 const PATH: &str = "/std-unix-socket";
 /// Enough blocking round trips to hit a wakeup that races the peer's write.
 const ROUND_TRIPS: u32 = 20_000;
+// The kernel closes the descriptors of a process a short time after its exit status is available.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn ping(stream: &mut UnixStream) -> Result<(), Box<dyn Error>> {
     for n in 0..ROUND_TRIPS {
@@ -63,7 +68,19 @@ fn client() -> Result<(), Box<dyn Error>> {
         return Err(format!("client got {reply:?}").into());
     }
     println!("std-unix-socket: client got hello from server");
-    Ok(())
+    let _open_stream = UnixStream::connect(PATH)?;
+    // `exit` runs no destructor, so only the kernel can close the stream.
+    exit(0);
+}
+
+fn await_end_of_stream(mut stream: UnixStream) -> Result<(), Box<dyn Error>> {
+    let (sender, result) = mpsc::channel();
+    // If the kernel does not close the stream, the read blocks without a limit.
+    thread::spawn(move || sender.send(stream.read(&mut [0])));
+    match result.recv_timeout(CLOSE_TIMEOUT)?? {
+        0 => Ok(()),
+        _ => Err("the client sent a byte on the open stream".into()),
+    }
 }
 
 fn server() -> Result<(), Box<dyn Error>> {
@@ -90,5 +107,8 @@ fn server() -> Result<(), Box<dyn Error>> {
         return Err(format!("client exited with {status}").into());
     }
     println!("std-unix-socket: server child exit=0");
+    let (open_stream, _) = listener.accept()?;
+    await_end_of_stream(open_stream)?;
+    println!("std-unix-socket: server got the end of the open stream");
     Ok(())
 }
