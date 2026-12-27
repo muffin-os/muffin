@@ -1,18 +1,24 @@
-use std::time::Instant;
-use std::{io, mem};
+use std::path::Path;
+use std::time::{Duration, Instant};
+use std::{fmt, io, mem};
 
 use compositor_frame::picture::{Caption, Look, Parts};
-use compositor_frame::{FramePainter, FrameSizes};
+use compositor_frame::{CloseTooltip, FramePainter, FrameSizes};
+use compositor_popups::placement;
+use compositor_protocol::popup::{AnchorRect, PopupPlacement, Side};
 use compositor_scene::Screen;
-use compositor_scene::stack::{Layer, Opacity, Rank, SurfaceStack};
+use compositor_scene::stack::{Layer, Opacity, Rank, SurfaceId, SurfaceStack, Texture};
 use compositor_seat::FramePart;
 use compositor_wm::{ActiveCloseButton, Config};
 use gfx::api::Rect;
+use muffin_settings::Action;
+use muffin_theme::Length;
 use muffin_ui::states::State;
 use muffin_ui::{format, probe, tooltip};
 
 use super::surface::{ClientSurface, add_hidden_picture, texture_size};
-use super::{Client, ClientId, Clients};
+use super::window::Window;
+use super::{Client, ClientId, Clients, window_of};
 use crate::gfx_error;
 
 pub struct WindowFrame {
@@ -205,13 +211,20 @@ impl WindowFrame {
             print_place(&format!("{app_id}-frame-{name}"), place);
         }
     }
+
+    fn close_button(&self) -> Rect {
+        self.sizes.close_button(self.tile)
+    }
+
+    pub fn close<T>(self, stack: &mut SurfaceStack<T>) {
+        stack.remove(self.backdrop);
+    }
 }
 
 fn print_place(name: &str, place: Rect) {
     probe::print_widget("compositor", name, place.into());
 }
 
-/// This tooltip is on the screen.
 struct ShownTooltip {
     surface: SurfaceId,
     close_button: Rect,
@@ -272,8 +285,7 @@ impl Decorations {
         }
     }
 
-    /// The caller marks the picture of each frame as old.
-    pub fn set_config(&mut self, config: &Config, screen: &mut Screen) {
+    fn restyle(&mut self, config: &Config, screen: &mut Screen) {
         self.sizes = FrameSizes::new(config.appearance());
         self.painter.set_appearance(config.appearance().clone());
         self.remove_tooltip(screen);
@@ -357,16 +369,114 @@ impl Decorations {
             print_place(format_args!("drop-outline"), outline);
         }
     }
+
+    pub fn dismiss_tooltip(&mut self) {
+        self.tooltip.dismiss();
+    }
+
+    pub fn tooltip_deadline(&self, config: &Config) -> Option<Instant> {
+        self.tooltip.appears_at(config.tooltip_delay())
+    }
+
+    fn remove_tooltip(&mut self, screen: &mut Screen) {
+        if let Some(ShownTooltip { surface, .. }) = self.shown_tooltip.take() {
+            screen.scene_mut().surfaces_mut().remove(surface);
+        }
+    }
+
+    fn update_tooltip(
+        &mut self,
+        hovered_button_window: Option<ClientId>,
+        pointer: (u32, u32),
+        now: Instant,
+        config: &Config,
+        close_button_of: impl Fn(ClientId) -> Option<Rect>,
+        screen: &mut Screen,
+    ) -> io::Result<()> {
+        self.tooltip
+            .update(hovered_button_window, pointer, now, config.tooltip_delay());
+        let visible_button = self
+            .tooltip
+            .window_with_visible_tooltip()
+            .and_then(close_button_of);
+        let shown_button = self
+            .shown_tooltip
+            .as_ref()
+            .map(|tooltip| tooltip.close_button);
+        if shown_button == visible_button {
+            return Ok(());
+        }
+        self.remove_tooltip(screen);
+        match visible_button {
+            Some(close_button) => self.show_tooltip(close_button, config, screen),
+            None => Ok(()),
+        }
+    }
+
+    fn show_tooltip(
+        &mut self,
+        close_button: Rect,
+        config: &Config,
+        screen: &mut Screen,
+    ) -> io::Result<()> {
+        let shortcut = format::shortcut(config.shortcuts().get(Action::CloseWindow));
+        let text = tooltip::join_parts(&[&Action::CloseWindow.label(), &shortcut]);
+        let screen_size = screen.size();
+        let (width, height) = self.painter.tooltip_size(&text, screen_size);
+        let anchor = AnchorRect {
+            x: close_button.x.cast_signed(),
+            y: close_button.y.cast_signed(),
+            width: close_button.width,
+            height: close_button.height,
+        };
+        let placement = PopupPlacement {
+            anchor,
+            side: Side::Below,
+            gap: config.appearance().display_pixels(Length::Space4),
+            width,
+            height,
+        };
+        let place = placement::place(&placement, (0, 0), screen_size);
+        let scene = screen.scene_mut();
+        let surface = scene
+            .add(place, Layer::Tooltip, Opacity::OPAQUE)
+            .map_err(gfx_error)?;
+        let texture = scene.surfaces().get(&surface).texture();
+        self.painter.draw_tooltip(texture, &text)?;
+        scene.surfaces_mut().show(&surface);
+        self.shown_tooltip = Some(ShownTooltip {
+            surface,
+            close_button,
+        });
+        if self.is_printing_places {
+            print_place("close-tooltip", place);
+        }
+        Ok(())
+    }
 }
 
-fn tooltip_delay(config: &Config) -> Duration {
-    config.theme().times().tooltip_delay
+fn close_button_state(active: Option<ActiveCloseButton>, window: ClientId) -> State {
+    match active {
+        Some(button) if ClientId::from(button.window) == window => {
+            if button.is_pressed {
+                State::Pressed
+            } else {
+                State::Hover
+            }
+        }
+        _ => State::Default,
+    }
 }
 
 impl Clients {
-    /// This function draws each visible frame that changed, the outline of a drag, and the
-    /// tooltip. The next refresh of the screen shows them.
-    pub fn draw_frames(&mut self, now: Instant, screen: &mut Screen) -> io::Result<()> {
+    pub(super) fn restyle_decorations(&mut self, config: &Config, screen: &mut Screen) {
+        self.decorations.restyle(config, screen);
+        for window in self.clients.values_mut().filter_map(Client::window_mut) {
+            window.restyle_frame(self.decorations.frame_sizes());
+        }
+    }
+
+    pub fn draw_decorations(&mut self, now: Instant, screen: &mut Screen) -> io::Result<()> {
         // A window keeps the look with the focus while one of its menus has the keyboard.
         let focused = self
             .seat
@@ -393,22 +503,17 @@ impl Clients {
             };
             self.decorations.draw_window_frame(window, look, screen)?;
         }
-        self.draw_drop_outline(screen)
-    }
-
-    fn draw_drop_outline(&self, screen: &mut Screen) -> io::Result<()> {
-        let scene = screen.scene_mut();
-        match self.frames.drop_outline {
-            Some(place) => {
-                let config = self.windows.config();
-                scene
-                    .show_drop_outline(place, config.window_border_px(), config.drop_outline_argb())
-                    .map_err(gfx_error)
-            }
-            None => {
-                scene.hide_drop_outline();
-                Ok(())
-            }
-        }
+        let config = self.windows.config();
+        self.decorations.draw_drop_outline(config, screen)?;
+        let hovered_button_window = active_button.map(|button| ClientId::from(button.window));
+        let close_button_of = |id| Some(window_of(&self.clients, id)?.frame().close_button());
+        self.decorations.update_tooltip(
+            hovered_button_window,
+            pointer,
+            now,
+            config,
+            close_button_of,
+            screen,
+        )
     }
 }

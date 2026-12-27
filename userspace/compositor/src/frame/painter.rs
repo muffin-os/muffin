@@ -6,13 +6,12 @@ use egui::epaint::ClippedShape;
 use egui::{Context, Pos2, RawInput, Rect, TexturesDelta, Ui, Vec2};
 use egui_muffin::{MAX_TEXTURE_SIDE, Painter};
 use gfx::backend::virtio::{VirtioDevice, VirtioTexture};
-use muffin_theme::Role;
+use muffin_theme::{Length, Role};
 use muffin_ui::style::{self, Appearance};
+use muffin_ui::tooltip::Caption as TooltipCaption;
 
 use crate::picture::{self, Caption, Look, Parts};
 
-/// `FramePainter` draws frames with one egui context. A frame has no egui
-/// widget, because the compositor gives the input of the user to the window management.
 pub struct FramePainter {
     ctx: Context,
     painter: Painter,
@@ -59,6 +58,23 @@ impl FramePainter {
 
     pub fn draw_empty_content(&mut self, texture: &VirtioTexture) -> io::Result<()> {
         self.draw(texture, false, |ui| picture::show_empty_content(ui))
+    }
+
+    pub fn tooltip_size(&mut self, text: &str, screen_size: (u32, u32)) -> (u32, u32) {
+        let Pass {
+            result: size,
+            pixels_per_point,
+            ..
+        } = self.run(screen_size, true, |ui| tooltip_caption(ui, text).size());
+        let pixels = size * pixels_per_point;
+        (pixels.x.round() as u32, pixels.y.round() as u32)
+    }
+
+    /// `texture` has the size that [`FramePainter::tooltip_size`] returns for `text`.
+    pub fn draw_tooltip(&mut self, texture: &VirtioTexture, text: &str) -> io::Result<()> {
+        self.draw(texture, true, |ui| {
+            tooltip_caption(ui, text).paint(ui.painter(), ui.max_rect().min);
+        })
     }
 
     fn draw<T>(

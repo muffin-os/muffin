@@ -162,17 +162,15 @@ impl Compositor {
             let now = Instant::now();
             self.clients.beat(now);
             self.clients.route_waiting_keys(now, &mut self.screen);
-            self.clients.remove_abandoned_windows(&mut self.screen)?;
-            self.clients.draw_frames(now, &mut self.screen)?;
+            self.clients
+                .disconnect_clients_of_abandoned_windows(&mut self.screen)?;
+            self.clients.draw_decorations(now, &mut self.screen)?;
             self.clients.advance_fades(now, &mut self.screen);
             self.screen.refresh().map_err(gfx_error)?;
-            self.clients.flush(&mut self.screen)?;
+            self.clients.publish_snapshot_and_flush(&mut self.screen)?;
         }
     }
 
-    /// This function returns `None` when it is time to write the unsent
-    /// messages again, to examine the answers of the clients, to route the keys that wait
-    /// for a surface, or to draw the next step of a fade.
     fn next_event(&self, events: &Receiver<Event>) -> io::Result<Option<Event>> {
         let until_write_retry = self
             .clients
@@ -224,7 +222,7 @@ fn run() -> io::Result<Infallible> {
     let config = Config::load();
     let mut screen =
         Screen::open(config.desktop_argb(), clients::cursor_look(&config)).map_err(gfx_error)?;
-    let (width, height) = (screen.width(), screen.height());
+    let (width, height) = screen.size();
     println!("compositor: gpu scanout {width}x{height}");
     let start = Instant::now();
     screen.refresh().map_err(gfx_error)?;

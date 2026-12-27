@@ -37,6 +37,7 @@ use compositor_shell::Shell;
 use compositor_wm::{Config, PointerPlace, ShortcutUse, WindowManager};
 use egui_muffin::WindowRect;
 use gfx::backend::virtio::VirtioTexture;
+use libinput::KeyState;
 
 use self::frame::Decorations;
 use self::opened_surface::OpenedSurface;
@@ -284,7 +285,7 @@ impl Clients {
             ..
         } = event
         {
-            self.frames.press_key();
+            self.decorations.dismiss_tooltip();
         }
         if self.waiting_keys.end_at_super_or_button_press(event) {
             while let Some(key) = self.waiting_keys.pop_ready_key() {
@@ -502,10 +503,7 @@ impl Clients {
         screen
             .set_cursor_look(cursor_look(&config))
             .map_err(gfx_error)?;
-        self.frames.set_config(&config, screen);
-        for window in self.clients.values_mut().filter_map(Client::window_mut) {
-            window.set_frame_sizes(self.frames.sizes());
-        }
+        self.restyle_decorations(&config, screen);
         self.windows.set_config(config);
         self.update_screen_and_seat(screen);
         Ok(())
@@ -577,7 +575,7 @@ impl Clients {
         screen
             .set_cursor_look(cursor_look(&config))
             .map_err(gfx_error)?;
-        self.frames.set_config(&config);
+        self.frames.set_config(&config, screen);
         for window in self.clients.values_mut().filter_map(Client::window_mut) {
             window.set_frame_sizes(self.frames.sizes());
         }
@@ -753,8 +751,19 @@ impl Clients {
         }
     }
 
-    /// This function returns the time at which [`Clients::beat`],
-    /// [`Clients::route_waiting_keys`], or [`Clients::advance_fades`] has work.
+    fn send_seat_events(&mut self, events: Vec<(ClientId, SeatEvent)>) {
+        for (id, event) in events {
+            self.push_event(id, Event::Seat(event));
+        }
+    }
+
+    fn push_event(&mut self, id: ClientId, event: Event) {
+        // The seat can have an event for a client that just ended.
+        if let Some(client) = self.clients.get_mut(&id) {
+            client.outbox.push_event(event);
+        }
+    }
+
     pub fn next_deadline(&self) -> Option<Instant> {
         let clients = || self.clients.values();
         let beats = clients().filter_map(|client| client.window()?.next_beat());
@@ -762,7 +771,7 @@ impl Clients {
         beats
             .chain(fade_steps)
             .chain(self.waiting_keys.deadline())
-            .chain(self.frames.next_deadline(self.windows.config()))
+            .chain(self.decorations.tooltip_deadline(self.windows.config()))
             .min()
     }
 
