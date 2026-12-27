@@ -52,9 +52,10 @@ mod frame_loop {
         mut show: impl FnMut(&mut Ui),
     ) -> io::Result<()> {
         let source = ThemeSource::system();
-        let appearance = source.load();
         let mut app = App::open_with(options)?;
-        style::apply(app.context(), appearance);
+        // The window gets no event for a change of the settings before its connection, so we
+        // read them after it connects.
+        style::apply(app.context(), source.load());
         super::prepare_input(app.context());
         probe::install(app.context(), probe_name);
         audit::install(app.context());

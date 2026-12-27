@@ -43,14 +43,20 @@ rust_binary(
     ],
 )
 
-# `app-frame` starts `app-frame-strip`, so `app-frame-strip` is not a service.
+# The window connects while `late-compositor` replaces the dark theme by the light one. The test
+# fails if the window keeps the theme from the time before its connection.
 ui_test(
     name = "app_frame",
-    contents = {"etc/muffin/settings.yaml": "theme: light\n"},
+    contents = {
+        "etc/muffin/late-settings.yaml": "theme: light\n",
+        "etc/muffin/settings.yaml": "theme: dark\n",
+        "etc/services/compositor.yaml": "exec: /bin/late-compositor\n",
+    },
     files = {
         "bin/app-frame": ":demo",
         "bin/app-frame-launcher": ":launcher",
         "bin/app-frame-strip": ":strip",
+        "bin/late-compositor": "//tests/ui/notifications:late_compositor",
     },
     services = [
         "app-frame",
