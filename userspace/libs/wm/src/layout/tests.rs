@@ -230,8 +230,7 @@ fn exchange_changes_only_the_two_windows() {
 
     layout.exchange(A, D).unwrap();
 
-    let windows: Vec<_> = layout.tiles().iter().map(|tile| tile.window).collect();
-    assert_eq!(windows, [D, B, C, A]);
+    assert_eq!(layout.windows(), [D, B, C, A]);
     assert_eq!(bounds(&layout), bounds(&dwindle(&[A, B, C, D])));
     assert_eq!(
         layout.exchange(A, WindowId(9)),
@@ -406,9 +405,34 @@ fn right_edge_or_bottom_edge_moves_if_a_window_is_beside_it() {
         rect(642, 416, 331, 380)
     );
 
-    // A has the full height, so it has no edge that can move.
-    let mut layout = dwindle(&[A, B, C, D]);
-    assert_eq!(layout.move_edge(A, Axis::Vertical, 16), None);
+    let at_right_edge_of_work_area =
+        [B, D].map(|window| bounds_after_move(window, Axis::Horizontal));
+    assert_eq!(
+        at_right_edge_of_work_area,
+        [rect(658, 32, 618, 380), rect(977, 416, 299, 380)]
+    );
+
+    assert_eq!(
+        bounds_after_move(B, Axis::Vertical),
+        rect(642, 32, 634, 396)
+    );
+    assert_eq!(
+        bounds_after_move(C, Axis::Vertical),
+        rect(642, 432, 315, 364)
+    );
+}
+
+#[test]
+fn edge_of_a_window_with_the_full_height_does_not_move() {
+    let mut layout = dwindle(&[A, B]);
+
+    assert_eq!(layout.move_edge(A, Axis::Vertical, 16), Ok(0));
+
+    assert_eq!(bounds(&layout), bounds(&dwindle(&[A, B])));
+    assert_eq!(
+        layout.move_edge(C, Axis::Vertical, 16),
+        Err(LayoutError::UnknownWindow(C))
+    );
 }
 
 #[test]

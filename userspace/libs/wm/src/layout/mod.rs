@@ -73,6 +73,23 @@ pub struct Geometry {
     pub border: u32,
 }
 
+/// The place of the window that fills the work area in the order of all
+/// windows. [`Display`](fmt::Display) gives the text for the menu bar, for
+/// example `1 of 3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FillPosition {
+    /// The first window has the ordinal 1.
+    pub ordinal: usize,
+    /// The number of windows in the layout.
+    pub count: usize,
+}
+
+impl fmt::Display for FillPosition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} of {}", self.ordinal, self.count)
+    }
+}
+
 /// The reason why a [`Layout`] did not change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutError {
@@ -108,8 +125,7 @@ impl Error for LayoutError {}
 #[derive(Debug, Clone)]
 pub struct Layout {
     geometry: Geometry,
-    /// `None` if the layout has no window.
-    root: Option<Node>,
+    root: Node,
 }
 
 impl Layout {
@@ -117,7 +133,7 @@ impl Layout {
     pub fn new(geometry: Geometry) -> Layout {
         Layout {
             geometry,
-            root: None,
+            root: Node::Window(first_window),
         }
     }
 
@@ -126,13 +142,36 @@ impl Layout {
         self.geometry = geometry;
     }
 
-    /// The tiles of all windows, in the order of the windows.
-    pub fn tiles(&self) -> Vec<Tile> {
-        let mut tiles = Vec::new();
-        if let Some(root) = &self.root {
-            root.collect_tiles(self.tiled_area(), self.geometry.gap, &mut tiles);
+    /// Changes the kind. The windows keep their order and the fill state, and
+    /// get the places that they have if the user opens them in this order.
+    pub fn set_kind(&mut self, kind: LayoutKind) {
+        if self.kind == kind {
+            return;
         }
-        tiles
+        let windows = self.windows();
+        self.kind = kind;
+        self.root = None;
+        let mut previous = None;
+        for window in windows {
+            self.put_after(window, previous.and_then(|previous| self.tile(previous)));
+            previous = Some(window);
+        }
+    }
+
+    /// At each split, the windows on the left or at the top come first.
+    pub fn windows(&self) -> Vec<WindowId> {
+        self.tiles().into_iter().map(|tile| tile.window).collect()
+    }
+
+    /// The tiles have the order of [`Layout::windows`].
+    pub fn tiles(&self) -> Vec<Tile> {
+        match self.filled {
+            Some(window) => vec![Tile {
+                window,
+                bounds: self.tiled_area(),
+            }],
+            None => self.split_tiles(),
+        }
     }
 
     /// Adds `window`. It splits `target` along the longer side into two equal
@@ -140,13 +179,13 @@ impl Layout {
     /// pixels is odd, `window` gets one pixel more.
     ///
     /// Without a `target`, `window` splits the largest window. The first window
-    /// gets the full work area.
+    /// gets the full work area. A new window ends the fill state.
     pub fn insert(
         &mut self,
         window: WindowId,
         target: Option<WindowId>,
     ) -> Result<(), LayoutError> {
-        let tiles = self.tiles();
+        let tiles = self.split_tiles();
         let find = |window| tiles.iter().find(|tile| tile.window == window);
         if find(window).is_some() {
             return Err(LayoutError::DuplicateWindow(window));
@@ -160,8 +199,9 @@ impl Layout {
         Ok(())
     }
 
-    /// Removes `window`. The other part of its split takes the full space. If
-    /// `window` fills the work area, the fill state ends.
+    /// Removes `window` and returns the window that gets its place. If more than
+    /// one window gets a part of its place, the result is the window next to the
+    /// middle of `window`.
     ///
     /// If `window` is the large window of [`LayoutKind::LargeAndColumn`], the
     /// top window of the column takes its place. The windows that stay in the
@@ -213,15 +253,12 @@ impl Layout {
     }
 
     /// The window next to the middle of `window` in `direction`. `None` if
-    /// `window` is at that edge of the work area or is not in the layout.
-    ///
-    /// In the fill state, right and down give the next window in the order of
-    /// the windows, and left and up give the window before. The first window
-    /// comes after the last one.
-    pub fn neighbor(&self, window: WindowId, direction: Direction) -> Option<WindowId> {
-        if self.filled.is_some() {
-            return self.neighbor_in_order(window, direction);
-        }
+    /// `window` is at that edge of the work area.
+    pub fn neighbor(
+        &self,
+        window: WindowId,
+        direction: Direction,
+    ) -> Result<Option<WindowId>, LayoutError> {
         let tile = self.tile(window)?;
         let split = self.innermost_split_beside(window, direction);
         Ok(split
@@ -324,22 +361,7 @@ impl Layout {
     pub fn fill_position(&self) -> Option<FillPosition> {
         let filled = self.filled?;
         let windows = self.windows();
-        let index = windows.iter().position(|&window| window == filled)?;
-        Some(FillPosition {
-            ordinal: index + 1,
-            count: windows.len(),
-        })
-    }
-
-    /// The split that the user can drag at `point`. The target is the gap and
-    /// the border on each side of the gap. If the targets of two splits
-    /// overlap, the outer split is the result. In the fill state, no split is
-    /// visible.
-    pub fn split_at(&self, point: Point) -> Option<Split> {
-        if self.filled.is_some() {
-            return None;
-        }
-        self.splits()
+        let index = windows
             .iter()
             .find(|split| split.drag_target(self.geometry.border).contains(point))
             .map(PlacedSplit::id)
@@ -439,7 +461,192 @@ impl Layout {
             windows.len() - 1
         };
         let neighbor = windows[(index + step) % windows.len()];
-        (neighbor != window).then_some(neighbor)
+        Ok((neighbor != window).then_some(neighbor))
+    }
+
+    /// Exchanges the positions and the sizes of two windows.
+    pub fn exchange(&mut self, one: WindowId, other: WindowId) -> Result<(), LayoutError> {
+        for window in [one, other] {
+            if !self.contains(window) {
+                return Err(LayoutError::UnknownWindow(window));
+            }
+        }
+        self.root.exchange(one, other);
+        Ok(())
+    }
+
+    /// `None` if `point` is on a gap or outside the work area.
+    pub fn window_at(&self, point: Point) -> Option<WindowId> {
+        Some(self.tile_at(point)?.window)
+    }
+
+    /// The area that `dragged` gets from [`Layout::drop_window`]. `None` if
+    /// `point` is not on a different window.
+    pub fn drop_outline(
+        &self,
+        dragged: WindowId,
+        point: Point,
+    ) -> Result<Option<Rect>, LayoutError> {
+        let mut result = self.clone();
+        if result.drop_window(dragged, point)?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(result.tile(dragged)?.bounds))
+    }
+
+    /// Moves `dragged` to the half of the window at `point` that contains
+    /// `point`. Returns the window at `point`. The result is `None` and nothing
+    /// changes if `point` is not on a different window.
+    ///
+    /// In [`TilingLayout::Dwindle`], the halves divide the longer side of the
+    /// window at `point`.
+    ///
+    /// In [`TilingLayout::Column`], `dragged` goes before or after the window at
+    /// `point` in the order of the windows. The halves are left and right for
+    /// the large window, and top and bottom in the column. All windows of the
+    /// column then have the same height.
+    pub fn drop_window(
+        &mut self,
+        dragged: WindowId,
+        point: Point,
+    ) -> Result<Option<WindowId>, LayoutError> {
+        if !self.contains(dragged) {
+            return Err(LayoutError::UnknownWindow(dragged));
+        }
+        let Some(target) = self
+            .tile_at(point)
+            .filter(|target| target.window != dragged)
+        else {
+            return Ok(None);
+        };
+        let axis = match self.tiling {
+            TilingLayout::Dwindle => target.bounds.longer_axis(),
+            TilingLayout::Column if self.is_large(target.window) => Axis::Horizontal,
+            TilingLayout::Column => Axis::Vertical,
+        };
+        self.put_beside(dragged, target.window, target.bounds.half_at(point, axis));
+        Ok(Some(target.window))
+    }
+
+    /// The split that the user can drag at `point`. The user can take a split at
+    /// its gap and at the border on each side of the gap. If this is true for
+    /// two splits, the result is the outer one.
+    pub fn split_at(&self, point: Point) -> Option<SplitId> {
+        self.splits_outermost_first()
+            .iter()
+            .find(|split| {
+                split
+                    .drag_target(self.geometry.spacing.border)
+                    .contains(point)
+            })
+            .map(PlacedSplit::id)
+    }
+
+    /// The area of the gap of `split`. `None` if the layout does not have
+    /// `split`.
+    pub fn gap(&self, split: SplitId) -> Option<Rect> {
+        self.splits_outermost_first()
+            .iter()
+            .find(|placed| placed.id() == split)
+            .map(PlacedSplit::gap)
+    }
+
+    pub(crate) fn signed_offset_from_gap(&self, split: SplitId, point: Point) -> Option<i32> {
+        let gap = self.gap(split)?;
+        Some(gap.signed_offset_to(point, split.movement_axis))
+    }
+
+    /// Moves `split` by `delta` pixels to the right or to the bottom. The split
+    /// stops when one of its two parts is 0 pixels long.
+    ///
+    /// Returns the pixels that the split moved, or `None` if the layout does not
+    /// have `split`.
+    pub fn move_split(&mut self, split: SplitId, delta: i32) -> Option<i32> {
+        self.root.move_split(
+            self.geometry.work_area_inside_edge_gap(),
+            self.geometry.spacing.gap,
+            split,
+            delta,
+        )
+    }
+
+    /// Moves the right edge of `window` for [`Axis::Horizontal`], or its bottom
+    /// edge for [`Axis::Vertical`]. If that edge is at the edge of the work
+    /// area, the opposite edge moves. [`Layout::move_split`] gives the direction
+    /// and the limit of the movement.
+    ///
+    /// Returns the pixels that the edge moved. The result is 0 if the two edges
+    /// are at the edges of the work area.
+    pub fn move_edge(
+        &mut self,
+        window: WindowId,
+        axis: Axis,
+        delta: i32,
+    ) -> Result<i32, LayoutError> {
+        if !self.contains(window) {
+            return Err(LayoutError::UnknownWindow(window));
+        }
+        let split = self
+            .innermost_split_beside(window, axis.forward())
+            .or_else(|| self.innermost_split_beside(window, axis.backward()))
+            .map(|split| split.id());
+        let Some(split) = split else {
+            return Ok(0);
+        };
+        let moved = self.move_split(split, delta);
+        Ok(moved.expect("the split is in the layout"))
+    }
+
+    pub(crate) fn contains(&self, window: WindowId) -> bool {
+        self.root.contains(window)
+    }
+
+    pub(crate) fn work_area_inside_edge_gap(&self) -> Rect {
+        self.geometry.work_area_inside_edge_gap()
+    }
+
+    fn put_beside(&mut self, window: WindowId, target: WindowId, half: Direction) {
+        match self.tiling {
+            TilingLayout::Dwindle => {
+                self.root.remove(window);
+                self.root.insert_beside(window, target, half);
+            }
+            TilingLayout::Column => {
+                let mut windows = self.windows();
+                windows.retain(|&other| other != window);
+                let target_index = windows
+                    .iter()
+                    .position(|&other| other == target)
+                    .expect("the target is a different window of the layout");
+                windows.insert(target_index + usize::from(half.is_forward()), window);
+                let [large, ref column_above_bottom @ .., bottom] = windows[..] else {
+                    unreachable!("the list has `window` and `target`");
+                };
+                self.root
+                    .rearrange_with_large_window(large, column_above_bottom, bottom);
+            }
+        }
+    }
+
+    fn successor(&self, removed: Tile) -> Option<WindowId> {
+        if self.is_large(removed.window) {
+            return self.windows().get(1).copied();
+        }
+        self.splits_outermost_first().iter().find_map(|split| {
+            let direction = split.direction_to_sibling(removed.window)?;
+            Some(split.window_across(removed.bounds, direction, self.geometry.spacing.gap))
+        })
+    }
+
+    fn is_large(&self, window: WindowId) -> bool {
+        self.tiling == TilingLayout::Column && self.root.first_window() == window
+    }
+
+    fn tile(&self, window: WindowId) -> Result<Tile, LayoutError> {
+        self.tiles()
+            .into_iter()
+            .find(|tile| tile.window == window)
+            .ok_or(LayoutError::UnknownWindow(window))
     }
 
     fn tile_at(&self, point: Point) -> Option<Tile> {
@@ -448,25 +655,7 @@ impl Layout {
             .find(|tile| tile.bounds.contains(point))
     }
 
-    /// The tiles of all windows without the fill state, in the order of the
-    /// windows.
-    fn split_tiles(&self) -> Vec<Tile> {
-        let mut tiles = Vec::new();
-        if let Some(root) = &self.root {
-            root.collect_tiles(self.tiled_area(), self.geometry.gap, &mut tiles);
-        }
-        tiles
-    }
-
-    /// The tile of `window` without the fill state.
-    fn tile(&self, window: WindowId) -> Option<Tile> {
-        self.split_tiles()
-            .into_iter()
-            .find(|tile| tile.window == window)
-    }
-
-    /// All splits. A split comes before the splits inside it.
-    fn splits(&self) -> Vec<PlacedSplit<'_>> {
+    fn splits_outermost_first(&self) -> Vec<PlacedSplit<'_>> {
         let mut splits = Vec::new();
         self.root.collect_splits_outermost_first(
             self.geometry.work_area_inside_edge_gap(),
