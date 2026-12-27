@@ -242,9 +242,9 @@ impl<'a> Dialog<'a> {
 
     /// Disables the button that starts the command when there is a reason, for
     /// example because a text of the form is not valid. The reason is one short
-    /// sentence. The dialog shows it next to the buttons.
-    pub const fn disabled(mut self, reason: Option<&'a str>) -> Self {
-        self.disabled_reason = reason;
+    /// sentence, which the dialog shows near the buttons.
+    pub const fn action_disabled_reason(mut self, reason: Option<&'a str>) -> Self {
+        self.action_disabled_reason = reason;
         self
     }
 
@@ -329,6 +329,14 @@ impl<'a> Dialog<'a> {
         if !open.has_first_focus && !ctx.will_discard() {
             self.give_first_focus(&ctx, body.first_control, &action, &cancel);
             OpenDialog::note_first_focus(&ctx);
+        }
+        if self.running.is_some()
+            && ctx.memory(|memory| memory.focused().is_none())
+            && OverlayHost::is_top(&ctx, ui.layer_id())
+        {
+            // The program can disable its controls while the command runs. Then no
+            // control has the focus, and `Cancel` gets it.
+            give_focus(&cancel);
         }
         ShownDialog {
             rect,
@@ -494,11 +502,8 @@ impl<'a> Dialog<'a> {
         let cancel = Button::standard(CANCEL)
             .id_salt("cancel")
             .show(&mut button_ui(ui, place));
-        if loses_focus {
-            // A disabled button cannot have the focus, and the dialog always shows
-            // the focus.
-            cancel.response.request_focus();
-            ctx.request_repaint();
+        if action_loses_focus {
+            give_focus(&ctx, cancel.response.id);
         }
         DialogButtons { action, cancel }
     }
@@ -1019,10 +1024,10 @@ fn is_focus_cut_off(ui: &Ui) -> bool {
     })
 }
 
-/// Gives the focus to `button`. The user sees its focus ring in the next frame.
-fn give_focus(button: &Interaction) {
-    button.response.request_focus();
-    button.response.ctx.request_repaint();
+fn give_focus(ctx: &Context, control: Id) {
+    ctx.memory_mut(|memory| memory.request_focus(control));
+    // The control is already painted without its focus ring in this frame.
+    ctx.request_repaint();
 }
 
 /// Scrolls to the control with the focus if the focus is new, if a key that is not a modifier
@@ -1185,10 +1190,9 @@ mod tests {
         is_dialog_open: bool,
         form: Form,
         name: String,
-        /// The dialog stays open after the answer `Confirm`, and its command runs.
-        runs_command: bool,
-        opener_count: u32,
-        page_count: u32,
+        has_long_command: bool,
+        opener_activation_count: u32,
+        page_activation_count: u32,
         answers: Vec<Answer>,
     }
 
@@ -1275,9 +1279,9 @@ mod tests {
                 is_dialog_open: true,
                 form: Form::Absent,
                 name: String::new(),
-                runs_command: false,
-                opener_count: 0,
-                page_count: 0,
+                has_long_command: false,
+                opener_activation_count: 0,
+                page_activation_count: 0,
                 answers: vec![],
             }
         }
@@ -1331,23 +1335,19 @@ mod tests {
             let mut dialog = None;
             if self.is_dialog_open {
                 let output = self.dialog.show(ui, self.area, |ui| {
-                    self.has_form.then(|| {
-                        let reason = self.disables_form.then_some(MESSAGE);
+                    (self.form != Form::Absent).then(|| {
+                        let reason = (self.form == Form::Disabled).then_some(MESSAGE);
                         let input = TextInput::new("Name", &mut self.name)
-                            .disabled(reason)
+                            .disabled_reason(reason)
                             .show(ui);
-                        if self.has_menu {
-                            let menu = Overlay {
-                                id: Id::unique("menu"),
-                                name: "menu",
-                                kind: OverlayKind::Menu,
-                                place: OverlayPlace::Below {
+                        if self.form == Form::WithOpenMenu {
+                            show_menu(
+                                ui,
+                                OverlayPlace::Below {
                                     control: input.rect,
                                     gap: 0.0,
                                 },
-                                size: vec2(80.0, 40.0),
-                            };
-                            OverlayHost::show(ui, menu, |_| {});
+                            );
                         }
                         focus_in_body = input.has_focus().then_some("name");
                         input_id = Some(input.response.id);
@@ -2117,6 +2117,49 @@ mod tests {
     }
 
     #[test]
+    fn given_command_when_program_disables_the_input_with_the_focus_then_focus_on_cancel() {
+        let mut program = Program::new(Dialog::primary(TITLE, "Export")).with_form();
+        program.has_long_command = true;
+        assert_eq!(program.settle().focus(), "name");
+        program.press_key(Key::Enter);
+        assert_eq!(program.settle().focus(), "name");
+
+        program.form = Form::Disabled;
+        assert_eq!(program.settle().focus(), "cancel");
+        program.press_key(Key::Space);
+        assert_eq!(program.answers, [Answer::Confirm, Answer::Cancel]);
+    }
+
+    #[test]
+    fn given_no_command_when_program_removes_the_input_with_the_focus_then_not_on_cancel() {
+        let mut program = Program::new(Dialog::primary(TITLE, "Export")).with_form();
+        assert_eq!(program.settle().focus(), "name");
+
+        program.form = Form::Absent;
+        program.settle();
+
+        // The user can press `Space` two times on a button of the form that the program removes
+        // after the first press. The second press must not cancel the dialog.
+        assert_eq!(program.settle().focus(), "nothing");
+        program.press_key(Key::Space);
+        assert_eq!(program.answers, []);
+    }
+
+    #[test]
+    fn given_command_when_menu_opens_and_closes_then_focus_stays_on_its_control() {
+        let mut program = Program::new(Dialog::primary(TITLE, "Export")).with_form();
+        program.has_long_command = true;
+        program.settle();
+        program.press_key(Key::Enter);
+        for _ in 0..2 {
+            program.form = Form::WithOpenMenu;
+            assert_eq!(program.settle().focus(), "nothing");
+            program.form = Form::Enabled;
+            assert_eq!(program.settle().focus(), "name");
+        }
+    }
+
+    #[test]
     fn given_command_and_reason_when_command_runs_then_only_its_message() {
         let mut program = Program::new(Dialog::primary(TITLE, "Export"));
         program.has_long_command = true;
@@ -2190,6 +2233,25 @@ mod tests {
                 assert_eq!(frame.dialog().body.text.unwrap().top(), text.top() - 28.0);
             }
         }
+    }
+
+    #[test]
+    fn given_running_command_when_dialog_opens_then_first_control_has_the_focus() {
+        let mut program =
+            Program::new(Dialog::primary(TITLE, "Export").text(text_longer_than_window()));
+        program.dialog = program.dialog.running(Some(started_command(&program.ctx)));
+
+        // The scrollbar appears, so egui discards the first pass. The dialog must not give the
+        // focus to a button in that pass.
+        assert_eq!(program.settle().focus(), "view");
+        let before = program.frame(vec![]).dialog().body.text.unwrap();
+        let after = program
+            .press_key(Key::ArrowDown)
+            .dialog()
+            .body
+            .text
+            .unwrap();
+        assert_eq!(after.top(), before.top() - 28.0);
     }
 
     #[test]

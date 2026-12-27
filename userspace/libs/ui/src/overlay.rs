@@ -583,7 +583,13 @@ impl OverlayHost {
     }
 
     pub(crate) fn keyboard_layer(ctx: &Context) -> Option<LayerId> {
-        Self::with_current_viewport(ctx, |overlays| overlays.keyboard_layer())
+        Self::with_current_viewport(ctx, |overlays| {
+            top_overlay(overlays.prev_pass.iter()).map(|open| open.overlay.layer())
+        })
+    }
+
+    pub(crate) fn is_top(ctx: &Context, layer: LayerId) -> bool {
+        Self::with_current_viewport(ctx, |overlays| overlays.is_top(layer))
     }
 
     pub(crate) fn is_shown(ctx: &Context, layer: LayerId) -> bool {
