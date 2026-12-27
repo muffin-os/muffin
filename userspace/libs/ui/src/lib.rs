@@ -5,6 +5,7 @@
 //!   length of each token.
 //! - [`text`] has the text styles, and [`fonts`] has their typefaces.
 //! - [`scale`] rounds the sizes of the design to full pixels of the display.
+//! - [`pattern`] paints the desktop.
 
 pub mod app;
 pub mod audit;
@@ -17,6 +18,7 @@ pub mod icons;
 pub mod keys;
 pub mod menu_structure;
 pub mod overlay;
+pub mod pattern;
 pub mod runtime;
 pub mod scale;
 pub mod states;
