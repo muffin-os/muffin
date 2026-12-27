@@ -40,7 +40,7 @@ The frame flow is as follows:
 1. `Window::open` sends `DisplayInfo` and `NewWindow` and receives the fd of the window texture (`userspace/libs/egui_muffin/src/window.rs`). The caller gives a function from the screen size to the window size.
 2. The window imports the fd on its own `/dev/render0` device with `import_texture_fd`.
 3. The painter draws the egui meshes into the window texture through virgl (`userspace/libs/egui_muffin/src/painter.rs`).
-4. `Window::present` sends `Damage` and `Finish{fence}`. The compositor blits the window and responds after the frame is on the screen.
+4. `Window::present` sends `Damage` and `Finish{fence}`. The compositor draws the changed part of the screen again from all its surfaces. It responds after the frame is on the screen.
 5. The `Finish` round trip sets the rate of the frames. The app waits for input or for the egui repaint time and uses no CPU when it is idle (`app.rs`).
 
 ## 2. Tests and results
@@ -243,7 +243,7 @@ The compositor does not forward input, and no focus model exists. Each client re
 
 ### 4.3 Fixed window size and no resize
 
-The protocol has no resize or move message. The pixels of a closed window stay on the screen.
+The protocol has no resize or move message.
 
 ### 4.4 Pointer drift
 
@@ -279,7 +279,7 @@ The output area has no text selection. The output area does not wrap long lines.
 
 ### 4.12 Smaller problems
 
-- Windows are opaque blits with no alpha blend and no z-order. The painter clears to an opaque color each frame.
+- Windows are opaque blits with no alpha blend. A new window is above the older windows, and a client cannot change this order. The painter clears to an opaque color each frame.
 - `max_texture_side` is a fixed 2048, because no host limit reaches userspace and shm needs physically contiguous frames.
 - Kernel submits are synchronous. If the kernel becomes asynchronous, the painter needs two buffer sets and a fence wait.
 - `ready` in `egui-demo` comes after the first frame that moves no widget. This is a heuristic for the egui layout frames.

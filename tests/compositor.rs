@@ -46,8 +46,7 @@ fn compositor() {
     report.assert_markers_in_order(&[
         "compositor: gpu scanout 800x600",
         "compositor: frame drawn 800x600",
-        "compositor: probe (400,100) dominant=red",
-        "compositor: probe (400,560)=0x00000000",
+        "compositor: background 0xff000000",
         "compositor: input /dev/input/event0",
         "compositor-demo: connected",
         "compositor: new window 256x128",
@@ -56,6 +55,9 @@ fn compositor() {
         "frames in the last",
         "compositor-smoke: demo killed",
     ]);
+    // The demo dies without a request to the compositor. The place of its
+    // window then shows the background again.
+    report.assert_line_contains("compositor: closed 256x128 first=0xff000000");
     // Each button paints the cursor, and the scanout shows the paint.
     report.assert_line_contains("left=1 right=0 middle=0 fill=primary outline=idle pixels=ok");
     report.assert_line_contains("left=0 right=1 middle=0 fill=secondary outline=idle pixels=ok");

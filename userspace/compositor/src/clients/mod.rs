@@ -10,10 +10,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use compositor_protocol::{Request, Response, write_message};
+use compositor_scene::Screen;
 
 pub use self::socket::SocketReader;
-pub use self::window::Window;
-use crate::{Frame, errno_error};
+use self::window::Window;
+use crate::errno_error;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClientId(u64);
@@ -36,9 +37,11 @@ struct Client {
 }
 
 impl Client {
-    fn serve(&mut self, request: Request, frame: &mut Frame) -> io::Result<()> {
+    fn serve(&mut self, request: Request, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
         let Answer { response, fd } = match request {
-            Request::Window(request) => window::answer(&mut self.window, request, frame)?,
+            Request::Window(request) => {
+                window::answer(&mut self.window, request, screen, is_probing)?
+            }
         };
         write_message(&mut &*self.stream, &response)?;
         if let Some(fd) = fd {
@@ -50,13 +53,39 @@ impl Client {
 }
 
 /// This is the table of the connected clients.
-#[derive(Default)]
 pub struct Clients {
     clients: BTreeMap<ClientId, Client>,
+    /// This has the id of each client whose surface is a layer surface.
+    layers: Layers<ClientId>,
+    /// This has the id of each client whose surface is an open popup.
+    popups: Popups<ClientId>,
+    windows: WindowManager,
+    /// This window covers the full screen.
+    full_screen: Option<ClientId>,
+    frames: Frames,
+    /// This has the snapshot, the status values, and the subscribers of the `shell` area.
+    shell: Shell<ClientId>,
+    seat: Seat<ClientId>,
+    /// These keys come after the activation of a hidden layer surface, or after the start of a
+    /// program.
+    waiting_keys: WaitingKeys<ClientId>,
+    /// All clients share this text.
+    clipboard: String,
+    is_probing: bool,
 }
 
 impl Clients {
-    pub fn handle(&mut self, event: ClientEvent, frame: &mut Frame) {
+    pub fn new(is_probing: bool) -> Self {
+        Self {
+            clients: BTreeMap::new(),
+            is_probing,
+        }
+    }
+
+    /// An error in the answer to a request ends only that client, also when
+    /// the screen causes the error. This function returns an error when the
+    /// screen fails to remove the window of a client that ends.
+    pub fn handle(&mut self, event: ClientEvent, screen: &mut Screen) -> io::Result<()> {
         match event {
             ClientEvent::Connected { client, stream } => {
                 self.clients.insert(
@@ -66,11 +95,13 @@ impl Clients {
                         window: None,
                     },
                 );
+                Ok(())
             }
-            ClientEvent::Request { client, request } => self.serve(client, request, frame),
-            ClientEvent::Closed(client) => {
-                self.clients.remove(&client);
-            }
+            ClientEvent::Request { client, request } => match self.serve(client, request, screen) {
+                Ok(()) => Ok(()),
+                Err(e) => self.disconnect(client, &e, screen),
+            },
+            ClientEvent::ReadingEnded(client) => self.remove(client, screen),
         }
     }
 
@@ -164,14 +195,24 @@ impl Clients {
         if self.seat.pointer().buttons().is_any_down() && !self.windows.holds_pointer() {
             return;
         };
-        if let Err(e) = client.serve(request, frame) {
-            println!("compositor: client error {e}");
-            // The shutdown wakes the socket thread. It then reads the end of
-            // the stream and drops its read side.
-            if let Err(e) = client.stream.shutdown(Shutdown::Both) {
-                println!("compositor: shutdown error {e}");
-            }
-            self.clients.remove(&id);
+        let Err(e) = client.serve(request, screen, self.is_probing) else {
+            return Ok(());
+        };
+        println!("compositor: client error {e}");
+        // The shutdown wakes the socket thread. It then reads the end of
+        // the stream and drops its read side.
+        if let Err(e) = client.stream.shutdown(Shutdown::Both) {
+            println!("compositor: shutdown error {e}");
+        }
+        self.remove(id, screen)
+    }
+
+    /// This function removes a client and its window. It has no effect after
+    /// the first call for `id`.
+    fn remove(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
+        match self.clients.remove(&id).and_then(|client| client.window) {
+            Some(window) => window.close(screen, self.is_probing),
+            None => Ok(()),
         }
     }
 }

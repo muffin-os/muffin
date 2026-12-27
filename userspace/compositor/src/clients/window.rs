@@ -5,55 +5,121 @@ use compositor_protocol::window::{
     DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse, FinishRequest,
     FinishResponse, NewWindowRequest, NewWindowResponse, WindowRequest, WindowResponse,
 };
-use gfx::api::{GfxAllocator, Rect};
+use compositor_protocol::{Response, shell};
+use compositor_scene::Screen;
+use compositor_scene::stack::{Layer, Opacity, Surface, SurfaceId};
+use gfx::api::Rect;
 use gfx::backend::virtio::VirtioTexture;
-use kernel_abi::gfx::{TextureDesc, TextureFormat};
 
 use super::Answer;
-use crate::{Frame, gfx_error};
+use crate::gfx_error;
 
 pub struct Window {
-    pub texture: VirtioTexture,
-    /// The screen position of the top-left window pixel.
-    pub x: u32,
-    pub y: u32,
+    surface: SurfaceId,
+    /// The client changed this part of the window since its last `Finish`.
     damage: Option<Rect>,
-    has_blitted: bool,
 }
 
 impl Window {
-    fn new(texture: VirtioTexture, x: u32, y: u32) -> Self {
-        Self {
-            texture,
+    fn open(request: NewWindowRequest, screen: &mut Screen) -> io::Result<Self> {
+        let NewWindowRequest {
             x,
             y,
-            damage: None,
-            has_blitted: false,
-        }
-    }
-
-    fn damage(&mut self, request: &DamageRequest) {
-        let width = self.texture.width();
-        let height = self.texture.height();
-        let x = request.x.min(width);
-        let y = request.y.min(height);
-        let width = request.x.saturating_add(request.width).min(width) - x;
-        let height = request.y.saturating_add(request.height).min(height) - y;
-        if width == 0 || height == 0 {
-            return;
-        }
+            width,
+            height,
+        } = request;
         let rect = Rect {
             x,
             y,
             width,
             height,
         };
-        self.damage = Some(self.damage.map_or(rect, |damage| damage.union(rect)));
+        let surface = screen
+            .scene_mut()
+            .add(rect, Layer::Window, Opacity::OPAQUE)
+            .map_err(gfx_error)?;
+        println!("compositor: new window {width}x{height}");
+        Ok(Self {
+            surface,
+            damage: None,
+        })
+    }
+
+    fn surface<'a>(&self, screen: &'a Screen) -> &'a Surface<VirtioTexture> {
+        screen.scene().surfaces().get(&self.surface)
+    }
+
+    fn rect_on_screen(&self, screen: &Screen) -> Option<Rect> {
+        screen.scene().surfaces().rect_on_screen(&self.surface)
+    }
+
+    fn add_damage(&mut self, request: &DamageRequest, screen: &Screen) {
+        let &DamageRequest {
+            x,
+            y,
+            width,
+            height,
+        } = request;
+        let rect = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        if let Some(rect) = self.surface(screen).clip(rect) {
+            self.damage = Some(self.damage.map_or(rect, |damage| damage.union(rect)));
+        }
+    }
+
+    /// This function shows the damage of the window. The first damage makes the
+    /// full window visible.
+    fn finish(&mut self, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
+        let Some(damage) = self.damage.take() else {
+            return Ok(());
+        };
+        let is_first = !self.surface(screen).is_visible();
+        let surfaces = screen.scene_mut().surfaces_mut();
+        if is_first {
+            surfaces.show(&self.surface);
+        } else {
+            surfaces.mark_changed(&self.surface, damage);
+        }
+        screen.refresh().map_err(gfx_error)?;
+        if is_probing
+            && is_first
+            && let Some(shown) = self.rect_on_screen(screen)
+        {
+            print_first_pixel("blit", shown, screen)?;
+        }
+        Ok(())
+    }
+
+    /// This function removes the window from the screen.
+    pub fn close(self, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
+        let shown = self.rect_on_screen(screen);
+        screen.scene_mut().surfaces_mut().remove(self.surface);
+        screen.refresh().map_err(gfx_error)?;
+        if is_probing && let Some(shown) = shown {
+            print_first_pixel("closed", shown, screen)?;
+        }
+        Ok(())
     }
 }
 
+/// This function prints the size of `rect` and the pixel that the display shows
+/// at its top-left corner.
+fn print_first_pixel(event: &str, rect: Rect, screen: &Screen) -> io::Result<()> {
+    if let Some(first) = screen.probe((rect.x, rect.y)).map_err(gfx_error)? {
+        println!(
+            "compositor: {event} {}x{} first=0x{first:08x}",
+            rect.width, rect.height
+        );
+    }
+    Ok(())
+}
+
 fn no_window() -> io::Error {
-    io::Error::other("request before NewWindow")
+    io::Error::other("the client has no window")
 }
 
 /// This function answers `request` of one client. `window` is the window of
@@ -61,59 +127,38 @@ fn no_window() -> io::Error {
 pub fn answer(
     window: &mut Option<Window>,
     request: WindowRequest,
-    frame: &mut Frame,
+    screen: &mut Screen,
+    is_probing: bool,
 ) -> io::Result<Answer> {
     let mut fd = None;
     let response = match request {
         WindowRequest::DisplayInfo(DisplayInfoRequest {}) => {
             WindowResponse::DisplayInfo(DisplayInfoResponse {
-                width: frame.width,
-                height: frame.height,
+                width: screen.width(),
+                height: screen.height(),
             })
         }
-        WindowRequest::NewWindow(NewWindowRequest {
-            x,
-            y,
-            width,
-            height,
-        }) => {
-            let texture = frame
-                .backend
-                .alloc_texture(&TextureDesc {
-                    width,
-                    height,
-                    format: TextureFormat::Rgba8Unorm,
-                })
-                .map_err(gfx_error)?;
-            println!("compositor: new window {width}x{height}");
-            let created = window.insert(Window::new(texture, x, y));
-            fd = Some(created.texture.fd());
+        WindowRequest::NewWindow(request) => {
+            if let Some(replaced) = window.take() {
+                replaced.close(screen, is_probing)?;
+            }
+            let created = window.insert(Window::open(request, screen)?);
+            fd = Some(created.surface(screen).texture().fd());
             WindowResponse::NewWindow(NewWindowResponse {})
         }
         WindowRequest::Damage(request) => {
-            window.as_mut().ok_or_else(no_window)?.damage(&request);
+            let window = window.as_mut().ok_or_else(no_window)?;
+            window.add_damage(&request, screen);
             WindowResponse::Damage(DamageResponse {})
         }
         WindowRequest::Finish(FinishRequest { fence }) => {
             let window = window.as_mut().ok_or_else(no_window)?;
             if fence != 0 {
-                frame
-                    .device
+                screen
                     .wait_fence(fence)
                     .map_err(|_| io::Error::other("fence"))?;
             }
-            if let Some(rect) = window.damage.take()
-                && let Some(shown) = frame.blit_region(window, rect)?
-                && frame.is_probing
-                && !window.has_blitted
-            {
-                window.has_blitted = true;
-                let first = frame.probe((shown.x, shown.y))?;
-                println!(
-                    "compositor: blit {}x{} first=0x{first:08x}",
-                    shown.width, shown.height
-                );
-            }
+            window.finish(screen, is_probing)?;
             WindowResponse::Finish(FinishResponse {})
         }
     };

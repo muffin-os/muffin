@@ -4,6 +4,9 @@
 //! the window memory with `SCM_RIGHTS`, attached to the one byte that follows
 //! the response. A client takes it with `recvmsg` on that byte; a plain read
 //! of the byte closes the descriptor.
+//!
+//! The compositor ends the connection when a client without a window sends a
+//! request about its window.
 
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -21,6 +24,10 @@ pub struct DisplayInfoResponse {
     pub height: u32,
 }
 
+/// Asks for a window above all older windows. The window replaces the one that
+/// the client has. It is on the screen after the first `Finish` that follows a
+/// `Damage`.
+///
 /// The window memory has `height` rows of `width` pixels with no padding
 /// between rows. Each pixel is one `u32` in `0xAARRGGBB` form.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,8 +43,10 @@ pub struct NewWindowRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewWindowResponse {}
 
-/// Marks a window rectangle as changed. Nothing is shown until the next
-/// `Finish`. The part outside the window is ignored.
+/// Marks a window rectangle as changed. The next `Finish` shows it. The
+/// compositor can show it earlier, when a different surface changes at the same
+/// place. The part outside the window is ignored. The compositor ends the
+/// connection of a client that has no buffer.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DamageRequest {
     pub x: u32,

@@ -21,14 +21,18 @@ rust_test(
     size = "small",
 )
 
-# The scene has no device code, so it builds and tests on the host.
 rust_library(
     name = "scene",
     srcs = glob(["src/scene/*.rs"]),
     crate_name = "compositor_scene",
     crate_root = "src/scene/lib.rs",
     edition = "2024",
-    deps = ["//userspace/libs/gfx"],
+    deps = [
+        ":cursor",
+        "//kernel/abi",
+        "//userspace/libs/gfx",
+        "//userspace/libs/input",
+    ],
 )
 
 rust_test(
@@ -44,6 +48,7 @@ rust_binary(
     platform = "//platforms:x86_64-unknown-muffin",
     deps = [
         ":cursor",
+        ":scene",
         "//kernel/abi",
         "//userspace/libs/compositor-protocol",
         "//userspace/libs/gfx",

@@ -6,12 +6,7 @@
 //! sends the buffered events to the channel. The main thread owns the
 //! display and the windows. It draws and writes the responses.
 //!
-//! The scene texture holds the desktop without the cursor. Each change to
-//! the screen copies the changed part of the scene to the scanout. Then it
-//! draws the cursor on top. Thus a cursor movement never makes a client draw
-//! again.
-//!
-//! With `--probe`, the compositor reads pixels back from the scanout and
+//! With `--probe`, the compositor reads pixels back from the display and
 //! prints them. The end-to-end test checks these lines. No other user needs
 //! them.
 
@@ -21,42 +16,24 @@ use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::os::unix::net::UnixListener;
 use std::process::exit;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, SendError, Sender};
 use std::time::Instant;
 use std::{env, io, thread};
 
-use compositor_cursor::arrow::{Arrow, Fill, Outline, VERTEX_COUNT};
-use compositor_cursor::pointer::{Pointer, PointerChange};
+use compositor_cursor::arrow::{Fill, Outline};
+use compositor_cursor::pointer::PointerChange;
 use compositor_protocol::SOCKET_PATH;
-use gfx::api::{
-    BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxQueue, PipelineDesc, Rect,
-};
-use gfx::backend::virtio::tgsi::{
-    GOURAUD_ATTRIBUTES, GOURAUD_FRAGMENT, GOURAUD_STRIDE, GOURAUD_VERTEX,
-};
-use gfx::backend::virtio::{
-    VirtioBackend, VirtioBuffer, VirtioDevice, VirtioPipeline, VirtioQueue, VirtioTexture,
-    clip_blit,
-};
+use compositor_scene::Screen;
 use gfx::error::GfxError;
-use kernel_abi::gfx::{BufferDesc, TextureDesc, TextureFormat};
 use libinput::{DeviceEvent, InputBuffer, InputDevices};
 use muffin_sys::Errno;
 
-use crate::clients::{ClientEvent, Clients, SocketReader, Window};
+use crate::clients::{ClientEvent, Clients, SocketReader};
 
-const CURSOR_VERTEX_BYTES: usize = VERTEX_COUNT * GOURAUD_STRIDE;
 /// The input ring buffer holds this many events. When the main thread falls
 /// behind, the buffer drops the oldest events.
 const INPUT_CAPACITY: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
-
-// Both probes assume the 800x600 test resolution and the apex at `y = 0.75`.
-/// A pixel inside the triangle, near the red apex.
-const PROBE_IN_TRIANGLE: (u32, u32) = (400, 100);
-/// A pixel below the triangle, where only the clear colour shows.
-const PROBE_BELOW_TRIANGLE: (u32, u32) = (400, 560);
 
 fn gfx_error(e: GfxError) -> io::Error {
     io::Error::other(format!("gfx {e:?}"))
@@ -134,20 +111,51 @@ struct CursorReporter {
 }
 
 impl CursorReporter {
-    fn report(&mut self, frame: &Frame, changes: &[PointerChange]) -> io::Result<()> {
+    fn report(&mut self, screen: &Screen, changes: &[PointerChange]) -> io::Result<()> {
         let has_button_change = changes.iter().any(|change| change.is_button());
         if !changes.is_empty() && (!self.has_reported || has_button_change) {
             self.has_reported = true;
-            frame.print_cursor()?;
+            print_cursor(screen)?;
         }
         Ok(())
     }
 }
 
+/// Prints the cursor state and whether the display shows its paints.
+fn print_cursor(screen: &Screen) -> io::Result<()> {
+    let hotspot = screen.pointer().position();
+    let buttons = screen.pointer().buttons();
+    let (fill, outline) = (Fill::of(buttons), Outline::of(buttons));
+    let arrow = screen.arrow();
+    let pixels = match (
+        screen.probe(arrow.fill_probe(hotspot)).map_err(gfx_error)?,
+        screen
+            .probe(arrow.outline_probe(hotspot))
+            .map_err(gfx_error)?,
+    ) {
+        (Some(fill_pixel), Some(outline_pixel))
+            if fill.rgb().matches(fill_pixel) && outline.rgb().matches(outline_pixel) =>
+        {
+            "ok".to_owned()
+        }
+        (Some(fill_pixel), Some(outline_pixel)) => {
+            format!("0x{fill_pixel:08x},0x{outline_pixel:08x}")
+        }
+        _ => "offscreen".to_owned(),
+    };
+    let (x, y) = hotspot;
+    println!(
+        "compositor: cursor ({x},{y}) {buttons} fill={} outline={} pixels={pixels}",
+        fill.name(),
+        outline.name(),
+    );
+    Ok(())
+}
+
 /// The main thread owns the display, the windows and the write side of each
 /// client.
 struct Compositor {
-    frame: Frame,
+    screen: Screen,
     clients: Clients,
     reporter: Option<CursorReporter>,
 }
@@ -155,34 +163,37 @@ struct Compositor {
 impl Compositor {
     fn handle(&mut self, event: Event) -> io::Result<()> {
         match event {
-            Event::Client(event) => self.clients.handle(event, &mut self.frame),
+            Event::Client(event) => self.clients.handle(event, &mut self.screen),
             Event::Input(batch) => {
                 let changes = self
-                    .frame
-                    .move_cursor(batch.into_iter().map(|input| input.event))?;
+                    .screen
+                    .move_cursor(batch.into_iter().map(|input| input.event))
+                    .map_err(gfx_error)?;
                 if let Some(reporter) = self.reporter.as_mut() {
-                    reporter.report(&self.frame, &changes)?;
+                    reporter.report(&self.screen, &changes)?;
                 }
+                Ok(())
             }
-            Event::Fatal(e) => return Err(e),
+            Event::Fatal(e) => Err(e),
         }
-        Ok(())
     }
 }
 
 fn run() -> io::Result<()> {
     let is_probing = env::args().skip(1).any(|arg| arg == "--probe");
-    let mut frame = Frame::new(is_probing)?;
+    let config = Config::load();
+    let mut screen =
+        Screen::open(config.desktop_argb(), clients::cursor_look(&config)).map_err(gfx_error)?;
+    let (width, height) = screen.size();
+    println!("compositor: gpu scanout {width}x{height}");
     let start = Instant::now();
-    frame.draw()?;
+    screen.refresh().map_err(gfx_error)?;
     println!(
-        "compositor: frame drawn {}x{} in {}us",
-        frame.width,
-        frame.height,
+        "compositor: frame drawn {width}x{height} in {}us",
         start.elapsed().as_micros()
     );
-    if frame.is_probing {
-        frame.print_probes()?;
+    if is_probing && let Some(pixel) = screen.probe((0, 0)).map_err(gfx_error)? {
+        println!("compositor: background 0x{pixel:08x}");
     }
     let (events, received) = mpsc::channel();
     start_input(&events)?;
@@ -194,8 +205,8 @@ fn run() -> io::Result<()> {
     })?;
 
     let mut compositor = Compositor {
-        frame,
-        clients: Clients::default(),
+        screen,
+        clients: Clients::new(is_probing),
         reporter: is_probing.then_some(CursorReporter {
             has_reported: false,
         }),

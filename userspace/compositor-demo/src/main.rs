@@ -37,7 +37,6 @@ const MAX_REPORTS: u32 = 3;
 const CIRCLE_RADIUS_PX: u32 = 56;
 const CIRCLE_SEGMENTS: u32 = 64;
 
-/// The triangle the compositor draws; the circle shows its colour gradient.
 const TRIANGLE: [[f32; 2]; 3] = [[0.0, 0.75], [-0.75, -0.75], [0.75, -0.75]];
 /// Circumcircle of `TRIANGLE`, so each corner keeps its pure colour on the rim.
 const CIRCUMCENTER_Y: f32 = -0.1875;
