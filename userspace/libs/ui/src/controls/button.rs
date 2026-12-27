@@ -250,33 +250,12 @@ impl<'a> Button<'a> {
         min_width.max(appearance.scale().round(self.min_width_points))
     }
 
-    /// The width of the icon and of the gap between the icon and the label.
-    fn width_before_label(&self, appearance: &Appearance) -> f32 {
-        self.kind.icon().map_or(0.0, |_| {
-            appearance.length(Length::SizeIcon) + appearance.length(Length::Space8)
-        })
-    }
-
-    /// The width of the icon and the label.
-    fn content_width(&self, appearance: &Appearance, label: Option<&Galley>) -> f32 {
-        label.map_or_else(
-            || appearance.length(Length::SizeIcon),
-            |label| {
-                // We round up, so that the label always has its full padding.
-                let factor = appearance.scale().factor();
-                let label_width = (label.size().x * factor).ceil() / factor;
-                self.width_before_label(appearance) + label_width
-            },
-        )
-    }
-
-    fn size(&self, appearance: &Appearance, label: Option<&Galley>) -> Vec2 {
-        let smallest = self.smallest_width(appearance);
-        let width = match self.kind {
-            Kind::IconOnly { .. } => smallest,
-            _ => {
-                let padding = padding_width(appearance);
-                (self.content_width(appearance, label) + padding).max(smallest)
+    fn size(&self, appearance: &Appearance, content: &Content) -> Vec2 {
+        let min_width = self.effective_min_width(appearance);
+        let width = match content {
+            Content::Icon(_) => min_width,
+            Content::Label { .. } => {
+                (content.width(appearance) + total_padding_width(appearance)).max(min_width)
             }
         };
         vec2(width, self.height(appearance))
