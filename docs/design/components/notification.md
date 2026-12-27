@@ -44,7 +44,7 @@ Notifications appear at the bottom left of the screen, above the windows.
 | hover | The look does not change. The time limit stops while the cursor is on the notification. |
 | focus | The notification has a [focus ring](../behaviors/focus.md) inside the outline. `Super`+`N` gives the focus to the newest notification. |
 | pressed | The look does not change. A release on the text opens the application that is the source of the notification. |
-| disabled | When `Do not disturb` is on, no notification appears. The `bell` icon in the [menu bar](menu-bar.md) shows the count. |
+| disabled | When `Quiet mode` is on, only a critical notification appears. The `bell` icon in the [menu bar](menu-bar.md) shows the count. |
 
 ## Rules
 

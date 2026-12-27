@@ -10,7 +10,7 @@ The words are a part of the design. They are short and simple, and one word alwa
 |---|---|---|
 | Menu title | The label is a noun. | `Note`, `Selection`, `Window` |
 | Menu item, button | The label is a verb, or a verb and an object. | `Rename`, `Delete 3 notes` |
-| Toggle, checkbox | The label is the name of the function, as a positive statement. | `Do not disturb`, `Include the completed items` |
+| Toggle, checkbox | The label is the name of the function, as a positive statement. | `Quiet mode`, `Include the completed items` |
 | Tab | The label is a noun. | `Recent` |
 | Title of a dialog | The title is a statement or a question that says what occurs. | `Export the note`, `Delete 3 notes permanently?` |
 

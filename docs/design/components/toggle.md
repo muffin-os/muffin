@@ -44,7 +44,7 @@ A toggle sets one function to on or off. The change applies immediately.
 - In a window without the focus, the accent parts use the gray roles. See [focus](../behaviors/focus.md).
 - `Space` changes the value of the toggle that has the focus.
 - In a list of settings, put the label at the left of the row. Put the toggle at the right end of the row.
-- The label is the name of the function: `Bluetooth`, `Do not disturb`. The label does not change with the value.
+- The label is the name of the function: `Bluetooth`, `Quiet mode`. The label does not change with the value.
 - Use a toggle only when the change applies immediately. In a form with a button that applies the changes, use a [checkbox](checkbox.md).
 
 ## Related pages
