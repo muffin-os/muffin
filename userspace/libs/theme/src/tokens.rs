@@ -178,6 +178,14 @@ pub struct Dash {
     pub space: u16,
 }
 
+impl Dash {
+    pub(crate) const TOKEN: &str = "line.dash";
+
+    pub(crate) fn shortest_part(self) -> u16 {
+        self.dash.min(self.space)
+    }
+}
+
 impl Default for Dash {
     fn default() -> Self {
         Self { dash: 2, space: 2 }
