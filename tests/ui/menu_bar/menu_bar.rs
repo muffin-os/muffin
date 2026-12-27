@@ -33,7 +33,11 @@ fn check_icon(screen: &Screen, icon: Rect, role: Role) -> Result<(), String> {
 }
 
 fn check_gap_below(screen: &Screen, part_of_bar: Rect) -> Result<(), String> {
-    let gap = part_of_bar.rows_below(0..screen.look.length(Length::GapWindow));
+    let gap = Rect {
+        y: bar.y_end(),
+        height: screen.look.length(Length::GapWindow),
+        ..bar
+    };
     screen
         .check_fill(gap, Role::Desktop)
         .map_err(|e| format!("a window covers the gap below the bar: {e}"))
@@ -369,27 +373,9 @@ fn select_a_large_bar_with_moved_items(ui: &mut UiSession) -> Result<(), String>
     let image = ui.shot("menu-bar-changed")?;
     let screen = Screen::new(&image, &look);
     let clock = ui.widget("clock")?;
-    let line = bottom(clock, 2 * length(Length::LineWidth));
-    probe.fill(line, color(Base::Light, Role::Border))?;
-    let below = Rect {
-        y: row as i32,
-        height: 2 * length(Length::GapWindow),
-        ..clock
-    };
-    if probe.count(below, color(Base::Light, Role::SurfaceRaised)) != 0 {
-        return Err("the bar is higher than its row".to_owned());
-    }
-    if probe.count(below, color(Base::Light, Role::Surface)) != 0 {
-        return Err("a window is below the bar without a gap".to_owned());
-    }
-    Ok(())
-}
-
-fn check_no_failure(ui: &mut UiSession) -> Result<(), String> {
-    match ui.transcript().iter().find(|line| line.contains("FAIL")) {
-        Some(line) => Err(format!("unexpected line {line:?}")),
-        None => Ok(()),
-    }
+    let line = clock.last_rows(look.length(Length::LineWidth));
+    screen.check_fill(line, Role::Border)?;
+    check_gap_below(&screen, clock)
 }
 
 #[test]

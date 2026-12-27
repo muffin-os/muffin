@@ -7,6 +7,7 @@ use compositor_protocol::seat::{
 use egui::{
     Event as EguiEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase, Vec2,
 };
+use gfx::api::Rect;
 use libinput::{ButtonState, KeyCode, MouseButton};
 
 /// `WindowRect` is the position of the window on the screen, in screen pixels.
@@ -30,6 +31,46 @@ impl WindowRect {
 
     pub fn size(self) -> Vec2 {
         Vec2::new(self.width as f32, self.height as f32)
+    }
+}
+
+impl From<ConfigureEvent> for WindowRect {
+    fn from(event: ConfigureEvent) -> Self {
+        let ScreenRect {
+            x,
+            y,
+            width,
+            height,
+        } = event.content;
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+impl From<WindowRect> for egui::Rect {
+    fn from(rect: WindowRect) -> Self {
+        Self::from_min_size(rect.screen_origin(), rect.size())
+    }
+}
+
+impl From<Rect> for WindowRect {
+    fn from(rect: Rect) -> Self {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = rect;
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 }
 

@@ -38,6 +38,8 @@ use compositor_wm::{Config, PointerPlace, ShortcutUse, WindowManager};
 use egui_muffin::WindowRect;
 use gfx::backend::virtio::VirtioTexture;
 
+use self::frame::Decorations;
+use self::opened_surface::OpenedSurface;
 use self::outbox::Outbox;
 pub use self::socket::SocketReader;
 use self::surface::ClientSurface;
@@ -147,12 +149,15 @@ impl<'a> ClientSurfaces<'a> {
             .find_map(|(&id, client)| owns(client).then_some(id))
     }
 
-    /// This function returns `true` also for a window that has no finished buffer.
-    fn has_window_at(&self, position: (u32, u32)) -> bool {
-        self.clients
-            .values()
-            .filter_map(Client::window)
-            .any(|window| window.surface().is_at(position))
+    fn window_with_frame_at(&self, position: (u32, u32)) -> Option<(ClientId, &Window, FramePart)> {
+        let surface = self.stack.input_target_at(position)?;
+        self.clients.iter().find_map(|(&id, client)| {
+            let window = client.window()?;
+            if window.frame().backdrop() != surface {
+                return None;
+            }
+            Some((id, window, window.frame().part_at(position)?))
+        })
     }
 }
 
@@ -160,15 +165,16 @@ impl Surfaces for ClientSurfaces<'_> {
     type Id = ClientId;
 
     fn at(&self, screen_position: (u32, u32)) -> Option<PointerTarget<ClientId>> {
-        if let Some(client) = self.owner(self.stack.input_at(screen_position)?) {
+        if let Some(client) = self.owner_of_buffer(self.stack.input_target_at(screen_position)?) {
             return Some(PointerTarget::Surface(client));
         }
-        // The last buffer of a client can be smaller than its new content area.
-        match self.window_with_frame_at(position)? {
+        // After a resize, the last buffer of the client can be smaller than the content area.
+        // The pointer beside the buffer is still on the content.
+        match self.window_with_frame_at(screen_position)? {
             (client, window, FramePart::EmptyContent) if window.surface().has_finished_buffer() => {
-                Some(client)
+                Some(PointerTarget::Surface(client))
             }
-            _ => None,
+            (window, _, part) => Some(PointerTarget::Frame { window, part }),
         }
     }
 
@@ -217,9 +223,8 @@ pub struct Clients {
     layers: Layers<ClientId>,
     popups: Popups<ClientId>,
     windows: WindowManager,
-    /// This window covers the full screen.
-    full_screen: Option<ClientId>,
-    frames: Frames,
+    full_screen_window: Option<ClientId>,
+    decorations: Decorations,
     shell: Shell<ClientId>,
     seat: Seat<ClientId>,
     /// These keys come after the activation of a hidden layer surface, or after the start of a
@@ -236,21 +241,21 @@ impl Clients {
         let mut seat = Seat::new(Pointer::new(width, height));
         select_keyboard_layout(&mut seat, &config);
         let clients = BTreeMap::new();
-        let frames = Frames::new(screen, &config)?;
+        let decorations = Decorations::new(screen, &config)?;
         let windows = WindowManager::new(screen.bounds(), layers.work_area(), config);
         Ok(Self {
             shell: Shell::new(shell::snapshot(&windows, &clients)),
             clients,
             windows,
-            full_screen: None,
-            frames,
+            full_screen_window: None,
+            decorations,
             layers,
             popups: Popups::new(width, height),
             seat,
             waiting_keys: WaitingKeys::new(),
             clipboard: String::new(),
             is_probing,
-        }
+        })
     }
 
     pub fn pointer(&self) -> Pointer {
@@ -572,6 +577,10 @@ impl Clients {
         screen
             .set_cursor_look(cursor_look(&config))
             .map_err(gfx_error)?;
+        self.frames.set_config(&config);
+        for window in self.clients.values_mut().filter_map(Client::window_mut) {
+            window.set_frame_sizes(self.frames.sizes());
+        }
         self.windows.set_config(config);
         self.update_screen(screen);
         Ok(())
@@ -697,11 +706,13 @@ impl Clients {
         }
     }
 
-    /// This function gives each layer surface and each popup its place, and the window
-    /// management the current work area. A layer surface is in its bounds, and a popup is
-    /// next to its parent. A client gets a `Configure` when the place of its surface changes.
     fn arrange(&mut self, screen: &mut Screen) {
-        let stack = screen.scene_mut().surfaces_mut();
+        self.update_work_area();
+        self.arrange_windows_and_layers(screen);
+        self.arrange_popups(screen);
+    }
+
+    fn update_work_area(&mut self) {
         let work_area = self.layers.work_area();
         if work_area != self.windows.work_area() {
             self.windows.set_work_area(work_area);
@@ -713,22 +724,18 @@ impl Clients {
         let bounds = screen.bounds();
         let stack = screen.scene_mut().surfaces_mut();
         for (&id, client) in &mut self.clients {
-            if let Some(TopLevel::Layer(surface)) = &mut client.top_level {
-                surface.set_covered(self.layers.is_covered(id), stack);
-                let configure = surface.set_rect(self.layers.rect(id), stack);
-                client.push_configure(configure);
-            }
-        }
-        for open_popup in self.popups.iter_parents_first() {
-            let parent_origin = self.clients[&open_popup.parent]
-                .surface()
-                .expect("a popup closes before its parent")
-                .origin();
-            let rect = self.popups.place(&open_popup.placement, parent_origin);
-            if let Some(client) = self.clients.get_mut(&open_popup.id)
-                && let Some(TopLevel::Popup(popup)) = &mut client.top_level
-            {
-                let configure = popup.set_rect(rect, stack);
+            let configure = match &mut client.opened_surface {
+                Some(OpenedSurface::Window(window)) => {
+                    window.arrange_content(self.full_screen_window == Some(id), bounds, stack)
+                }
+                Some(OpenedSurface::Layer(surface)) => {
+                    surface.set_covered(self.layers.is_covered(id), stack);
+                    let place = self.layers.rect(id);
+                    place.and_then(|place| surface.set_place(place, stack))
+                }
+                Some(OpenedSurface::Popup(_)) | None => None,
+            };
+            if let Some(configure) = configure {
                 client.push_configure(configure);
             }
         }

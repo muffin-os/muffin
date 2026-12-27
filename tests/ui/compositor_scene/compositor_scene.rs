@@ -1,54 +1,51 @@
-//! This test shows two windows. The buffer of the lower window also has the pixels below
-//! the upper window, because the lower window filled the screen before. The client of the
-//! upper window ends, and the client of the lower window destroys its window. After each
-//! step, the test examines each pixel of the screen.
+use std::num::NonZeroU32;
 
-use std::time::Duration;
-
-use muffin_theme::{Rgb, Role};
+use muffin_theme::{Base, Focus, Role};
+use test_look::{Look, Screen, rgb};
 use test_support::host_env;
 use test_support::probe_line::WidgetLine;
 use test_support::screen::{Rect, Rgb};
 use test_support::ui::{DEFAULT_SCREEN, UiRun};
 use test_support::vnc::Image;
 
+const LOWER: &str = "scene-lower";
+const UPPER: &str = "scene-upper";
+
 #[derive(Clone, Copy)]
 struct Window {
-    rect: Rect,
+    tile: Rect,
     color: Rgb,
+    focus: Focus,
 }
 
 impl Window {
-    fn contains(self, (x, y): (i32, i32)) -> bool {
-        (self.rect.x..self.rect.x_end()).contains(&x)
-            && (self.rect.y..self.rect.y_end()).contains(&y)
+    fn check_pixel(self, screen: &Screen, point: (i32, i32)) -> Result<(), String> {
+        let look = screen.look;
+        if look.window_content(self.tile).contains(point) {
+            screen.probe.pixel(point, self.color)
+        } else if look.title_bar(self.tile).contains(point) {
+            // The title bar has a text and icons, so it has no single color.
+            Ok(())
+        } else {
+            let window_look = look.clone().with_focus(self.focus);
+            let border = window_look.color(window_look.window_border());
+            screen.probe.pixel(point, border)
+        }
     }
 }
 
-/// This function waits until the lower window printed its place beside the upper window.
-fn wait_for_two_windows(ui: &mut UiSession) -> Result<(), String> {
-    ui.wait_for("scene-upper: widget")?;
-    let is_place_of_lower = |line: &&String| line.contains("scene-lower: widget");
-    while ui.transcript().iter().filter(is_place_of_lower).count() < 2 {
-        ui.sleep(LINE_POLL_INTERVAL)?;
-    }
-    Ok(())
-}
-
-/// This function checks each pixel except the one below the pointer.
-fn check_screen(image: &Image, windows: &[Window]) -> Result<(), String> {
-    let background = scene_colors::color(Role::Desktop);
-    let probe = ScreenProbe::new(image);
-    let screen = probe.full_screen();
-    for point in (0..screen.y_end()).flat_map(|y| (0..screen.x_end()).map(move |x| (x, y))) {
-        if point == POINTER {
+fn check_screen(image: &Image, look: &Look, windows: &[Window]) -> Result<(), String> {
+    let screen = Screen::new(image, look);
+    let area = screen.probe.full_screen();
+    for point in area.points_by_row() {
+        // `UiSession::park_pointer` leaves the tip of the pointer at the last pixel.
+        if point == area.last_pixel() {
             continue;
         }
-        let expected = windows
-            .iter()
-            .find(|window| window.contains(point))
-            .map_or(background, |window| window.color);
-        probe.pixel(point, [expected.red, expected.green, expected.blue])?;
+        match windows.iter().find(|window| window.tile.contains(point)) {
+            Some(window) => window.check_pixel(&screen, point)?,
+            None => screen.check_pixel(point, Role::Desktop)?,
+        }
     }
     Ok(())
 }
@@ -74,12 +71,14 @@ fn a_window_that_closes_leaves_no_pixels() {
                 ],
             )?;
             let lower = Window {
-                rect: ui.widget("lower")?,
-                color: scene_colors::lower(),
+                tile: left_tile,
+                color: rgb(scene_colors::lower()),
+                focus: Focus::Unfocused,
             };
             let upper = Window {
-                rect: ui.widget("upper")?,
-                color: scene_colors::upper(),
+                tile: right_tile,
+                color: rgb(scene_colors::upper()),
+                focus: Focus::Focused,
             };
             ui.park_pointer()?;
             let image = ui.shot("scene-two-windows")?;
@@ -95,16 +94,10 @@ fn a_window_that_closes_leaves_no_pixels() {
                 ],
             )?;
             let lower = Window {
-                content: ui.widget("scene-lower")?,
+                tile: only_tile,
                 focus: Focus::Focused,
                 ..lower
             };
-            if !lower.content.contains((upper.content.x, upper.content.y)) {
-                return Err(format!(
-                    "the lower window does not cover the place of the upper window: {:?}",
-                    lower.content
-                ));
-            }
             let image = ui.shot("scene-after-close")?;
             check_screen(&image, &look, &[lower]).map_err(|e| format!("after the close: {e}"))?;
 

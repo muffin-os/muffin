@@ -34,6 +34,11 @@ impl Config {
     }
 
     #[must_use]
+    pub fn appearance(&self) -> &Appearance {
+        &self.appearance
+    }
+
+    #[must_use]
     pub fn shortcuts(&self) -> &ShortcutTable {
         &self.appearance.settings.shortcuts
     }
@@ -45,30 +50,25 @@ impl Config {
 
     #[must_use]
     pub fn window_settings(&self) -> WindowSettings {
-        let scale = self.scale();
-        let pixels = |length| (f32::from(self.theme.length(length)) * scale).round() as u32;
         WindowSettings {
-            tiling: self.settings.tiling_layout,
-            focus_mode: self.focus_mode(),
+            tiling: self.appearance.settings.tiling_layout,
+            focus_mode: self.appearance.settings.focus_mode,
             spacing: Spacing {
-                gap: self.pixels(Length::GapWindow),
-                border: self.window_border(),
+                gap: self.appearance.display_pixels(Length::GapWindow),
+                border: self.window_border_px(),
             },
             scale: self.scale(),
         }
     }
 
-    /// Returns a length of the theme in pixels of the screen. It includes the global scale.
     #[must_use]
-    pub fn pixels(&self, length: Length) -> u32 {
-        (f32::from(self.theme.length(length)) * self.scale()).round() as u32
+    pub fn window_border_px(&self) -> u32 {
+        self.appearance.display_pixels(Length::LineWindow)
     }
 
-    /// Returns the width of the border of a window in pixels of the screen. A line is 1 px
-    /// wide or more.
     #[must_use]
-    pub fn window_border(&self) -> u32 {
-        self.pixels(Length::LineWindow).max(1)
+    pub fn window_fade_time(&self) -> Duration {
+        self.appearance.times().fade
     }
 
     /// Returns the color of the outline that shows the place for a dragged window, as an
@@ -116,8 +116,11 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::{env, fs};
 
+    use compositor_frame::FrameSizes;
+    use gfx::api::Rect;
     use libinput::Keyboard;
-    use muffin_settings::{KeyboardLayout, TilingLayout};
+    use muffin_settings::{FocusMode, KeyboardLayout, Scale, TilingLayout};
+    use muffin_theme::Base;
 
     use super::*;
 
@@ -169,6 +172,41 @@ pub(crate) mod tests {
         assert_eq!(config.cursor_scale(), 4.5);
         let desktop = Theme::built_in(Base::Dark).color(Role::Desktop, Focus::Focused);
         assert_eq!(config.desktop_argb(), desktop.to_opaque_argb());
+    }
+
+    #[test]
+    fn the_layout_and_the_drawn_frame_have_the_same_border() {
+        let tile = Rect {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 400,
+        };
+        for &setting in Scale::ALL {
+            for token in muffin_theme::Scale::ALL {
+                for line in 0..=4 {
+                    let theme = format!(
+                        "name: Mine\nbase: light\ntokens: {{ scale: {}, line.window: {line} }}\n",
+                        token.name()
+                    );
+                    let config = Config {
+                        appearance: Appearance {
+                            settings: Settings {
+                                scale: setting,
+                                ..Settings::default()
+                            },
+                            theme: Theme::from_yaml(&theme).unwrap(),
+                        },
+                    };
+                    let sizes = FrameSizes::new(config.appearance());
+                    assert_eq!(
+                        sizes.content(tile).x,
+                        config.window_border_px(),
+                        "{line} px at {setting:?} and {token:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

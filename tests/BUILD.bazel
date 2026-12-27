@@ -419,8 +419,8 @@ ext2_image(
         "bin/compositor": "//userspace/compositor",
         "bin/compositor-demo": "//userspace/compositor-demo",
     },
-    # The four std debug binaries do not fit into 128M.
-    image_size = "256M",
+    # The debug build of the compositor contains egui, so the binaries do not fit into 256M.
+    image_size = "512M",
 )
 
 ext2_image(

@@ -97,18 +97,45 @@ pub fn split_top_bottom(look: &Look, tile: Rect, top_height: u32) -> [Rect; 2] {
     ]
 }
 
-/// Returns the marker of the line that a window prints at a new place.
-pub fn place_line(window: &str, place: Rect) -> String {
-    format!(
-        "{window}: widget {window} x={} y={} w={} h={}",
-        place.x, place.y, place.width, place.height
-    )
+#[must_use]
+pub fn point_in_gap_right_of(tile: Rect) -> (i32, i32) {
+    // The middle row of the tile can be next to the gap between two tiles of the right column.
+    let (_, y) = tile.rows(0..tile.height / 2).center();
+    (tile.x_end() + 1, y)
 }
 
-/// Returns the marker of the line that a window prints when it fills the new tile `place` at
-/// a scale of 100 %.
-pub fn place_line(window: &str, place: Rect) -> String {
-    content_line(window, content(place, 100))
+#[must_use]
+pub fn point_in_gap_below(tile: Rect) -> (i32, i32) {
+    let (x, _) = tile.center();
+    (x, tile.y_end() + 1)
+}
+
+/// The line of a client whose surface has the new place `surface`. The frame of a window is
+/// not a part of its surface.
+#[must_use]
+pub fn surface_line(client: &str, surface: Rect) -> String {
+    WidgetLine {
+        program: client,
+        name: client,
+        place: surface,
+    }
+    .to_string()
+}
+
+/// The line of a window that fills the new tile `tile` at a scale of 100 %.
+#[must_use]
+pub fn tile_line(window: &str, tile: Rect) -> String {
+    surface_line(window, light().window_content(tile))
+}
+
+#[must_use]
+pub fn any_surface_line(client: &str) -> String {
+    any_widget_line(client, client)
+}
+
+#[must_use]
+pub fn any_widget_line(client: &str, widget: &str) -> String {
+    format!("{client}{}{widget} ", any_client::WIDGET_LINE)
 }
 
 #[must_use]
@@ -189,75 +216,41 @@ pub fn key_and_wait(ui: &mut UiSession, qcode: &str, markers: &[String]) -> Resu
         .map_err(|e| format!("{qcode}: {e}"))
 }
 
-/// Presses the key and waits as [`after`].
-pub fn key(ui: &mut UiSession, qcode: &str, markers: &[String]) -> Result<usize, String> {
-    after(ui, |ui| ui.key(qcode), markers).map_err(|e| format!("{qcode}: {e}"))
+pub fn move_above(ui: &mut UiSession, widget: &str) -> Result<(), String> {
+    let place = ui.widget(widget)?;
+    ui.move_to(place.center())
 }
 
-/// Waits until the lines after the first `line_count` lines contain each marker.
-pub fn wait_for_all(
-    ui: &mut UiSession,
-    line_count: usize,
-    markers: &[String],
-) -> Result<(), String> {
-    loop {
-        let lines = &ui.transcript()[line_count..];
-        let missing = markers
-            .iter()
-            .find(|&marker| !lines.iter().any(|line| line.contains(marker)));
-        let Some(missing) = missing else {
-            return Ok(());
-        };
-        ui.sleep(LINE_POLL_INTERVAL)
-            .map_err(|e| format!("no line with {missing:?}: {e}"))?;
+/// Moves the pointer to [`POINT_INSIDE_A_WINDOW`] after the release.
+pub fn end_drag(ui: &mut UiSession) -> Result<(), String> {
+    ui.release(MouseButton::Left)?;
+    // If the drag did not end, this move changes the tiles, and the next check of the tiles fails.
+    ui.move_to(POINT_INSIDE_A_WINDOW)
+}
+
+#[must_use]
+pub fn window_fill(focus: Focus) -> Role {
+    match focus {
+        Focus::Focused => Role::Accent,
+        Focus::Unfocused => Role::SurfaceRaised,
     }
 }
 
-/// Returns an error when a line after the first `line_count` lines contains `marker`.
-pub fn check_absent(ui: &mut UiSession, line_count: usize, marker: &str) -> Result<(), String> {
-    match ui.transcript()[line_count..]
-        .iter()
-        .find(|line| line.contains(marker))
-    {
-        Some(line) => Err(format!("unexpected line {line:?}")),
-        None => Ok(()),
-    }
-}
-
-/// Takes a screenshot. The strip at each edge of a window must have the color of its focus,
-/// and the gap around the window must have the color of the desktop.
+/// Moves the pointer to [`POINT_INSIDE_A_WINDOW`] before the screenshot, because the cursor must
+/// not cover an edge of a window or a gap.
 pub fn check_windows(
     ui: &mut UiSession,
     shot: &str,
     focused_tile: Rect,
     unfocused_tiles: &[Rect],
 ) -> Result<(), String> {
-    ui.move_to(PARKED_POINTER)?;
-    let image = ui.shot(shot)?;
-    let probe = ScreenProbe::new(&image);
-    let check = |&(window, focus): &(Rect, Focus)| -> Result<(), String> {
-        let role = match focus {
-            Focus::Focused => Role::Accent,
-            Focus::Unfocused => Role::SurfaceRaised,
-        };
-        for strip in edges(window, STRIP_PIXELS) {
-            probe.fill(strip, color(Base::Light, role, Focus::Focused))?;
-        }
-        let around = Rect {
-            x: window.x - gap() as i32,
-            y: window.y - gap() as i32,
-            width: window.width + 2 * gap(),
-            height: window.height + 2 * gap(),
-        };
-        for strip in edges(around, gap()) {
-            probe.fill(strip, color(Base::Light, Role::Desktop, Focus::Focused))?;
-        }
-        Ok(())
-    };
-    windows
-        .iter()
-        .try_for_each(check)
-        .map_err(|e| format!("{shot}: {e}"))
+    ui.move_to(POINT_INSIDE_A_WINDOW)?;
+    check_shot(ui, shot, &light(), [], |screen, []| {
+        check_window(screen, focused_tile, Focus::Focused)?;
+        unfocused_tiles
+            .iter()
+            .try_for_each(|&tile| check_window(screen, tile, Focus::Unfocused))
+    })
 }
 
 fn check_window(screen: &Screen, tile: Rect, focus: Focus) -> Result<(), String> {

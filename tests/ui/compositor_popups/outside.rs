@@ -1,7 +1,7 @@
 use muffin_theme::{Base, Role};
 use popup_steps::{
-    SCREEN, below, check_absent, check_menu, color, menu_at, open_menu, place_line, press_key,
-    type_text, wait_for_all, wait_for_window, window_in,
+    check_menu, content_below, menu_below, menu_right_of, open_menu, popup_line,
+    type_a_into_ready_window, type_text,
 };
 use test_look::{Look, Screen};
 use test_support::host_env;
@@ -17,11 +17,10 @@ fn a_press_outside_closes_the_menu_and_has_no_other_effect() {
             type_text(ui, "menu", "", "b")?;
             ui.move_to(DEFAULT_SCREEN.center())?;
             let image = ui.shot("popups-open")?;
-            let probe = ScreenProbe::new(&image);
-            check_menu(&probe, menu)?;
-            // The window keeps its focused look below its own menu.
-            let below_menu = below(menu, window_in(SCREEN));
-            probe.fill(below_menu, color(Role::Accent, Focus::Focused))?;
+            check_menu(&image, menu)?;
+            let look = Look::built_in(Base::Light);
+            let content = look.window_content(look.only_tile(DEFAULT_SCREEN));
+            Screen::new(&image, &look).check_fill(content_below(menu, content), Role::Accent)?;
 
             let moved_menu = menu_right_of(menu);
             ui.act_and_wait(

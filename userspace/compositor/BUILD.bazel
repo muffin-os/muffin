@@ -191,6 +191,7 @@ rust_binary(
     platform = "//platforms:x86_64-unknown-muffin",
     deps = [
         ":cursor",
+        ":frame",
         ":heartbeat",
         ":layers",
         ":popups",
@@ -200,9 +201,11 @@ rust_binary(
         ":wm",
         "//kernel/abi",
         "//userspace/libs/compositor-protocol",
+        "//userspace/libs/egui_muffin",
         "//userspace/libs/gfx",
         "//userspace/libs/input",
         "//userspace/libs/sys",
+        "//userspace/libs/ui",
         "//userspace/libs/wm",
     ],
 )

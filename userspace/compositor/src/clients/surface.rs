@@ -10,13 +10,8 @@ use gfx::backend::virtio::VirtioTexture;
 
 use crate::gfx_error;
 
-/// This is what the user sees of a surface. The user sees nothing of a surface that has
-/// no finished buffer.
-pub enum Appearance {
+pub enum Visibility {
     Hidden,
-    /// The surface has no finished buffer yet. The fade of this time starts with the first
-    /// one, because the user sees nothing before it.
-    WaitsForFade(Duration),
     FadesIn(Fade),
     Opaque,
 }
@@ -31,22 +26,19 @@ impl Visibility {
     }
 }
 
-/// This is the part of the screen that belongs to one client.
-pub struct ClientSurface {
-    /// This is the place that the compositor gives to the surface.
-    rect: Rect,
-    layer: Layer,
-    rank: Rank,
-    appearance: Appearance,
-    /// A window in the full screen covers this surface, so its buffers are hidden.
-    is_covered: bool,
-    /// This is the last buffer that the client finished. It has the look of
-    /// `appearance`.
-    finished: Option<SurfaceId>,
-    /// The client draws into this buffer. It is hidden until the next `Finish`
-    /// that has damage.
-    next: Option<SurfaceId>,
-    /// The client changed this part of its last buffer since its last `Finish`.
+pub struct FadeStep {
+    pub opacity: Opacity,
+    pub elapsed: Duration,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FinishedBuffer {
+    Replaced,
+    Kept,
+}
+
+struct Buffer {
+    id: SurfaceId,
     damage: Option<Rect>,
 }
 
@@ -69,7 +61,6 @@ impl ClientSurface {
             rank: screen.scene_mut().surfaces_mut().next_rank(),
             visibility,
             is_covered: false,
-            backdrop: None,
             finished: None,
             next: None,
         }
@@ -90,7 +81,6 @@ impl ClientSurface {
             .is_some_and(|buffer| buffer.id == *id)
     }
 
-    /// This function returns the position of the top-left corner on the screen.
     pub fn origin(&self) -> (u32, u32) {
         (self.place.x, self.place.y)
     }
@@ -115,16 +105,13 @@ impl ClientSurface {
         self.finished.is_some()
     }
 
-    /// This function makes the surface visible. A `fade_time` that is not zero starts a
-    /// fade. Without a finished buffer, the surface appears when the client finishes the
-    /// first one.
     pub fn show<T>(&mut self, fade_time: Duration, stack: &mut SurfaceStack<T>) {
-        self.appearance = match &self.finished {
-            _ if fade_time.is_zero() => Appearance::Opaque,
-            Some(_) => Appearance::FadesIn(Fade::new(Instant::now(), fade_time)),
-            None => Appearance::WaitsForFade(fade_time),
+        self.visibility = if fade_time.is_zero() {
+            Visibility::Opaque
+        } else {
+            Visibility::FadesIn(Fade::new(Instant::now(), fade_time))
         };
-        self.show_finished(stack);
+        self.show_finished_buffer(stack);
     }
 
     pub fn set_covered<T>(&mut self, is_covered: bool, stack: &mut SurfaceStack<T>) {
@@ -132,22 +119,32 @@ impl ClientSurface {
             return;
         }
         self.is_covered = is_covered;
-        match &self.finished {
-            Some(buffer) if is_covered => stack.hide(buffer),
-            _ => self.show_finished(stack),
+        if is_covered {
+            self.hide_finished_buffer(stack);
+        } else {
+            self.show_finished_buffer(stack);
         }
     }
 
-    /// This function shows the finished buffer with the opacity of the appearance. It has
-    /// no effect without a finished buffer, while the appearance shows nothing, or while a
-    /// window in the full screen covers the surface.
-    fn show_finished<T>(&self, stack: &mut SurfaceStack<T>) {
-        if let Some(buffer) = &self.finished
-            && let Some(opacity) = self.appearance.opacity()
+    fn show_finished_buffer<T>(&self, stack: &mut SurfaceStack<T>) {
+        if let Some(buffer) = &self.finished {
+            self.show_like_surface(&buffer.id, stack);
+        }
+    }
+
+    fn hide_finished_buffer<T>(&self, stack: &mut SurfaceStack<T>) {
+        if let Some(buffer) = &self.finished {
+            stack.hide(&buffer.id);
+        }
+    }
+
+    /// Has no effect while this surface is hidden or covered.
+    pub fn show_like_surface<T>(&self, picture: &SurfaceId, stack: &mut SurfaceStack<T>) {
+        if let Some(opacity) = self.visibility.opacity()
             && !self.is_covered
         {
-            stack.set_opacity(buffer, opacity);
-            stack.show(buffer);
+            stack.set_opacity(picture, opacity);
+            stack.show(picture);
         }
     }
 
@@ -156,10 +153,8 @@ impl ClientSurface {
     }
 
     pub fn hide<T>(&mut self, stack: &mut SurfaceStack<T>) {
-        self.appearance = Appearance::Hidden;
-        if let Some(buffer) = &self.finished {
-            stack.hide(buffer);
-        }
+        self.visibility = Visibility::Hidden;
+        self.hide_finished_buffer(stack);
     }
 
     pub fn next_fade_step(&self) -> Option<Instant> {
@@ -178,8 +173,12 @@ impl ClientSurface {
             return None;
         };
         let opacity = fade.advance(now)?;
+        let elapsed = fade.elapsed(now);
         if let Some(buffer) = &self.finished {
-            stack.set_opacity(buffer, opacity);
+            stack.set_opacity(&buffer.id, opacity);
+        }
+        if opacity.is_opaque() {
+            self.visibility = Visibility::Opaque;
         }
         Some(FadeStep { opacity, elapsed })
     }
@@ -238,11 +237,8 @@ impl ClientSurface {
             return Ok(FinishedBuffer::Kept);
         };
         let surfaces = screen.scene_mut().surfaces_mut();
-        let is_new_buffer = if let Some(next) = self.next.take() {
-            if let Appearance::WaitsForFade(time) = self.appearance {
-                self.appearance = Appearance::FadesIn(Fade::new(Instant::now(), time));
-            }
-            self.show_picture(&next, surfaces);
+        let finished_buffer = if let Some(next) = self.next.take() {
+            self.show_like_surface(&next.id, surfaces);
             if let Some(old) = self.finished.replace(next) {
                 surfaces.remove(old.id);
             }
@@ -258,10 +254,9 @@ impl ClientSurface {
         Ok(finished_buffer)
     }
 
-    /// This function removes the buffers from the screen.
     pub fn close<T>(self, stack: &mut SurfaceStack<T>) {
         for buffer in self.finished.into_iter().chain(self.next) {
-            stack.remove(buffer);
+            stack.remove(buffer.id);
         }
     }
 }

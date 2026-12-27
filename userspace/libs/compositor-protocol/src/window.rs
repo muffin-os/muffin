@@ -10,6 +10,8 @@
 //! The compositor can send `Configure` again at any time, for example when a different window
 //! opens and takes a part of the space. The client then does the steps 3 and 4 again.
 //!
+//! The compositor draws the border and the title bar of a window. The buffer has only the content.
+//!
 //! `Configure`, `NewBuffer`, `Damage`, `Finish` and `Destroy` are also for a layer surface and for
 //! a popup.
 //!
@@ -38,19 +40,17 @@ pub struct DisplayInfoResponse {
     pub height: u32,
 }
 
-/// Asks for a window. The window replaces the surface that the client has. It gets a place
-/// on the visible workspace, and the other windows there can get new places. The compositor
-/// sends its size and its place on the screen with [`ConfigureEvent`] after the response.
-///
-/// The window has no buffer yet. It is on the screen after the first `Finish`
-/// that follows a [`NewBufferRequest`] and a `Damage`.
+/// The window gets key events before its first `Finish`. The client must not drop them, because the
+/// user can type immediately after the window opens.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenWindowRequest {
-    /// The name of the document or the place that the window shows.
+    /// The name of the document or the place that the window shows, without the name of the
+    /// application.
     pub title: String,
     /// All windows of one application have the same id.
     pub app_id: String,
-    /// The name of the icon of the application, for example `terminal`.
+    /// The name of an icon in the icon set of the system, for example `terminal`. An unknown name
+    /// gives the icon `window`.
     pub icon: String,
     pub cause: WindowCause,
 }
@@ -74,8 +74,6 @@ pub struct OpenWindowResponse {}
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetTitleRequest {
     pub title: String,
-    /// The title bar then shows the mark `•` before the title. This is `false` for a new
-    /// window.
     pub has_unsaved_changes: bool,
 }
 
@@ -90,10 +88,8 @@ pub struct SetCommandsRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetCommandsResponse {}
 
-/// Starts or ends the full screen of the window. In the full screen, the content covers the
-/// screen and the surfaces of [`Layer::Bar`](crate::layer::Layer::Bar), and the other
-/// windows are hidden. A start has no effect when the window is not the focused window of
-/// its workspace.
+/// A start of the full screen has no effect when the window is not the focused window of its
+/// workspace.
 ///
 /// The compositor can end the full screen itself, for example when a different window gets the
 /// focus. The client then gets only the [`ConfigureEvent`] with the new size.
@@ -186,9 +182,6 @@ pub struct DestroyRequest {}
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DestroyResponse {}
 
-/// The compositor decided the size and the place of the content. The client asks
-/// for a new buffer when the size is different from the size of its buffer. Each side is
-/// one pixel or more, also for a window that has no space on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigureEvent {
     /// The screen column of the left edge of the content, in pixels. A client can use
@@ -196,7 +189,6 @@ pub struct ConfigureEvent {
     /// a pointer motion that arrived before this event. A press or a release that
     /// arrived before this event is for the control at the old place.
     pub x: u32,
-    /// The screen row of the top edge of the content, in pixels.
     pub y: u32,
     pub width: u32,
     pub height: u32,

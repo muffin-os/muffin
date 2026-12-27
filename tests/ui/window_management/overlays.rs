@@ -4,8 +4,10 @@ use test_support::host_env;
 use test_support::screen::Rect;
 use test_support::ui::{DEFAULT_SCREEN, MouseButton, UiRun, UiSession};
 use wm_steps::{
-    ONE, PARKED_POINTER, SCREEN, TWO, after, beside, check_absent, check_windows, color,
-    focus_line, gap, key, length, place_line, shortcut, split, wait_for_all, window_in,
+    ONE, TWO, any_client, check_windows, closed_line, end_drag, focus_line, focus_moves,
+    hidden_line, key_and_wait, light, menu_closed_line, menu_open_lines, move_above,
+    only_tile_below_bar, point_in_gap_right_of, ready_line, shortcut, shortcut_and_wait,
+    split_left_right, split_longer_side, surface_line, text_line, tile_key, tile_line, window_fill,
 };
 
 const BAR: &str = "wm-bar";
@@ -166,26 +168,8 @@ fn check_rows_of_the_bar(ui: &mut UiSession, shot: &str, fill: Role) -> Result<(
     })
 }
 
-fn cover_the_full_screen(ui: &mut UiSession) -> Result<(), String> {
-    let [left, right] = split(work_area());
-    key(ui, "f8", &[place_line(TWO, SCREEN)])?;
-    check_bar(ui, "wm-full-screen", Role::Accent)?;
-    // The bar does not get the keyboard while the window covers it.
-    let covered = "compositor: a window covers the layer surface bar".to_owned();
-    let line_count = key(ui, "f11", &[covered])?;
-    ui.type_text("c")?;
-    wait_for_all(ui, line_count, &[format!("{TWO}: text=abc")])?;
-    check_absent(ui, line_count, &focus_line(BAR, true))?;
-
-    shortcut(ui, &["f"], &[place_line(TWO, right)])?;
-    check_bar(ui, "wm-after-full-screen", Role::SurfaceRaised)?;
-
-    // The client thinks that its window still covers the screen, so the first press ends
-    // a full screen that does not exist.
-    ui.key("f8")?;
-    key(ui, "f8", &[place_line(TWO, SCREEN)])?;
-    // The full screen ends when a different window gets the focus.
-    shortcut(
+fn a_full_screen_window_covers_the_bar(ui: &mut UiSession) -> Result<(), String> {
+    key_and_wait(
         ui,
         &["left"],
         &[place_line(TWO, right), focus_line(ONE, true)],

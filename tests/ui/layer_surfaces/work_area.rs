@@ -1,11 +1,6 @@
-//! This test shows and hides a bar with an exclusive zone. The window that fills the
-//! work area must get the new size each time.
-
-use layer_steps::{
-    PARKED_POINTER, SCREEN, color, length, place_line, press_key, wait_for_clients, window_in,
-    work_area_below_bar,
-};
-use muffin_theme::{Focus, Length, Role};
+use layer_steps::wait_for_clients;
+use muffin_theme::{Base, Length, Role};
+use test_look::{Look, Screen};
 use test_support::host_env;
 use test_support::probe_line::WidgetLine;
 use test_support::ui::{DEFAULT_SCREEN, UiRun};
@@ -15,18 +10,14 @@ fn a_window_fills_the_screen_without_the_exclusive_zone_of_the_bar() {
     UiRun::new("work_area", host_env!())
         .run(|ui| {
             wait_for_clients(ui, &["bar"])?;
-            ui.move_to(PARKED_POINTER)?;
-            let bar = Rect {
-                height: length(Length::SizeRow),
-                ..SCREEN
-            };
-            let window = window_in(work_area_below_bar());
-            press_key(
-                ui,
-                "f7",
+            ui.park_pointer()?;
+            let look = Look::built_in(Base::Light);
+            let bar = DEFAULT_SCREEN.rows(0..look.length(Length::SizeRow));
+            let work_area = look.work_area_below_bar(DEFAULT_SCREEN);
+            let content_below_bar = look.window_content(look.only_tile(work_area));
+            ui.act_and_wait(
+                |ui| ui.key("f7"),
                 &[
-                    &place_line("bar", bar),
-                    &place_line("window", window),
                     "bar: focus=true",
                     &WidgetLine::of_surface("bar", bar).to_string(),
                     &WidgetLine::of_surface("window", content_below_bar).to_string(),
@@ -37,20 +28,20 @@ fn a_window_fills_the_screen_without_the_exclusive_zone_of_the_bar() {
             ui.act_and_wait(|ui| ui.key("esc"), &["window: focus=true"])?;
 
             let image = ui.shot("layers-work-area")?;
-            let probe = ScreenProbe::new(&image);
-            probe.fill(bar, color(Role::SurfaceRaised, Focus::Focused))?;
-            probe.fill(window, color(Role::Accent, Focus::Focused))?;
+            let screen = Screen::new(&image, &look);
+            screen.check_fill(bar, Role::SurfaceRaised)?;
+            screen.check_fill(content_below_bar, Role::Accent)?;
 
             let full_content = look.window_content(look.only_tile(DEFAULT_SCREEN));
             ui.act_and_wait(
                 |ui| ui.key("f8"),
                 &[
                     "compositor: layer bar hidden",
-                    &place_line("window", window_in(SCREEN)),
+                    &WidgetLine::of_surface("window", full_content).to_string(),
                 ],
             )?;
             let image = ui.shot("layers-no-bar")?;
-            ScreenProbe::new(&image).fill(window_in(SCREEN), color(Role::Accent, Focus::Focused))
+            Screen::new(&image, &look).check_fill(full_content, Role::Accent)
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }

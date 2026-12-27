@@ -98,48 +98,8 @@ pub fn check_menu(image: &Image, menu: Rect) -> Result<(), String> {
     screen.check_fill(other_rows, Role::SurfaceRaised)
 }
 
-/// Returns an error when a line after the first `line_count` lines contains `marker`.
-pub fn check_absent(ui: &mut UiSession, line_count: usize, marker: &str) -> Result<(), String> {
-    match ui.transcript()[line_count..]
-        .iter()
-        .find(|line| line.contains(marker))
-    {
-        Some(line) => Err(format!("unexpected line {line:?}")),
-        None => Ok(()),
-    }
-}
-
-/// Checks the outline of the design and the pixels of a menu. The first row is the current
-/// row, so it has the accent. The text of a client is in the left half of this row.
-pub fn check_menu(probe: &ScreenProbe, place: Rect) -> Result<(), String> {
-    let color = |role| color(role, Focus::Focused);
-    let line = length(Length::LineWidth);
-    let row = length(Length::SizeRow);
-    probe.border(place, line, color(Role::BorderStrong))?;
-    let right_half = Rect {
-        x: place.center().0,
-        y: place.y + line as i32,
-        width: place.width / 2 - line,
-        height: row - line,
-    };
-    probe.fill(right_half, color(Role::Accent))?;
-    let below_first_row = Rect {
-        x: place.x + line as i32,
-        y: place.y + row as i32,
-        width: place.width - 2 * line,
-        height: place.height - row - line,
-    };
-    probe.fill(below_first_row, color(Role::SurfaceRaised))
-}
-
-/// Returns the part of `window` that is directly below `place`.
-pub fn below(place: Rect, window: Rect) -> Rect {
-    let left = place.x.max(window.x);
-    let right = place.x_end().min(window.x_end());
-    Rect {
-        x: left,
-        y: place.y_end(),
-        width: (right - left) as u32,
-        height: (window.y_end() - place.y_end()) as u32,
-    }
+pub fn content_below(popup: Rect, content: Rect) -> Rect {
+    content
+        .screen_columns(popup.x.max(content.x)..popup.x_end().min(content.x_end()))
+        .screen_rows(popup.y_end()..content.y_end())
 }

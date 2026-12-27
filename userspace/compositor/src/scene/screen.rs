@@ -121,6 +121,26 @@ impl Screen {
     }
 
     #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        (self.width(), self.height())
+    }
+
+    #[must_use]
+    pub fn bounds(&self) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            width: self.width(),
+            height: self.height(),
+        }
+    }
+
+    #[must_use]
+    pub fn device(&self) -> &Rc<VirtioDevice> {
+        &self.device
+    }
+
+    #[must_use]
     pub fn scene(&self) -> &Scene {
         &self.scene
     }

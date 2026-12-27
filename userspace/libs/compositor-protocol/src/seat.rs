@@ -1,15 +1,9 @@
 //! The messages of the `seat` area. The seat is the keyboard and the mouse of the user.
 //!
-//! The compositor reads the input devices and sends each event to one surface. A
-//! surface is a window, a layer surface, or a popup. In this area, the word `window`
-//! is for the three kinds. The key events go to the window that has the focus. The
-//! [`layer`](crate::layer) area and the [`popup`](crate::popup) area give the rules for
-//! the focus of their surfaces. The pointer events go to the top window below the
-//! cursor that is not a tooltip. While a button is down, they stay with the window that
-//! got the first press. A press outside the menus closes them, and a press outside the
-//! launcher hides it. A press of the left button on a gap between two windows, or on a
-//! border next to the gap, starts a drag of the gap. No window gets such a press or its
-//! release.
+//! The surface that has the focus gets the keys, and the [`layer`](crate::layer) area tells which
+//! surface that is. The top surface below the cursor that is not a tooltip has the pointer. While
+//! a button is down, the pointer stays with the surface that got the first press. When no surface
+//! got it, no surface has the pointer until all buttons are up.
 //!
 //! The compositor uses some presses itself, for example to close a menu, to hide the launcher, or
 //! to move a window at its title bar. No surface gets such a press or its release.

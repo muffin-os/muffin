@@ -262,14 +262,14 @@ fn egui_demo() {
     let path = image.save("egui-demo.png").expect("write the screenshot");
     eprintln!("egui-demo: screenshot {}", path.display());
     assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
-    let [_, red, green, blue] = background(&transcript).to_be_bytes();
-    // The desktop is visible in the gap between the window and the screen edge.
-    let window = window_place(&transcript, "egui-demo: window ");
-    let gap = image.pixel(window.x - 1, window.y - 1);
-    assert_eq!(gap, Some([red, green, blue]), "in the gap");
-    let columns = window.x..window.x + window.width;
-    let rows = window.y..window.y + window.height;
-    let colours = image.distinct_colours(columns, rows);
+    let probe = ScreenProbe::new(&image).tolerance(0);
+    let background = first_color_after(&transcript, BACKGROUND_MARKER)
+        .expect("the compositor prints its background");
+    probe
+        .pixel((0, 0), background)
+        .expect("the gap between the window and the edge of the screen shows the desktop");
+    let window = first_window_place(&transcript, "egui-demo").expect("the demo prints its place");
+    let colours = probe.distinct_color_count(window);
     assert!(
         colours >= vnc::MIN_WINDOW_COLOURS,
         "the window has only {colours} colours"

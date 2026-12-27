@@ -10,7 +10,7 @@ pub fn wait_for_clients(ui: &mut UiSession, layer_clients: &[&str]) -> Result<()
     let content = look.window_content(look.only_tile(DEFAULT_SCREEN));
     let mut markers = vec![
         "window: focus=true".to_owned(),
-        place_line("window", window_in(SCREEN)),
+        WidgetLine::of_surface("window", content).to_string(),
     ];
     markers.extend(layer_clients.iter().map(|name| format!("{name}: ready")));
     ui.wait_for_lines(0, &markers)

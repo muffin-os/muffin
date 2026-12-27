@@ -186,10 +186,9 @@ impl<Id: Copy + Eq> Seat<Id> {
         !self.has_typed_since_mouse_motion
     }
 
-    /// Returns the surface that has the keyboard.
     #[must_use]
     pub fn keyboard_surface(&self) -> Option<Id> {
-        self.keyboard_focus
+        self.keyboard_focus.as_ref().map(|focus| focus.surface)
     }
 
     #[must_use]

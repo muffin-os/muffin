@@ -245,7 +245,7 @@ fn run() -> io::Result<Infallible> {
     })?;
 
     let compositor = Compositor {
-        clients: Clients::new(&screen, config, is_probing),
+        clients: Clients::new(&screen, config, is_probing)?,
         screen,
         reporter: is_probing.then_some(CursorReporter { reported: None }),
     };

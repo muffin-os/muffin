@@ -37,6 +37,10 @@ impl Heartbeat {
         }
     }
 
+    pub fn is_unresponsive(&self) -> bool {
+        matches!(self.state, State::Unresponsive)
+    }
+
     pub fn beat(&mut self, now: Instant) -> Option<Beat> {
         match self.state {
             State::Idle { ping_at } if ping_at <= now => {
@@ -60,7 +64,6 @@ impl Heartbeat {
         if serial != self.last_ping_serial || matches!(self.state, State::Idle { .. }) {
             return;
         }
-        let had_no_answer = matches!(self.state, State::NoAnswer);
         self.state = State::Idle {
             ping_at: now + PONG_TO_PING_DELAY,
         };

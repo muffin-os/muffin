@@ -51,17 +51,17 @@ pub mod bar_key {
     pub const QUIT_NOTIFICATION: &str = "f7";
 }
 
-/// Returns the place of a window that is alone on its workspace. It is below the bar and has
-/// a gap at each edge.
-pub fn only_window() -> Rect {
-    let bar_height = length(Length::SizeRow);
-    let gap = length(Length::GapWindow);
-    Rect {
-        x: gap as i32,
-        y: (bar_height + gap) as i32,
-        width: SCREEN.width - 2 * gap,
-        height: SCREEN.height - bar_height - 2 * gap,
-    }
+/// At each of these keys, the program first expects a new window and hides.
+pub mod overlay_key {
+    pub const SHOW_NOTIFICATION_BEFORE_NEW_WINDOW: &str = "f4";
+    pub const START_PROGRAM_LATE: &str = "f5";
+    pub const START_NOTHING: &str = "f6";
+    pub const FOCUS_WINDOW: &str = "f7";
+    pub const GO_TO_ACTIVE_WORKSPACE: &str = "f8";
+    pub const CALL_BAR: &str = "f9";
+    pub const SHOW_AGAIN: &str = "f10";
+    pub const CALL_LAUNCHER: &str = "f11";
+    pub const SHOW_NOTIFICATION_LATE: &str = "f12";
 }
 
 #[must_use]

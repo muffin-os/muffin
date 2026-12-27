@@ -1,18 +1,21 @@
 use std::io;
 use std::time::{Duration, Instant};
 
+use compositor_frame::picture::{Caption, Look};
+use compositor_frame::{FramePainter, FrameSizes};
 use compositor_heartbeat::{Beat, Heartbeat};
 use compositor_protocol::window::{
-    DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest, DisplayInfoResponse,
-    FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse, OpenWindowRequest,
-    PingEvent, PongRequest, PongResponse, SetCommandsRequest, SetCommandsResponse,
-    SetFullScreenRequest, SetFullScreenResponse, SetTitleRequest, SetTitleResponse, WindowCommand,
-    WindowRequest, WindowResponse,
+    ConfigureEvent, DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest,
+    DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse,
+    OpenWindowRequest, PingEvent, PongRequest, PongResponse, SetCommandsRequest,
+    SetCommandsResponse, SetFullScreenRequest, SetFullScreenResponse, SetTitleRequest,
+    SetTitleResponse, WindowCommand, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
-use compositor_scene::stack::Layer;
+use compositor_scene::stack::{Layer, SurfaceStack, Texture};
 use gfx::api::Rect;
+use muffin_ui::icons::Icon;
 
 use super::frame::WindowFrame;
 use super::opened_surface::OpenedSurface;
@@ -41,44 +44,33 @@ impl WindowData {
             "compositor: window {title:?} app={app_id} icon={icon} unsaved={has_unsaved_changes}"
         );
     }
-
-    /// This function returns `true` when the title or the mark for unsaved changes is new.
-    fn set_title(&mut self, title: String, has_unsaved_changes: bool) -> bool {
-        if self.title == title && self.has_unsaved_changes == has_unsaved_changes {
-            return false;
-        }
-        self.title = title;
-        self.has_unsaved_changes = has_unsaved_changes;
-        self.print();
-        true
-    }
-
-    fn set_commands(&mut self, commands: Vec<WindowCommand>) {
-        if self.commands == commands {
-            return;
-        }
-        self.commands = commands;
-        let ids: Vec<_> = self.commands.iter().map(|command| &command.id).collect();
-        println!("compositor: window {:?} commands={ids:?}", self.title);
-    }
 }
 
 pub struct Window {
     data: WindowData,
+    frame: WindowFrame,
     surface: ClientSurface,
     heartbeat: Heartbeat,
 }
 
 impl Window {
-    /// The new window is hidden and has no buffer.
-    pub fn open(request: OpenWindowRequest, rect: Rect, screen: &mut Screen) -> Self {
+    pub fn open_hidden(
+        request: OpenWindowRequest,
+        tile: Rect,
+        sizes: FrameSizes,
+        screen: &mut Screen,
+    ) -> io::Result<Self> {
         let OpenWindowRequest {
             title,
             app_id,
             icon,
             cause: _,
         } = request;
-        println!("compositor: new window {}x{}", rect.width, rect.height);
+        let content = sizes.content(tile);
+        println!(
+            "compositor: new window {}x{}",
+            content.width, content.height
+        );
         let data = WindowData {
             title,
             app_id,
@@ -86,11 +78,82 @@ impl Window {
             ..WindowData::default()
         };
         data.print();
-        Self {
+        // A new surface is above the older ones, and the buffers of the client must be above
+        // the frame.
+        let frame = WindowFrame::new(tile, sizes, screen)?;
+        let surface = ClientSurface::new(content, Layer::Window, Visibility::Hidden, screen);
+        Ok(Self {
             data,
-            surface: ClientSurface::new(rect, Layer::Window, Appearance::Hidden, screen),
+            frame,
+            surface,
             heartbeat: Heartbeat::new(Instant::now()),
-        }
+        })
+    }
+
+    pub fn frame(&self) -> &WindowFrame {
+        &self.frame
+    }
+
+    pub fn set_tile<T: Texture>(&mut self, tile: Rect, stack: &mut SurfaceStack<T>) {
+        self.frame.set_tile(tile, stack);
+    }
+
+    pub fn arrange_content<T: Texture>(
+        &mut self,
+        is_full_screen_window: bool,
+        screen_bounds: Rect,
+        stack: &mut SurfaceStack<T>,
+    ) -> Option<ConfigureEvent> {
+        self.frame.update_full_screen(
+            is_full_screen_window,
+            self.surface.is_hidden(),
+            screen_bounds,
+        );
+        self.surface.set_place(self.frame.content(), stack)
+    }
+
+    pub fn show<T>(&mut self, fade_time: Duration, stack: &mut SurfaceStack<T>) {
+        self.surface.show(fade_time, stack);
+        self.surface.show_like_surface(self.frame.backdrop(), stack);
+    }
+
+    pub fn hide<T>(&mut self, stack: &mut SurfaceStack<T>) {
+        self.surface.hide(stack);
+        stack.hide(self.frame.backdrop());
+    }
+
+    pub fn advance_fade<T>(
+        &mut self,
+        now: Instant,
+        stack: &mut SurfaceStack<T>,
+    ) -> Option<FadeStep> {
+        let step = self.surface.advance_fade(now, stack)?;
+        stack.set_opacity(self.frame.backdrop(), step.opacity);
+        Some(step)
+    }
+
+    pub fn restyle_frame(&mut self, sizes: FrameSizes) {
+        self.frame.restyle(sizes);
+    }
+
+    pub fn draw_frame(
+        &mut self,
+        look: Look,
+        painter: &mut FramePainter,
+        screen: &mut Screen,
+    ) -> io::Result<()> {
+        let caption = Caption {
+            icon: Icon::of_window(&self.data.icon),
+            title: &self.data.title,
+            has_unsaved_changes: self.data.has_unsaved_changes,
+            is_unresponsive: self.heartbeat.is_unresponsive(),
+        };
+        self.frame
+            .draw(&self.surface, caption, look, painter, screen)
+    }
+
+    pub fn print_changed_places(&mut self) {
+        self.frame.print_changed_places(&self.data.app_id);
     }
 
     pub fn title(&self) -> &str {
@@ -161,8 +224,9 @@ impl Window {
 
     pub fn beat(&mut self, now: Instant) -> Option<PingEvent> {
         match self.heartbeat.beat(now)? {
-            Beat::Ping(serial) => Some(PingEvent { serial }),
-            Beat::NoAnswer => {
+            Beat::SendPing { serial } => Some(PingEvent { serial }),
+            Beat::BecameUnresponsive => {
+                self.frame.invalidate_picture();
                 println!("compositor: window {:?} gives no answer", self.data.title);
                 None
             }
@@ -170,7 +234,10 @@ impl Window {
     }
 
     fn receive_pong(&mut self, serial: u32) {
-        if self.heartbeat.receive_pong(serial, Instant::now()) {
+        let was_unresponsive = self.heartbeat.is_unresponsive();
+        self.heartbeat.receive_pong(serial, Instant::now());
+        if was_unresponsive && !self.heartbeat.is_unresponsive() {
+            self.frame.invalidate_picture();
             println!("compositor: window {:?} answers again", self.data.title);
         }
     }
@@ -194,8 +261,8 @@ impl Clients {
                 title,
                 has_unsaved_changes,
             }) => {
-                let window = self.window_mut(id)?;
-                window.data.set_title(title.clone(), has_unsaved_changes);
+                self.require_window(id)?
+                    .set_title(title.clone(), has_unsaved_changes);
                 self.respond_window(id, WindowResponse::SetTitle(SetTitleResponse {}));
                 self.windows
                     .set_title(id.into(), title)

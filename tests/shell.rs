@@ -173,7 +173,7 @@ fn shell() {
     assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
     let [_, red, green, blue] = background(&transcript).to_be_bytes();
     // The desktop is visible in the gap between the window and the screen edge.
-    let gap = image.pixel(window.x - 1, window.y - 1);
+    let gap = image.pixel(0, 0);
     assert_eq!(gap, Some([red, green, blue]), "in the gap");
     let columns = window.x..window.x + width;
     let rows = window.y..window.y + height;

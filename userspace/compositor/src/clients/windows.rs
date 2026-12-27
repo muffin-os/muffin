@@ -51,19 +51,20 @@ impl Clients {
             .windows
             .open_window(new_window)
             .map_err(io::Error::other)?;
-        let window = match Window::open(request, place, self.frames.sizes(), screen) {
+        let sizes = self.decorations.frame_sizes();
+        let window = match Window::open_hidden(request, place, sizes, screen) {
             Ok(window) => window,
             Err(e) => {
                 // The window management must not know a window that does not exist.
-                self.windows.close_window(id.into());
-                self.update_screen(screen);
+                self.windows
+                    .close_window(id.into())
+                    .map_err(io::Error::other)?;
+                self.update_screen_and_seat(screen);
                 return Err(e);
             }
         };
-        let client = self.client_mut(id);
-        client.had_window = true;
-        client.push_configure(Some(window.surface().configure_event()));
-        client.top_level = Some(TopLevel::Window(window));
+        self.client_mut(id)?
+            .open_surface(OpenedSurface::Window(Box::new(window)));
         if opened_by == OpenedBy::User {
             // The keyboard goes from an activated layer surface to the new window.
             self.seat.end_all_activations();
@@ -106,13 +107,8 @@ impl Clients {
                 self.close_popup_tree(id, screen);
             }
             Effect::Place(Tile { window, bounds }) => {
-                if let Some(client) = self.clients.get_mut(&client_of(window))
-                    && let Some(top_level) = &mut client.top_level
-                {
-                    let configure = top_level
-                        .surface_mut()
-                        .set_rect(screen_rect(bounds), screen.scene_mut().surfaces_mut());
-                    client.push_configure(configure);
+                if let Some(window) = self.window_mut(window.into()) {
+                    window.set_tile(screen_rect(bounds), screen.scene_mut().surfaces_mut());
                 }
             }
             Effect::Show(window) => self.show_window(window, Duration::ZERO, screen),
@@ -130,7 +126,7 @@ impl Clients {
                 }
             }
             Effect::FullScreen(window) => {
-                self.full_screen = window.map(client_of);
+                self.full_screen_window = window.map(ClientId::from);
                 self.layers.set_full_screen_window(window.is_some());
                 let covered: Vec<_> = self.layers.covered().collect();
                 for &id in &covered {

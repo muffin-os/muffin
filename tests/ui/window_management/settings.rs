@@ -4,8 +4,9 @@ use test_support::host_env;
 use test_support::screen::{DEFAULT_TOLERANCE, Rect};
 use test_support::ui::{DEFAULT_SCREEN, UiRun, UiSession};
 use wm_steps::{
-    ONE, PARKED_POINTER, SCREEN, SIZE_STEP, TWO, color, focus_line, gap, key, length, place_line,
-    shortcut, split, wait_for_all, window_in,
+    ARROW_KEY_RESIZE_DESIGN_PIXELS, ONE, POINT_INSIDE_A_WINDOW, TWO, focus_line, key_and_wait,
+    light, only_tile, shortcut_and_wait, split_left_right, split_longer_side, surface_line,
+    text_line, tile_key, tile_line,
 };
 
 // These keys of a US keyboard type the letters `o`, `f`, and `r` with the layout `Dvorak`.
@@ -21,10 +22,12 @@ fn tile_line_of_changed_settings(window: &str, tile: Rect) -> String {
     surface_line(window, look_of_changed_settings().window_content(tile))
 }
 
-/// Returns the marker of the line that a window prints when it fills the new tile `place`.
-fn scaled_place_line(window: &str, place: Rect) -> String {
-    content_line(window, content(place, SCALE_PERCENT))
-}
+fn check_desktop_and_cursor(ui: &mut UiSession, [left, right]: [Rect; 2]) -> Result<(), String> {
+    ui.move_to(POINT_INSIDE_A_WINDOW)?;
+    let look = look_of_changed_settings();
+    check_shot(ui, "wm-dark-scaled", &look, [], |screen, []| {
+        let gap = DEFAULT_SCREEN.screen_columns(left.x_end()..right.x);
+        screen.check_fill(gap, Role::Desktop)?;
 
         let (x, y) = POINT_INSIDE_A_WINDOW;
         let cursor_size = look.length(Length::SizeCursor);
@@ -46,27 +49,40 @@ fn scaled_place_line(window: &str, place: Rect) -> String {
 fn a_change_of_the_settings_changes_the_open_windows_and_the_keys() {
     UiRun::new("settings", host_env!())
         .run(|ui| {
-            wait_for_all(ui, 0, &[focus_line(ONE, true)])?;
-            let [_, right] = split(window_in(SCREEN, gap()));
-            key(ui, "f5", &[place_line(TWO, right), focus_line(TWO, true)])?;
-
-            let [left, right] = places(0);
-            key(
+            ui.wait_for_lines(0, &[focus_line(ONE, true)])?;
+            let [_, right] = split_longer_side(&light(), only_tile());
+            key_and_wait(
                 ui,
-                "f12",
-                &[scaled_place_line(ONE, left), scaled_place_line(TWO, right)],
+                tile_key::START_NEXT_PROGRAM,
+                &[tile_line(TWO, right), focus_line(TWO, true)],
             )?;
 
-            key(ui, KEY_O, &[format!("{TWO}: text=o")])?;
-            let filled = window_in(SCREEN, scaled(gap()));
-            shortcut(ui, &[KEY_F], &[place_line(TWO, filled)])?;
-            shortcut(ui, &[KEY_F], &[place_line(TWO, right)])?;
-            shortcut(ui, &[KEY_R], &[])?;
-            let [left, right] = places(scaled(SIZE_STEP));
-            key(
+            let look = look_of_changed_settings();
+            let filled = look.only_tile(DEFAULT_SCREEN);
+            let [left, right] = split_longer_side(&look, filled);
+            key_and_wait(
+                ui,
+                tile_key::CHANGE_SETTINGS,
+                &[
+                    tile_line_of_changed_settings(ONE, left),
+                    tile_line_of_changed_settings(TWO, right),
+                ],
+            )?;
+            check_desktop_and_cursor(ui, [left, right])?;
+
+            key_and_wait(ui, KEY_O, &[text_line(TWO, "o")])?;
+            shortcut_and_wait(ui, &[KEY_F], &[tile_line_of_changed_settings(TWO, filled)])?;
+            shortcut_and_wait(ui, &[KEY_F], &[tile_line_of_changed_settings(TWO, right)])?;
+            shortcut_and_wait(ui, &[KEY_R], &[])?;
+            let left_width = left.width - look.pixels(ARROW_KEY_RESIZE_DESIGN_PIXELS);
+            let [left, right] = split_left_right(&look, filled, left_width);
+            key_and_wait(
                 ui,
                 "left",
-                &[scaled_place_line(ONE, left), scaled_place_line(TWO, right)],
+                &[
+                    tile_line_of_changed_settings(ONE, left),
+                    tile_line_of_changed_settings(TWO, right),
+                ],
             )?;
             ui.check_no_failure()
         })

@@ -1,12 +1,6 @@
-//! This test types while an overlay with the exclusive keyboard is visible. Only the
-//! overlay must get the text, and the window must have the look without the focus. Then
-//! the overlay asks for a new size.
-
-use layer_steps::{
-    PARKED_POINTER, SCREEN, check_absent, color, length, place_line, press_key, wait_for_clients,
-    window_in,
-};
-use muffin_theme::{Focus, Length, Role};
+use layer_steps::wait_for_clients;
+use muffin_theme::{Base, Focus, Length, Role};
+use test_look::{Look, Screen};
 use test_support::host_env;
 use test_support::probe_line::WidgetLine;
 use test_support::ui::{DEFAULT_SCREEN, UiRun};
@@ -36,16 +30,12 @@ fn an_overlay_takes_the_keyboard_from_the_window() {
             ui.check_no_line(first_line_index, "window: text=")?;
 
             let image = ui.shot("layers-overlay-keyboard")?;
-            let probe = ScreenProbe::new(&image);
-            let border_width = length(Length::LineWindow);
-            let border_color = color(Role::AccentBorder, Focus::Focused);
-            probe.border(launcher, border_width, border_color)?;
-            let window = window_in(SCREEN);
-            let above_launcher = Rect {
-                height: (launcher.y - window.y) as u32,
-                ..window
-            };
-            probe.fill(above_launcher, color(Role::Accent, Focus::Unfocused))?;
+            let border_width = look.length(Length::LineWindow);
+            Screen::new(&image, &look).check_border(launcher, border_width, Role::AccentBorder)?;
+            let content = look.window_content(look.only_tile(DEFAULT_SCREEN));
+            let content_above_launcher = content.screen_rows(content.y..launcher.y);
+            Screen::new(&image, &look.clone().with_focus(Focus::Unfocused))
+                .check_fill(content_above_launcher, Role::Accent)?;
 
             ui.act_and_wait(
                 |ui| ui.key("f11"),

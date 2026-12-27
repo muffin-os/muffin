@@ -60,17 +60,10 @@ impl App {
         self.frames.context()
     }
 
-    /// `App::window_rect` returns the place of the window on the screen in the
-    /// last frame. The compositor can change it before each frame.
+    /// Returns the place of the content of the window on the screen in the last frame. The
+    /// compositor can change it before each frame.
     pub fn window_rect(&self) -> WindowRect {
         self.frames.surface().rect()
-    }
-
-    /// `App::screen_origin` returns the screen position of the top-left corner
-    /// of the content of the window, in display pixels. The app adds it to a
-    /// position in the content to report where a part is on the screen.
-    pub fn screen_origin(&self) -> Pos2 {
-        self.window_rect().screen_origin()
     }
 
     /// Sends only a change, so an app can call it for each frame.
