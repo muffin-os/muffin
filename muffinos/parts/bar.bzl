@@ -1,3 +1,3 @@
-"""This part holds the menu bar."""
-
-FILES = {}
+FILES = {
+    "bin/bar": "//userspace/system/bar",
+}

@@ -1,0 +1,4 @@
+exec: /bin/bar
+restart: no
+after:
+    - compositor
