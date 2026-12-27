@@ -18,24 +18,44 @@ mod frame_loop {
     use std::io;
 
     use egui::Ui;
-    use egui_muffin::App;
+    use egui_muffin::{ActivateEvent, App, LayerRole, WindowOptions};
 
+    use crate::app::{WindowRequests, take_window_requests};
+    use crate::icons::Icon;
     use crate::theme_source::ThemeSource;
     use crate::{audit, probe, style};
 
-    /// Opens the window of an application and shows its frames until the user
-    /// closes the window. `name` is at the start of each probe line.
-    /// The compositor decides the size of the window and can change it before
-    /// each frame. `show` draws one frame.
+    /// Shows the window of the program until the user closes it. The window follows each change of the
+    /// settings and the theme of the user.
+    pub fn run(probe_name: &'static str, show: impl FnMut(&mut Ui)) -> io::Result<()> {
+        run_with(probe_name, WindowOptions::default(), show)
+    }
+
+    /// Runs an application as [`run`] does. The system shows `icon` for the window.
     ///
-    /// The window has the settings and the theme of the user. When they change,
-    /// the window draws one more frame with the old values, and the frame after
-    /// it has the new values. A new scale also changes the gaps between the windows, so the
-    /// window can get a new size.
-    pub fn run(name: &'static str, mut show: impl FnMut(&mut Ui)) -> io::Result<()> {
+    /// `show` draws an [`AppFrame`](crate::app::AppFrame). The window gets the title
+    /// and the commands of the frame. The function also returns when the user quits the
+    /// application.
+    pub fn run_application(
+        probe_name: &'static str,
+        icon: Icon,
+        show: impl FnMut(&mut Ui),
+    ) -> io::Result<()> {
+        let options = WindowOptions {
+            icon: icon.name().to_owned(),
+            ..WindowOptions::default()
+        };
+        run_with(probe_name, options, show)
+    }
+
+    fn run_with(
+        probe_name: &'static str,
+        options: WindowOptions,
+        mut show: impl FnMut(&mut Ui),
+    ) -> io::Result<()> {
         let source = ThemeSource::system();
         let appearance = source.load();
-        let mut app = App::open()?;
+        let mut app = App::open_with(options)?;
         style::apply(app.context(), appearance);
         super::prepare_input(app.context());
         probe::install(app.context(), probe_name);
@@ -43,18 +63,40 @@ mod frame_loop {
         loop {
             app.next_frame(&mut show)?;
             probe::frame_shown(app.context(), app.window_rect());
-            if app.close_requested() {
+            let requests = take_window_requests(app.context());
+            if app.close_requested() || requests.should_quit {
                 return Ok(());
+            }
+            forward_requests(&mut app, requests)?;
+            while let Some(command) = app.take_requested_command() {
+                request_command(app.context(), command);
             }
             if app.take_config_changed() {
                 style::apply(app.context(), source.load());
             }
         }
     }
+
+    fn forward_requests(app: &mut App, requests: WindowRequests) -> io::Result<()> {
+        if let Some(title) = requests.title {
+            app.set_title(&title.text, title.has_unsaved_changes)?;
+        }
+        if let Some(commands) = requests.changed_commands {
+            app.set_commands(commands)?;
+        }
+        if requests.should_show_shortcut_sheet {
+            let activation = ActivateEvent {
+                action: None,
+                anchor: None,
+            };
+            app.activate_role(LayerRole::ShortcutSheet, activation)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "muffin")]
-pub use app::run;
+pub use frame_loop::{run, run_application};
 
 #[cfg(test)]
 mod tests {
