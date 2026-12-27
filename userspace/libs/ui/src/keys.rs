@@ -90,28 +90,8 @@ pub(crate) fn activity(ctx: &Context, control: Id) -> Activity {
 /// Tells if the window cuts off all of `control` and no scroll area can show it. The
 /// result is `false` until the program adds the control in this pass.
 pub(crate) fn is_cut_off(ctx: &Context, control: Id) -> bool {
-    let keys = ctx.plugin_or_default::<Keys>();
-    let mut keys = keys.lock();
-    let mut stops = keys.viewports.get(ctx.viewport_id()).stops.iter();
-    stops.any(|stop| stop.id == control && stop.is_cut_off)
-}
-
-/// Adds a stop to this pass and tells what the keys do with it.
-///
-/// If a key gave the focus to the stop, the scroll area around it scrolls until
-/// the stop is visible. If that area is in a different scroll area, the outer
-/// area does not scroll, because egui gives the request only to the inner one. A
-/// [`ScrollView`](crate::controls::scrollbar::ScrollView) also moves the views
-/// around it.
-pub(crate) fn register(ui: &Ui, stop: Stop) -> Activity {
-    let ctx = ui.ctx();
-    if arrival(ctx, stop.id).is_some() {
-        ui.scroll_to_rect(stop.rect.expand(focus_ring::outset(ctx)), None);
-    }
     ViewportKeys::with(ctx, |keys| {
-        let activity = keys.activity(stop.id);
-        keys.added_stops.push(stop);
-        activity
+        keys.added_stop(control).is_some_and(|stop| stop.is_cut_off)
     })
 }
 
@@ -128,7 +108,13 @@ pub(crate) struct GroupMembership {
     pub is_current: bool,
 }
 
-/// The group and the `Enter` rule of a [`Control`](crate::states::Control).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EnterActivation {
+    Never,
+    WithFocus,
+    AsPrimaryButton,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ControlKeys {
     pub membership: Option<GroupMembership>,
@@ -138,7 +124,7 @@ pub(crate) struct ControlKeys {
 
 impl ControlKeys {
     pub const DEFAULT: Self = Self {
-        group: None,
+        membership: None,
         enter_activation: EnterActivation::Never,
         has_rows: false,
     };
@@ -208,6 +194,10 @@ impl Stop {
     fn has_enter_activation(&self, activation: EnterActivation) -> bool {
         self.control_keys()
             .is_some_and(|keys| keys.enter_activation == activation)
+    }
+
+    fn has_rows(&self) -> bool {
+        self.control_keys().is_some_and(|keys| keys.has_rows)
     }
 
     fn own_keys(&self) -> OwnKeys {
@@ -355,10 +345,8 @@ impl ViewportKeys {
     fn activity(&self, control: Id) -> Activity {
         Activity {
             is_down: self.held.is_some_and(|held| held.control == control),
-            change: Change {
-                is_press: self.pressed_controls.contains(&control),
-                is_release: self.released_controls.contains(&control),
-            },
+            starts_press: self.pressed_controls.contains(&control),
+            completes_press: self.released_controls.contains(&control),
         }
     }
 
@@ -577,8 +565,8 @@ impl ViewportKeys {
         let last_focused = self
             .last_focused_stop_in_layers_of(&stops)
             .filter(|_| reachable_focus.is_none());
-        // The keys cannot reach this stop now. We add it only to mark its place in
-        // the order, and outside its group it has its own place.
+        // `Tab` cannot reach this stop now. We add it only to mark its place in the
+        // order, and outside its group it has its own place.
         let marker = last_focused
             .filter(|last_focused| !is_reachable(last_focused.id))
             .map(|last_focused| {

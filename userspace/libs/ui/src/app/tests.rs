@@ -26,6 +26,8 @@ use crate::style::Appearance;
 use crate::style::tests::{appearance_with, context};
 use crate::{focus_ring, fonts, runtime};
 
+mod small_dialog;
+
 const MEDIUM: Vec2 = vec2(600.0, 400.0);
 const NARROW: Vec2 = vec2(400.0, 300.0);
 const SIDEBAR_BUTTON: Pos2 = pos2(22.0, 46.0);

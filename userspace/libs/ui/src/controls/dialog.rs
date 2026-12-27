@@ -28,15 +28,15 @@ use std::sync::Arc;
 
 use egui::layers::ShapeIdx;
 use egui::{
-    Align, Context, CornerRadius, Galley, Id, IdSalt, Layout, Painter, Pos2, Rangef, Rect, Shape,
-    StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Context, CornerRadius, Event, Galley, Id, IdSalt, InnerResponse, Layout, Painter, Pos2,
+    Rangef, Rect, Shape, StrokeKind, Ui, UiBuilder, Vec2, WidgetRect, pos2, vec2,
 };
 use muffin_theme::{Length, Role, TextStyle};
 
 use crate::audit::{self, Record};
 use crate::controls::button::{Button, DisabledReason};
 use crate::controls::progress_bar::{Progress, ProgressBar, Work};
-use crate::controls::scrollbar::{ScrollView, ScrollbarOutput};
+use crate::controls::scrollbar::{self, ScrollView, ScrollbarOutput};
 use crate::icons::{self, Icon};
 use crate::overlay::{Overlay, OverlayHost, OverlayKind, OverlayPlace};
 use crate::states::Interaction;
@@ -206,12 +206,21 @@ impl<'a> Dialog<'a> {
     /// identity of the dialog, so do not change it while the dialog is open.
     ///
     /// When the dialog opens, the first control of the contents that is visible and
-    /// enabled has the focus. If the contents have no such control, the view with the
+    /// enabled has the focus. If the dialog cuts off a part of that control, the
+    /// contents scroll to it. If the contents have no such control, the view with the
     /// text has it if it is visible and scrolls, or else the primary button. If that
     /// button is disabled, `Cancel` has the focus. If the contents request the focus for
     /// a control, that control has it. Request it when the contents start with a list
     /// or with a scroll view of their own. If the window has no space for the contents but
     /// shows the buttons, a button has the focus.
+    ///
+    /// The contents also scroll when a new size of the window hides a part of the
+    /// control with the focus. They do not scroll below a mouse button that is down, or
+    /// after the user moved all of the control out of the view with the wheel. The next
+    /// press of a key that is not a modifier key then shows the control that has the
+    /// focus. If the user presses a control that is partly hidden and that gets the focus,
+    /// the contents scroll to it after the release. This paragraph does not apply to a
+    /// list, which scrolls to its current row itself after a key that it uses.
     pub const fn primary(title: &'a str, action: &'a str) -> Self {
         Self::new(Kind::Primary, title, action)
     }
@@ -326,27 +335,8 @@ impl<'a> Dialog<'a> {
         // part that the user sees.
         probe::widget(&ctx, PROBE_NAME, rect);
 
-        self.record(&ctx);
-        if !open.has_first_focus {
-            if !ctx.will_discard() {
-                self.give_first_focus(ui, body.first_control, &action, &cancel);
-                OpenDialog::note_first_focus(&ctx);
-            }
-        } else if is_focus_cut_off(ui) {
-            // The window can become so low that the dialog has no space for its contents.
-            let button = self.first_button(&action, &cancel);
-            if !keys::is_cut_off(&ctx, button.response.id) {
-                give_focus(button);
-            }
-        }
-        if self.running.is_some()
-            && ctx.memory(|memory| memory.focused().is_none())
-            && OverlayHost::is_top(&ctx, ui.layer_id())
-        {
-            // The program can disable its controls while the command runs. Then no
-            // control has the focus, and `Cancel` gets it.
-            give_focus(&cancel);
-        }
+        self.record_texts(&ctx);
+        self.place_focus(ui, focus, &body.focus, &buttons);
         ShownDialog {
             rect,
             body: body.shown,
@@ -401,25 +391,22 @@ impl<'a> Dialog<'a> {
                     top += title.height() + gap;
                     shown
                 });
-                let place = Rect::from_x_y_ranges(column, top..=view.bottom().max(top));
-                let builder = UiBuilder::new().id_salt("contents").max_rect(place);
-                let body = ui.scope_builder(builder, |ui| {
-                    ui.spacing_mut().item_spacing =
-                        vec2(gap, style::appearance(ui.ctx()).length(Length::Space16));
-                    let text = self.text.map(|content| {
-                        let job = text::job(ui.ctx(), content, TextStyle::Body, Role::Text);
-                        ui.label(job).rect
-                    });
-                    (text, contents(ui))
-                });
-                ui.expand_to_include_rect(body.response.rect.expand(ring));
-                if !open.has_first_focus {
-                    // The view keeps its offset after the dialog closes, and a
-                    // dialog that opens again starts at its top.
-                    ui.scroll_to_rect(Rect::from_min_size(view.min, Vec2::ZERO), Some(Align::Min));
-                }
-                let (text, inner) = body.inner;
-                (title, text, inner, first_visible_control(ui))
+                let place = Rect::from_x_y_ranges(column_x, top..=view.bottom().max(top));
+                let added = self.add_text_and_contents(ui, place, contents);
+                ui.expand_to_include_rect(added.response.rect.expand(ring));
+
+                let last_focused = match focus {
+                    DialogFocus::NotGiven => {
+                        // The view keeps its offset after the dialog closes, but a dialog
+                        // that opens again must start at its top.
+                        let top = Rect::from_min_size(view.min, Vec2::ZERO);
+                        ui.scroll_to_rect(top, Some(Align::Min));
+                        None
+                    }
+                    DialogFocus::Given { last_control } => last_control,
+                };
+                let focused_control = measure_and_show_focused_control(ui, last_focused);
+                (title, added.inner, focused_control, first_focusable(ui))
             });
         let (title, (text, inner), focused_control, first_focusable) = view.inner;
         let is_view_focusable =
@@ -694,10 +681,16 @@ impl RunningCommand<'_> {
 #[derive(Debug, Clone, Copy)]
 struct OpenDialog {
     id: Id,
-    /// The last pass in which the program showed the dialog.
-    last_pass: u64,
-    /// The dialog gave the focus to its first control.
-    has_first_focus: bool,
+    last_shown_pass_nr: u64,
+    focus: DialogFocus,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum DialogFocus {
+    NotGiven,
+    Given {
+        last_control: Option<FocusedControl>,
+    },
 }
 
 impl OpenDialog {
@@ -717,19 +710,20 @@ impl OpenDialog {
             }
             let open = Self {
                 id,
-                last_pass: pass,
-                has_first_focus: last.is_some_and(|last| last.has_first_focus),
+                last_shown_pass_nr: pass_nr,
+                focus: last.map_or(DialogFocus::NotGiven, |last| last.focus),
             };
             data.insert_temp(Self::key(), open);
             Some(open)
         })
     }
 
-    fn note_first_focus(ctx: &Context) {
+    fn note_focus_given(ctx: &Context, last_control: Option<FocusedControl>) {
         ctx.data_mut(|data| {
-            if let Some(mut open) = data.get_temp::<Self>(Self::key()) {
-                open.has_first_focus = true;
-                data.insert_temp(Self::key(), open);
+            // The contents can call `close`, and the dialog must then stay closed.
+            if let Some(open) = data.get_temp::<Self>(Self::key()) {
+                let focus = DialogFocus::Given { last_control };
+                data.insert_temp(Self::key(), Self { focus, ..open });
             }
         });
     }
@@ -1068,66 +1062,43 @@ fn give_focus(ctx: &Context, control: Id) {
     ctx.request_repaint();
 }
 
-/// Scrolls to the control with the focus if the focus is new, if a key that is not a modifier
-/// key goes down, or if the place of the control or the height of the view is new and the user
-/// saw the control before. It does not scroll while a mouse button is down. A list with the
-/// focus scrolls to its current row itself, so the function scrolls only to a list with a new
-/// focus that does not come from a press.
-///
-/// `ui` is the `Ui` of the contents, and `last` is the control of the last pass. Returns the
-/// control for the next pass. Call this function after the contents and before the buttons,
-/// because it sees only the controls of this pass.
-fn show_focused_control(ui: &Ui, last: Option<FocusedControl>) -> Option<FocusedControl> {
-    let ctx = ui.ctx();
+fn measure_and_show_focused_control(
+    contents: &Ui,
+    last: Option<FocusedControl>,
+) -> Option<FocusedControl> {
+    let ctx = contents.ctx();
     let focus = ctx.memory(|memory| memory.focused())?;
+    // The dialog adds its buttons later in the pass, so this finds only a control of the
+    // contents.
     let control = ctx
         .viewport(|viewport| viewport.this_pass.widgets.get(focus).copied())
-        .filter(|control| control.layer_id == ui.layer_id())?;
-    let view = ui.clip_rect();
-    let contents_top = ui.max_rect().top();
+        .filter(|control| control.layer_id == contents.layer_id())?;
     let tolerance = style::appearance(ctx).scale().half_pixel();
     let last = last.filter(|last| last.id == focus);
-    let mut now = FocusedControl {
-        id: focus,
-        top: control.rect.top() - contents_top,
-        bottom: control.rect.bottom() - contents_top,
-        view_height: view.height(),
-        offset: Some(view.top() - contents_top),
-        is_visible: view.intersect(control.rect).is_positive(),
-    };
-    now.is_visible |=
-        last.is_some_and(|last| last.is_visible && now.has_offset_of(&last, tolerance));
+    let now = FocusedControl::measure(contents, &control, last.as_ref(), tolerance);
+
     let has_rows = keys::has_rows(ctx, focus);
-    let (is_button_down, is_press, has_key_press) = ctx.input(|input| {
-        // We read the raw events, because the controls take the keys that they use from
-        // `InputState::events`.
-        let mut events = input.raw.events.iter();
-        let has_key_press = events.any(|event| matches!(event, Event::Key { pressed: true, .. }));
-        let pointer = &input.pointer;
-        (pointer.any_down(), pointer.any_pressed(), has_key_press)
-    });
+    let (is_button_down, is_button_pressed) =
+        ctx.input(|input| (input.pointer.any_down(), input.pointer.any_pressed()));
     if is_button_down {
-        // The contents do not move below the mouse. After the release, a new place counts
-        // from the place before the press, and a focus that comes from the press is new. A
-        // list keeps its place after the release too, because a double press on a row opens
-        // that row.
-        return last.or((is_press && has_rows).then_some(now));
+        // The contents must not move below the mouse. We keep the place from before the press,
+        // so the contents scroll after the release if the place is new or if the press gave the
+        // focus. A list keeps its place also after the release, because the second press of a
+        // double press must hit the same row.
+        return last.or((is_button_pressed && has_rows).then_some(now));
     }
 
-    let is_new = last.is_none();
-    let is_moved = last.is_some_and(|last| last.is_visible && now.is_moved_from(&last, tolerance));
     let has_arrived = keys::arrival(ctx, focus).is_some();
-    if !(is_new || has_arrived || !has_rows && (is_moved || has_key_press)) {
+    let was_moved = last.is_some_and(|last| now.has_moved_from_shown_place(&last, tolerance));
+    // A list with the focus scrolls to its current row itself.
+    let must_show = last.is_none() || has_arrived || !has_rows && (was_moved || has_key_press(ctx));
+    if !must_show {
         return Some(now);
     }
-    let scrolled = FocusedControl {
-        offset: None,
-        is_visible: true,
-        ..now
-    };
-    // A list paints the ring inside the edge of its current row or inside its own edge, so
-    // it needs no space for a ring around it.
+
+    let view = contents.clip_rect();
     let ring = if has_rows {
+        // A list paints the focus ring inside its edge.
         control.rect
     } else {
         control.rect.expand(focus_ring::outset(ctx))
@@ -1140,18 +1111,15 @@ fn show_focused_control(ui: &Ui, last: Option<FocusedControl>) -> Option<Focused
         Rect::from_center_size(ring.center(), vec2(ring.width(), view.height()))
     } else if has_arrived {
         // The scroll views around the control scroll to it themselves.
-        return Some(scrolled);
+        return Some(now.after_scroll());
     } else {
         ring
     };
     if place.top() < view.top() - tolerance || place.bottom() > view.bottom() + tolerance {
-        scrollbar::scroll_to(ui, place);
-        return Some(scrolled);
+        scrollbar::scroll_to(contents, place);
+        return Some(now.after_scroll());
     }
-    Some(FocusedControl {
-        is_visible: true,
-        ..now
-    })
+    Some(now.with_shown_control())
 }
 
 fn has_key_press(ctx: &Context) -> bool {
@@ -1186,6 +1154,7 @@ mod tests {
     use muffin_theme::{Base, Focus, Theme, Typeface, Weight};
 
     use super::*;
+    use crate::controls::list::{List, ListOutput, ListState, Row};
     use crate::controls::text_input::TextInput;
     use crate::fonts;
     use crate::states::{Control, State};
@@ -2306,6 +2275,296 @@ mod tests {
                 assert_eq!(program.settle().focus(), button, "{scale:?}");
             }
         }
+    }
+
+    fn is_full_ring_visible(program: &Program, frame: &Frame, control: Rect) -> bool {
+        let max_rounding_error = 0.01;
+        let contains = |outer: Rect, inner| outer.expand(max_rounding_error).contains_rect(inner);
+        let ring = control.expand(focus_ring::outset(&program.ctx));
+        // The control can be between two display pixels, and the ring is on full pixels.
+        let pixel = style::appearance(&program.ctx).scale().points_per_pixel();
+        let color = style::color(&program.ctx, Role::AccentBorder);
+        frame.shapes.iter().any(|shape| match &shape.shape {
+            Shape::Rect(rect) => {
+                rect.stroke.color == color
+                    && contains(rect.rect.expand(pixel), ring)
+                    && contains(ring.expand(pixel), rect.rect)
+                    && contains(shape.clip_rect, rect.rect)
+            }
+            _ => false,
+        })
+    }
+
+    fn dialog_with_text_and_form(scale: Scale, height: f32) -> Program {
+        let text = repeated_text(4);
+        let dialog = Dialog::primary(TITLE, "Export").text(text);
+        let mut program = Program::at_scale(scale, dialog).with_form();
+        set_area_height(&mut program, scale, height);
+        program
+    }
+
+    #[test]
+    fn given_low_window_when_dialog_opens_then_full_ring_of_the_first_control_visible() {
+        for &scale in Scale::ALL {
+            let mut scrolled_count = 0;
+            for height in (110..300).step_by(9) {
+                let mut program = dialog_with_text_and_form(scale, height as f32);
+                program.settle();
+                let frame = program.settle();
+                if frame.focus() == "view" {
+                    continue;
+                }
+                assert_eq!(frame.focus(), "name", "{scale:?}, {height}");
+                let input = frame.input();
+                assert!(
+                    is_full_ring_visible(&program, &frame, input),
+                    "{scale:?}, {height}"
+                );
+                let text = frame.dialog().body.text.unwrap();
+                scrolled_count += u32::from(text.top() < frame.dialog().body.title.text.bottom());
+            }
+            assert!(scrolled_count > 0, "{scale:?}");
+        }
+    }
+
+    #[test]
+    fn given_control_with_the_focus_when_window_gets_lower_then_its_full_ring_is_visible() {
+        for &scale in Scale::ALL {
+            let mut program = dialog_with_text_and_form(scale, 340.0);
+            assert_eq!(program.settle().focus(), "name");
+            for height in [110.0, 340.0, 200.0, 150.0, 125.0] {
+                set_area_height(&mut program, scale, height);
+                let frame = program.frame(vec![]);
+                let input = frame.input();
+                assert!(
+                    is_full_ring_visible(&program, &frame, input),
+                    "{scale:?}, {height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn given_wheel_that_hides_the_focus_when_key_pressed_then_full_ring_visible_again() {
+        let scale = Scale::Percent100;
+        let mut program = dialog_with_text_and_form(scale, 150.0);
+        program.settle();
+        let scroll_input_out_of_view = |program: &mut Program| {
+            let over_view = program.area.center_top() + vec2(0.0, 60.0);
+            program.frame(vec![Event::PointerMoved(over_view)]);
+            program.frame(vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, 20.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            }]);
+            program.settle()
+        };
+        program.press_tab_until("name");
+
+        let frame = scroll_input_out_of_view(&mut program);
+        let input = frame.input();
+        assert!(!is_full_ring_visible(&program, &frame, input));
+        set_area_height(&mut program, scale, 140.0);
+        let frame = program.settle();
+        let input = frame.input();
+        assert!(!is_full_ring_visible(&program, &frame, input));
+
+        let key_without_effect_on_empty_input = Key::End;
+        let frame = program.press_key(key_without_effect_on_empty_input);
+        let input = frame.input();
+        assert!(is_full_ring_visible(&program, &frame, input));
+    }
+
+    #[test]
+    fn given_list_higher_than_the_dialog_when_arrow_keys_pressed_then_selected_row_visible() {
+        let ctx = prepared_context(appearance_with(""));
+        let labels: Vec<String> = (0..20).map(|index| format!("Folder {index}")).collect();
+        let rows: Vec<Row<usize>> = labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| Row::new(index, label))
+            .collect();
+        let mut state = ListState::new();
+        let area = area_below_menu_row(vec2(WINDOW.x, 200.0));
+        let mut run = |events| {
+            let input = RawInput {
+                events,
+                ..window_input()
+            };
+            ctx.run_ui(input, |ui| {
+                let dialog = Dialog::primary(TITLE, "Export");
+                let _ = dialog.show(ui, area, |ui| show_folders(ui, &rows, &mut state));
+            })
+            .drop_without_applying_deltas();
+            let selected = state.selected(&rows).next().copied();
+            let mut visible = state.visible_rows().iter();
+            let place = visible.find(|(row, _)| Some(*row) == selected);
+            (selected, place.map(|(_, place)| *place))
+        };
+        run(vec![]);
+        run(vec![]);
+
+        for name in [Key::ArrowDown, Key::ArrowUp] {
+            for _ in 0..19 {
+                run(vec![key(name, true)]);
+                let (selected, place) = run(vec![key(name, false)]);
+                let height = place.map(|place| place.height().round());
+                assert_eq!(height, Some(28.0), "{selected:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn given_low_window_when_dialog_with_a_list_opens_then_its_first_row_visible() {
+        let rows = [Row::new(0, "Documents"), Row::new(1, "Pictures")];
+        let text = repeated_text(4);
+        let mut scrolled_count = 0;
+        for height in (110..300).step_by(9) {
+            let ctx = prepared_context(appearance_with(""));
+            let mut state = ListState::new();
+            let area = area_below_menu_row(vec2(WINDOW.x, height as f32));
+            let mut text_top_below_title = 0.0;
+            for _ in 0..4 {
+                ctx.run_ui(window_input(), |ui| {
+                    let dialog = Dialog::primary(TITLE, "Export").text(text);
+                    let output = dialog.show(ui, area, |ui| show_folders(ui, &rows, &mut state));
+                    let shown = output.into_shown().unwrap();
+                    text_top_below_title =
+                        shown.body.text.unwrap().top() - shown.body.title.text.bottom();
+                })
+                .drop_without_applying_deltas();
+            }
+            if !keys::has_focus(&ctx, folders_id()) {
+                continue;
+            }
+            let (row, place) = state.visible_rows()[0];
+            assert_eq!((row, place.height().round()), (0, 28.0), "{height}");
+            scrolled_count += u32::from(text_top_below_title < 0.0);
+        }
+        assert!(scrolled_count > 0);
+    }
+
+    #[test]
+    fn given_partly_hidden_control_when_pressed_then_full_ring_after_the_release() {
+        let scale = Scale::Percent100;
+        let mut program = dialog_with_text_and_form(scale, 340.0);
+        program.settle();
+        let opened = program.settle().dialog().body.inner.unwrap();
+        program.press_key(Key::Tab);
+        assert_eq!(program.settle().focus(), "cancel");
+        let footer = program.settle().dialog().rect.bottom() - opened.bottom();
+        let height_with_half_input = opened.center().y + footer - program.area.top();
+        set_area_height(&mut program, scale, height_with_half_input);
+        let before = program.settle().dialog().body.inner.unwrap();
+
+        let position = before.center_top() + vec2(0.0, 6.0);
+        program.frame(vec![Event::PointerMoved(position)]);
+        program.frame(vec![mouse(position, true)]);
+        let frame = program.settle();
+        assert_eq!(frame.focus(), "name");
+        assert!(!is_full_ring_visible(&program, &frame, before));
+        assert_eq!(frame.input(), before);
+
+        let frame = program.frame(vec![mouse(position, false)]);
+        let input = frame.input();
+        assert!(is_full_ring_visible(&program, &frame, input));
+    }
+
+    #[test]
+    fn given_view_that_shows_only_a_ring_when_window_gets_higher_then_full_control_visible() {
+        let ctx = prepared_context(appearance_with(""));
+        let text = repeated_text(4);
+        let [high, last] = ["high", "last"].map(Id::unique);
+        let run = |events, height| {
+            let input = RawInput {
+                events,
+                ..window_input()
+            };
+            let area = area_below_menu_row(vec2(WINDOW.x, height));
+            frame(&ctx, input, |ui| {
+                let dialog = Dialog::primary(TITLE, "Export").text(text);
+                let output = dialog.show(ui, area, |ui| {
+                    let add = |ui: &mut Ui, id, height| {
+                        let (_, rect) = ui.allocate_space(vec2(80.0, height));
+                        Control::new(id, rect).act_on_release(ui).response
+                    };
+                    let control = add(ui, high, 100.0);
+                    add(ui, last, 28.0);
+                    (control.rect, ui.clip_rect())
+                });
+                output.into_shown().unwrap().body.inner
+            })
+        };
+        let height_without_view = 68.0;
+        let low = height_without_view + 3.0;
+        run(vec![], 340.0);
+        while !keys::has_focus(&ctx, last) {
+            run(vec![key(Key::Tab, true)], 340.0);
+            run(vec![key(Key::Tab, false)], 340.0);
+        }
+        run(vec![], low);
+        let mut shift_tab = key(Key::Tab, true);
+        if let Event::Key { modifiers, .. } = &mut shift_tab {
+            *modifiers = Modifiers::SHIFT;
+        }
+        run(vec![shift_tab], low);
+        let (control, view) = run(vec![], low);
+        assert!(keys::has_focus(&ctx, high));
+        assert!(!control.intersects(view), "{control:?}, {view:?}");
+
+        let (control, view) = run(vec![], 220.0);
+        assert!(
+            view.contains_rect(control.expand(4.0)),
+            "{control:?}, {view:?}"
+        );
+    }
+
+    #[test]
+    fn given_partly_visible_row_when_pressed_two_times_then_list_stays_below_the_mouse() {
+        let rows = [Row::new(0, "Documents"), Row::new(1, "Pictures")];
+        let ctx = prepared_context(appearance_with(""));
+        let mut state = ListState::new();
+        let mut time_secs = 1.0;
+        let mut run = |events, height| {
+            time_secs += 0.05;
+            let input = RawInput {
+                time: Some(time_secs),
+                events,
+                ..window_input()
+            };
+            let area = area_below_menu_row(vec2(WINDOW.x, height));
+            frame(&ctx, input, |ui| {
+                let dialog = Dialog::primary(TITLE, "Export").text(TEXT);
+                let output = dialog.show(ui, area, |ui| show_folders(ui, &rows, &mut state));
+                let list = output.into_shown().unwrap().body.inner;
+                (list.response.rect, list.opened)
+            })
+        };
+        run(vec![], 300.0);
+        run(vec![], 300.0);
+        let tab = |pressed| vec![key(Key::Tab, pressed)];
+        run(tab(true), 300.0);
+        let (list, _) = run(tab(false), 300.0);
+        assert!(!keys::has_focus(&ctx, folders_id()));
+
+        let full_height = run(vec![], 300.0).0.bottom() + 16.0 + 28.0 + 16.0 - 56.0;
+        let hidden_part_of_second_row = 14.0;
+        let height = full_height - hidden_part_of_second_row;
+        run(vec![], height);
+        assert_eq!(run(vec![], height).0.top(), list.top());
+        let position = list.center_top() + vec2(0.0, 28.0 + 7.0);
+        run(vec![Event::PointerMoved(position)], height);
+        let mut opened = None;
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                let (place, row) = run(vec![mouse(position, pressed)], height);
+                assert_eq!(place.top(), list.top());
+                opened = opened.or(row);
+            }
+        }
+        assert_eq!(opened, Some(1));
     }
 
     #[test]

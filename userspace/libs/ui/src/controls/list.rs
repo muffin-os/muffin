@@ -828,6 +828,7 @@ impl<'a, K: RowKey> List<'a, K> {
 
         let body = Control::new(self.id, area.uncovered_body)
             .activated_by_enter()
+            .with_rows()
             .act_on_press(ui);
         if let Some(pressed_column) = self.show_header(ui, &area, state.sort_column) {
             state.sort_column = Some(pressed_column);

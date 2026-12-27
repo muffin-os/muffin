@@ -114,6 +114,14 @@ impl Control {
         self
     }
 
+    /// The control has rows and scrolls to its current row itself. This is for a list.
+    /// Its place can be only a part of the rows, from the top of the view to the last
+    /// row.
+    pub(crate) const fn has_rows(mut self) -> Self {
+        self.keys.has_rows = true;
+        self
+    }
+
     /// Puts the control into a group, for example a tab strip. The arrow keys
     /// move the focus inside the group, and the group is one stop for `Tab`.
     /// The stop is the current member, for example the selected tab. If no
