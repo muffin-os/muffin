@@ -46,6 +46,7 @@ mod decode;
 mod device;
 mod event;
 mod keymap;
+mod layouts;
 
 pub use buffer::InputBuffer;
 pub use decode::Decoder;

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::layouts::US;
 use crate::{Event, KeyCode, KeyState};
 
 /// The character that [`Keyboard::apply`] gives for the Enter key.
@@ -32,14 +33,6 @@ pub struct Keyboard {
     is_left_super_down: bool,
     is_right_super_down: bool,
     is_caps_lock_on: bool,
-}
-
-/// The two characters of a key without and with Shift.
-enum Glyph {
-    /// Shift and Caps Lock select the case.
-    Letter(char),
-    /// Only Shift selects the character.
-    Symbol(char, char),
 }
 
 impl Keyboard {
@@ -104,58 +97,32 @@ impl Keyboard {
     }
 
     fn char_of(&self, code: KeyCode) -> Option<char> {
-        Some(match us_glyph(code)? {
-            Glyph::Letter(c) if self.is_shift_down() != self.is_caps_lock_on => {
-                c.to_ascii_uppercase()
-            }
-            Glyph::Letter(c) => c,
-            Glyph::Symbol(_, shifted) if self.is_shift_down() => shifted,
-            Glyph::Symbol(base, _) => base,
+        // Enter, Backspace, Tab and Space have the same character in each
+        // layout, so the layout tables do not have them.
+        Some(match code {
+            KeyCode::ENTER => ENTER,
+            KeyCode::BACKSPACE => BACKSPACE,
+            KeyCode::TAB => TAB,
+            KeyCode::SPACE => ' ',
+            _ => US.characters_of(code)?.character_for(self.modifiers()),
         })
     }
 }
 
-fn us_glyph(code: KeyCode) -> Option<Glyph> {
-    use Glyph::{Letter, Symbol};
-
-    const LETTER_ROWS: [(u16, &str); 3] = [(16, "qwertyuiop"), (30, "asdfghjkl"), (44, "zxcvbnm")];
-    for (first, letters) in LETTER_ROWS {
-        if let Some(offset) = code.0.checked_sub(first)
-            && let Some(&letter) = letters.as_bytes().get(usize::from(offset))
-        {
-            return Some(Letter(char::from(letter)));
-        }
+fn character_in_each_layout(code: KeyCode) -> Option<char> {
+    match code {
+        KeyCode::ENTER => Some(ENTER),
+        KeyCode::BACKSPACE => Some(BACKSPACE),
+        KeyCode::TAB => Some(TAB),
+        KeyCode::SPACE => Some(' '),
+        _ => None,
     }
-    // The digit row runs from code 2 for '1' to code 11 for '0'.
-    if let Some(offset) = code.0.checked_sub(2)
-        && let Some(&digit) = b"1234567890".get(usize::from(offset))
-    {
-        let shifted = b"!@#$%^&*()"[usize::from(offset)];
-        return Some(Symbol(char::from(digit), char::from(shifted)));
-    }
-    let (base, shifted) = match code.0 {
-        12 => ('-', '_'),
-        13 => ('=', '+'),
-        14 => (BACKSPACE, BACKSPACE),
-        15 => (TAB, TAB),
-        26 => ('[', '{'),
-        27 => (']', '}'),
-        28 => (ENTER, ENTER),
-        39 => (';', ':'),
-        40 => ('\'', '"'),
-        41 => ('`', '~'),
-        43 => ('\\', '|'),
-        51 => (',', '<'),
-        52 => ('.', '>'),
-        53 => ('/', '?'),
-        57 => (' ', ' '),
-        _ => return None,
-    };
-    Some(Symbol(base, shifted))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     const KEY_A: KeyCode = KeyCode(30);
@@ -168,6 +135,95 @@ mod tests {
 
     fn press(keyboard: &mut Keyboard, code: KeyCode) -> Option<char> {
         keyboard.apply(key(code, KeyState::Pressed))
+    }
+
+    struct KeyRow {
+        first_code: KeyCode,
+        unshifted_and_shifted: &'static str,
+    }
+
+    const fn row(first_code: KeyCode, unshifted_and_shifted: &'static str) -> KeyRow {
+        KeyRow {
+            first_code,
+            unshifted_and_shifted,
+        }
+    }
+
+    const US_ROWS: [KeyRow; 6] = [
+        row(KEY_1, "1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) -_ =+"),
+        row(KEY_Q, "qQ wW eE rR tT yY uU iI oO pP [{ ]}"),
+        row(KEY_A, "aA sS dD fF gG hH jJ kK lL ;: '\""),
+        row(KEY_GRAVE, "`~"),
+        row(KEY_BACKSLASH, "\\|"),
+        row(KEY_Z, "zZ xX cC vV bB nN mM ,< .> /?"),
+    ];
+
+    const DVORAK_ROWS: ExpectedRows = [
+        (2, "1! 2@ 3# 4$ 5% 6^ 7& 8* 9( 0) [{ ]}"),
+        (16, "'\" ,< .> pP yY fF gG cC rR lL /? =+"),
+        (30, "aA oO eE uU iI dD hH tT nN sS -_"),
+        (41, "`~"),
+        (43, "\\|"),
+        (44, ";: qQ jJ kK xX bB mM wW vV zZ"),
+    ];
+
+    const KEYS_THAT_CHANGE_CHARACTERS: [KeyCode; 3] = [
+        KeyCode::LEFT_SHIFT,
+        KeyCode::RIGHT_SHIFT,
+        KeyCode::CAPS_LOCK,
+    ];
+
+    fn assert_only_these_keys_type(keyboard: &Keyboard, rows: [KeyRow; 6]) {
+        let mut expected = BTreeMap::from([
+            (KeyCode::ENTER, (ENTER, ENTER)),
+            (KeyCode::BACKSPACE, (BACKSPACE, BACKSPACE)),
+            (KeyCode::TAB, (TAB, TAB)),
+            (KeyCode::SPACE, (' ', ' ')),
+        ]);
+        for row in rows {
+            let pairs = row.unshifted_and_shifted.split(' ');
+            for (code, pair) in (row.first_code.0..).zip(pairs) {
+                let mut characters = pair.chars();
+                let unshifted = characters.next().unwrap();
+                let shifted = characters.next().unwrap();
+                expected.insert(KeyCode(code), (unshifted, shifted));
+            }
+        }
+
+        for (is_shift_down, is_caps_lock_on) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut keyboard = keyboard.clone();
+            if is_shift_down {
+                press(&mut keyboard, KeyCode::LEFT_SHIFT);
+            }
+            if is_caps_lock_on {
+                press(&mut keyboard, KeyCode::CAPS_LOCK);
+            }
+            for code in (0..=u16::MAX).map(KeyCode) {
+                if KEYS_THAT_CHANGE_CHARACTERS.contains(&code) {
+                    continue;
+                }
+                let character = expected.get(&code).map(|&(unshifted, shifted)| {
+                    let has_inverted_case = is_caps_lock_on && unshifted.is_alphabetic();
+                    if is_shift_down != has_inverted_case {
+                        shifted
+                    } else {
+                        unshifted
+                    }
+                });
+                assert_eq!(
+                    press(&mut keyboard, code),
+                    character,
+                    "{code:?}, Shift: {is_shift_down}, Caps Lock: {is_caps_lock_on}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_key_types_its_us_character() {
+        assert_only_these_keys_type(&Keyboard::new(), US_ROWS);
     }
 
     #[test]
