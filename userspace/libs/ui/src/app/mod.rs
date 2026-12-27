@@ -46,7 +46,7 @@ pub use content::{Content, empty_view, paragraph};
 use egui::text::TextWrapping;
 use egui::{Align, Context, Id, Layout, Rect, Ui, UiKind, vec2};
 use focus::{FocusKeeper, ShownParts};
-pub use menus::Menus;
+pub use menus::{ACTIONS_WITH_FRAME_COMMAND, Menus};
 use menus::{FrameCommand, FrameCommandStates, SIDEBAR_LABEL, SidebarCommandState};
 use muffin_settings::Action;
 use muffin_theme::{Length, Role, TextStyle};
@@ -219,9 +219,15 @@ impl<S> AppFrame<S> {
         state.begin_frame(ctx, &self.settings);
 
         let application = self.menus.application().to_owned();
-        let menus = self.build_menus(&appearance, state, is_narrow);
-        let (row, command) = show_menu_row(ui, &appearance, &menus, state);
-        // A menu closes in the frame of its command.
+        let menus = self.menus.with_frame_commands(&FrameCommandStates {
+            shortcuts: &style::appearance(ctx).settings.shortcuts,
+            settings_disabled_reason: self.settings.disabled_reason(),
+            sidebar: self.document.sidebar.map(|_| state.sidebar_command(ctx)),
+        });
+        let (menu_row, row_command) =
+            show_menu_row_and_command_search(ui, &menus, &mut state.search);
+        let command = take_frame_shortcut(ui).or(row_command);
+        // The overlay host still reports a menu in the frame in which its command closes it.
         let is_covered = command.is_none() && OverlayHost::keyboard_layer(ctx).is_some();
         // After a command from the window, the requested ones wait for the next frame. egui
         // draws that frame, because the user started the command with an input event.
@@ -266,7 +272,15 @@ impl<S> AppFrame<S> {
                 area_below_menu_row
             }
         };
-        state.keep_focus(ui, shown, new_area, space);
+        // While a menu or a dialog is open, the control from before it can go away and come
+        // back. When the menu or the dialog closes, the overlay host can give the focus back
+        // to that control, also if it is gone. Thus the frame does not examine the focus
+        // while the menu or the dialog stays open.
+        if !is_covered {
+            state
+                .focus
+                .keep_focus_visible(ui, view, shown_parts, main_area, area_below_menu_row);
+        }
         FrameOutput {
             command: application_command,
             area_below_menu_row,
@@ -558,10 +572,10 @@ impl FrameState {
         if request.is_some() || are_shown_settings_removed {
             self.go_back_to_document();
         }
-        let request: Option<GoBackRequest> = ctx.data_mut(|data| data.remove_temp(Id::NULL));
-        if request.is_some() {
-            self.view = View::Document;
-        }
+    }
+
+    const fn go_back_to_document(&mut self) {
+        self.view = View::Document;
     }
 
     fn sidebar_command(&self, ctx: &Context) -> SidebarCommandState {
@@ -595,123 +609,6 @@ impl FrameState {
         window::change_requests(ctx, |requests| {
             requests.changed_commands = Some(menus::window_commands(&menus));
         });
-        self.menus = menus;
-    }
-
-    /// Moves the focus if its control is gone, for example together with an area or with
-    /// the menu row, or if the window is too small and cuts off all of the control. If a
-    /// scroll area can show the control, it does not count as cut off. The first of these
-    /// controls that the window shows and that can get the focus gets it:
-    ///
-    /// 1. The control that was gone or cut off the last time.
-    /// 2. After a page, the first control that was gone or cut off since the page took the
-    ///    place of the document.
-    /// 3. The first control of `new_area`.
-    /// 4. The first control of `space`, which is the window without the menu row.
-    ///
-    /// If the control that is gone or cut off is the title of the command search, only the
-    /// fourth one applies.
-    ///
-    /// The comment in the body gives the cases of a control that the program removes or
-    /// adds itself, in which the function does not act.
-    ///
-    /// The first control of a page also gets the focus if no control has it and no control
-    /// of the page had it since the page opened. If no control has the focus when the
-    /// document takes the place of a page, the cases 2, 3, and 4 apply. Call this function
-    /// after all areas of the frame.
-    fn keep_focus(&mut self, ui: &Ui, shown: Shown, new_area: Rect, space: Rect) {
-        let ctx = ui.ctx();
-        let is_changed = self.shown.is_some_and(|last| last != shown);
-        if is_changed && ctx.will_discard() {
-            // The controls do not always have their final places in this pass. For example,
-            // the user opens a different document from the sidebar of a narrow window. The
-            // scroll view of the content then still has the offset of the old document, and
-            // the first control can be outside the view.
-            self.waits_for_next_pass = true;
-            return;
-        }
-        let last_shown = self.shown.replace(shown);
-        let last_page = last_shown.map_or(Page::Document, |last| last.page);
-        if last_page != shown.page {
-            self.needs_page_focus = shown.page != Page::Document;
-            if last_page == Page::Document {
-                self.document_focus = None;
-            }
-        }
-        let widget_of =
-            |control: Id| ctx.viewport(|viewport| viewport.this_pass.widgets.get(control).copied());
-        let focused = ctx
-            .memory(|memory| memory.focused())
-            // A dialog can have the focus. The command search still has it in the frame in
-            // which it closes.
-            .filter(|control| {
-                widget_of(*control).is_none_or(|widget| widget.layer_id == ui.layer_id())
-            })
-            .or(self.last_focus);
-        let is_cut_off = focused.is_some_and(|control| keys::is_cut_off(ctx, control));
-        if let Some(widget) = focused.and_then(widget_of).filter(|_| !is_cut_off) {
-            // The menu row does not belong to the page.
-            if widget.rect.top() >= space.top() {
-                self.needs_page_focus = false;
-            }
-            return;
-        }
-        let is_shown_and_focusable = |control: &Id| {
-            widget_of(*control).is_some_and(|widget| can_have_focus(&widget))
-                && !keys::is_cut_off(ctx, *control)
-        };
-        let target = match focused {
-            Some(control) => {
-                // When a menu, a dialog, or a visit to the menu row ends, the control from
-                // before gets the focus back, but its area can be gone. If the areas did not
-                // change, the frame does not act for a control that the program removes
-                // itself in this frame, or for a new control that the program adds in the
-                // next frame.
-                let was_shown =
-                    ctx.viewport(|viewport| viewport.prev_pass.widgets.get(control).is_some());
-                let is_new = self.last_focus != Some(control);
-                if !is_changed && !is_cut_off && (was_shown || is_new) {
-                    return;
-                }
-                let document_focus = if shown.page == Page::Document {
-                    self.document_focus.take()
-                } else {
-                    self.document_focus.get_or_insert(control);
-                    None
-                };
-                if control == SearchTitle::id() {
-                    // `Tab` moved the focus from the menu titles to the title of the command
-                    // search, and the row disappeared. The first control below the row is
-                    // the next one.
-                    None
-                } else {
-                    [self.hidden_focus.replace(control), document_focus]
-                        .into_iter()
-                        .flatten()
-                        .find(is_shown_and_focusable)
-                        .or_else(|| first_control(ui, new_area))
-                }
-            }
-            // The program can disable the control of the page with the focus. Then no
-            // control has the focus when the document comes back.
-            None if last_page != Page::Document && shown.page == Page::Document => self
-                .document_focus
-                .take()
-                .filter(is_shown_and_focusable)
-                .or_else(|| first_control(ui, new_area)),
-            None if !self.needs_page_focus => return,
-            None => first_control(ui, new_area),
-        }
-        .or_else(|| first_control(ui, space));
-        // `begin_frame` does not read the focus while a menu or a dialog is open. Without
-        // this value, each frame would move the focus again.
-        self.last_focus = target;
-        if let Some(target) = target {
-            ctx.memory_mut(|memory| memory.request_focus(target));
-            // The control is already on the screen without its focus ring. The change that
-            // removed the old control can come without an event, for example a new size of
-            // the window, and then egui does not draw the next frame itself.
-            ctx.request_repaint();
-        }
+        self.last_menus = menus;
     }
 }

@@ -1121,6 +1121,75 @@ fn given_dialog_over_removed_control_when_program_moves_the_focus_then_focus_of_
 }
 
 #[test]
+fn given_open_overlay_when_areas_change_then_control_from_before_has_the_focus_after_it() {
+    type Part = (&'static str, fn(&mut Window));
+    let always = MenuRowMode::Always;
+    let after_alt = MenuRowMode::AfterAlt;
+    let openers: [Part; 3] = [
+        ("place", |window| window.focus(places())),
+        ("search", |window| {
+            let search = window.notes.search_id();
+            window.focus(search);
+        }),
+        ("editor", |window| window.focus(editor())),
+    ];
+    let overlays: [Part; 3] = [
+        ("dialog", |window| {
+            window.start_from_launcher("rename");
+            window.run_idle_frames();
+            assert_eq!(
+                window.focused(),
+                Some(window.notes.form.controls.unwrap().name_input)
+            );
+        }),
+        ("command search", |window| window.tap_keys("Ctrl+/")),
+        ("menu", |window| window.click_text("Note")),
+    ];
+    let looks_before_and_during_overlay = [
+        vec![(NARROW, always), (MEDIUM, always)],
+        vec![(NARROW, always), (MEDIUM, always), (NARROW, always)],
+        vec![(MEDIUM, always), (NARROW, always), (MEDIUM, always)],
+        vec![(MEDIUM, always), (MEDIUM, after_alt)],
+        vec![(MEDIUM, after_alt), (MEDIUM, always)],
+    ];
+    for looks in looks_before_and_during_overlay {
+        for (opener, focus) in openers {
+            for (overlay, open) in overlays {
+                let (size, menu_row) = looks[0];
+                if opener == "place" && size == NARROW || overlay == "menu" && menu_row == after_alt
+                {
+                    continue;
+                }
+                let case = format!("{opener}, {overlay}, {looks:?}");
+                let notes = Notes {
+                    does_rename_open_form: true,
+                    ..Notes::default()
+                };
+                let mut window =
+                    Window::with_appearance(appearance_with_menu_row(menu_row), size, notes);
+                focus(&mut window);
+                let before = window.focused();
+                open(&mut window);
+                assert_ne!(window.focused(), before, "{case}");
+                for (size, menu_row) in &looks[1..] {
+                    style::apply(&window.ctx, appearance_with_menu_row(*menu_row));
+                    window.size_pixels = *size;
+                    window.run_until_frame_loop_waits();
+                }
+                window.press_keys("Esc", None);
+                window.run_until_frame_loop_waits();
+                assert_eq!(window.focused(), before, "{case}");
+                let has_ring_around_control = opener != "place";
+                if has_ring_around_control {
+                    let area = Rect::from_min_size(Pos2::ZERO, window.size_pixels);
+                    assert!(window.is_full_focus_ring_visible_in(area), "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn given_list_with_the_focus_when_window_gets_narrow_then_ring_in_the_next_frame() {
     let mut window = Window::new(MEDIUM);
     window.focus(places());
@@ -1990,7 +2059,7 @@ fn given_each_way_to_start_a_command_when_it_opens_a_dialog_then_its_input_has_t
         ("mouse", |window| window.start_from_menu("Note", "Rename")),
         ("mouse after Alt", |window| {
             window.tap_alt();
-            window.start("Note", "Rename");
+            window.start_from_menu("Note", "Rename");
         }),
         ("search", |window| {
             window.tap_keys("Ctrl+/");
@@ -2016,22 +2085,23 @@ fn given_each_way_to_start_a_command_when_it_opens_a_dialog_then_its_input_has_t
             for has_editor_focus in [true, false] {
                 let case = format!("{name}, {menu_row:?}, {has_editor_focus}");
                 let notes = Notes {
-                    has_rename_form: true,
+                    does_rename_open_form: true,
                     ..Notes::default()
                 };
-                let mut window = Window::with(appearance_with_menu_row(menu_row), MEDIUM, notes);
+                let mut window =
+                    Window::with_appearance(appearance_with_menu_row(menu_row), MEDIUM, notes);
                 let control = if has_editor_focus {
                     editor()
                 } else {
-                    window.notes.search.as_ref().unwrap().response.id
+                    window.notes.search_id()
                 };
                 window.focus(control);
                 start(&mut window);
-                assert!(window.notes.is_form_open, "{case}");
-                let name_input = window.notes.form.controls[0];
+                assert!(window.notes.is_rename_form_open(), "{case}");
+                let name_input = window.notes.form.controls.unwrap().name_input;
                 assert_eq!(window.focused(), Some(name_input), "{case}");
-                window.keys("Esc");
-                assert!(!window.notes.is_form_open, "{case}");
+                window.tap_keys("Esc");
+                assert!(!window.notes.is_rename_form_open(), "{case}");
                 assert_eq!(window.focused(), Some(control), "{case}");
             }
         }
@@ -2051,74 +2121,6 @@ fn given_open_menu_when_command_requested_then_nothing_also_after_the_menu() {
     window.start_from_launcher("new");
     window.run_until_frame_loop_waits();
     assert_eq!(window.notes.started_commands, ["new"]);
-}
-
-#[test]
-fn given_dialog_that_the_program_ends_when_command_requested_then_it_runs() {
-    let mut window = Window::new(MEDIUM);
-    window.request("restore");
-    window.run_until_wait();
-    assert!(window.notes.has_dialog);
-
-    // The commands arrive before the first frame without the dialog.
-    window.notes.has_dialog = false;
-    window.request("rename");
-    window.request("new");
-    window.run_until_wait();
-    assert_eq!(window.notes.commands, ["restore", "rename", "new"]);
-}
-
-#[test]
-fn given_each_way_to_start_a_command_when_it_opens_a_dialog_then_its_input_has_the_focus() {
-    type Way = (&'static str, fn(&mut Window));
-    let ways: [Way; 4] = [
-        ("mouse", |window| window.start("Note", "Rename")),
-        ("search", |window| {
-            window.keys("Ctrl+/");
-            window.type_text("rename");
-            window.keys("Enter");
-        }),
-        ("menu after Alt", |window| {
-            window.tap_alt();
-            for keys in ["Right", "Down", "Down", "Enter"] {
-                window.keys(keys);
-            }
-        }),
-        ("launcher", |window| {
-            window.request("rename");
-            window.settle();
-        }),
-    ];
-    for (name, start) in ways {
-        let notes = Notes {
-            has_rename_form: true,
-            ..Notes::default()
-        };
-        let mut window = Window::with(appearance_with(""), MEDIUM, notes);
-        window.focus(editor());
-        start(&mut window);
-        assert!(window.notes.is_form_open, "{name}");
-        let name_input = window.notes.form.controls[0];
-        assert_eq!(window.focused(), Some(name_input), "{name}");
-        window.keys("Esc");
-        assert!(!window.notes.is_form_open, "{name}");
-        assert_eq!(window.focused(), Some(editor()), "{name}");
-    }
-}
-
-#[test]
-fn given_open_menu_when_command_requested_then_nothing_also_after_the_menu() {
-    let mut window = Window::new(MEDIUM);
-    window.click_text("Note");
-    window.request("new");
-    window.run_until_wait();
-    window.keys("Esc");
-    assert_eq!(window.text("Rename"), None);
-    assert_eq!(window.notes.commands, [""; 0]);
-
-    window.request("new");
-    window.run_until_wait();
-    assert_eq!(window.notes.commands, ["new"]);
 }
 
 #[test]
