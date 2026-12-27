@@ -115,7 +115,6 @@ fn state() -> ShellState {
     }
 }
 
-/// The bar in a window, and the things that it asked for.
 struct Screen {
     ctx: Context,
     bar: Bar,
@@ -275,10 +274,19 @@ impl Screen {
         self.appearance().color(role, Focus::Focused)
     }
 
+    // `Context::read_response` prefers the frame before the last one, so a test after a move of the
+    // cells would get the old places.
+    fn rect_in_last_frame(&self, id: Id) -> Option<Rect> {
+        self.ctx.viewport(|viewport| {
+            let widget = viewport.prev_pass.widgets.get(id)?;
+            Some(widget.rect)
+        })
+    }
+
     #[track_caller]
     fn rect(&self, id: Id) -> Rect {
-        let response = self.ctx.read_response(id);
-        response.unwrap_or_else(|| panic!("no element {id:?}")).rect
+        self.rect_in_last_frame(id)
+            .unwrap_or_else(|| panic!("no element {id:?}"))
     }
 
     #[track_caller]
@@ -397,8 +405,8 @@ impl Screen {
 
     fn cell_with_focus_ring(&self) -> Option<Rect> {
         let focus = self.ctx.memory(|memory| memory.focused())?;
-        let rect = self.ctx.read_response(focus)?.rect;
-        self.ring_of(rect).map(|_| rect)
+        let rect = self.rect_in_last_frame(focus)?;
+        self.focus_ring_color(rect).map(|_| rect)
     }
 
     #[track_caller]
@@ -669,7 +677,8 @@ fn given_workspace_that_needs_attention_when_shown_then_dot_after_its_number() {
 
     for base in [Base::Light, Base::Dark] {
         let mut screen = Screen::with(Settings::default(), base, state.clone(), WIDTH);
-        for (workspace, role) in [(1, Role::OnAccent), (2, Role::InfoText)] {
+        for (workspace, window_count, role) in [(1, 2.0, Role::OnAccent), (2, 1.0, Role::InfoText)]
+        {
             let cell = screen.cell(workspace);
             let icon_with_gap = ICON_SIZE + GAP_AFTER_ICON;
             assert_eq!(cell.width(), normal.cell(workspace).width() + icon_with_gap);
@@ -723,10 +732,10 @@ fn given_launcher_and_notifications_when_pressed_then_role_with_place() {
     let mut state = state();
     state
         .statuses
-        .insert(NOTIFICATION_COUNT.to_owned(), "2".to_owned());
+        .insert(NOTIFICATION_COUNT_KEY.to_owned(), "2".to_owned());
     let mut screen = Screen::new(Settings::default(), state);
-    let launcher = screen.rect(launcher_id());
-    let item = screen.item(StatusKind::Notifications);
+    let launcher = screen.item(MenuBarItem::Launcher);
+    let item = screen.item(MenuBarItem::Notifications);
 
     let count = screen.text_in(item, "2");
     screen.assert_text_look(count, TextStyle::Body, Role::Text);
@@ -759,8 +768,8 @@ fn given_launcher_and_notifications_when_pressed_then_role_with_place() {
 #[test]
 fn given_called_bar_when_keys_pressed_then_focus_moves_and_cell_acts() {
     let mut screen = Screen::new(Settings::default(), state());
-    let launcher = screen.rect(launcher_id());
-    assert_eq!(screen.focused_cell(), None);
+    let launcher = screen.item(MenuBarItem::Launcher);
+    assert_eq!(screen.cell_with_focus_ring(), None);
 
     screen.call_bar();
     assert_eq!(screen.cell_with_focus_ring(), Some(launcher));
@@ -884,7 +893,7 @@ fn given_bar_with_the_keyboard_when_all_cells_removed_then_keyboard_released() {
 fn given_disabled_item_when_used_then_disabled_look_and_no_hover() {
     for base in [Base::Light, Base::Dark] {
         let mut screen = Screen::with(Settings::default(), base, state(), WIDTH);
-        for (kind, tooltip) in [
+        for (item, tooltip) in [
             (
                 MenuBarItem::Network,
                 "Network  This version of muffin cannot use a network.",
@@ -921,7 +930,7 @@ fn given_disabled_item_when_used_then_disabled_look_and_no_hover() {
 #[test]
 fn given_layout_item_when_layout_selected_then_request_and_check_mark() {
     let mut screen = Screen::new(Settings::default(), state());
-    let item = screen.item(StatusKind::KeyboardLayout);
+    let item = screen.item(MenuBarItem::KeyboardLayout);
     screen.click(item.center());
     let pressed_fill = screen.color(Role::FillHover);
     assert_eq!(screen.top_fill_of(item), Some(pressed_fill));
@@ -955,9 +964,9 @@ fn given_layout_item_when_layout_selected_then_request_and_check_mark() {
 
 #[test]
 fn given_open_menu_when_escape_pressed_then_item_and_then_window_get_the_focus() {
-    for kind in [StatusKind::KeyboardLayout, StatusKind::Sound] {
+    for menu_item in [MenuBarItem::KeyboardLayout, MenuBarItem::Sound] {
         let mut screen = Screen::new(Settings::default(), state());
-        let item = screen.item(kind);
+        let item = screen.item(menu_item);
         screen.call_bar();
         screen.move_focus_to(item);
         screen.key(Key::Space);
@@ -973,7 +982,7 @@ fn given_open_menu_when_escape_pressed_then_item_and_then_window_get_the_focus()
 #[test]
 fn given_layout_item_with_focus_when_only_keys_used_then_layout_selected() {
     let mut screen = Screen::new(Settings::default(), state());
-    let item = screen.item(StatusKind::KeyboardLayout);
+    let item = screen.item(MenuBarItem::KeyboardLayout);
     screen.call_bar();
     screen.move_focus_to(item);
     screen.key(Key::Space);
@@ -989,7 +998,7 @@ fn given_layout_item_with_focus_when_only_keys_used_then_layout_selected() {
 #[test]
 fn given_sound_item_when_pressed_then_disabled_slider_directly_below_it() {
     let mut screen = Screen::new(Settings::default(), state());
-    let item = screen.item(StatusKind::Sound);
+    let item = screen.item(MenuBarItem::Sound);
     screen.click(item.center());
 
     let menu = menu_with_two_rows_below(item);
@@ -1030,19 +1039,9 @@ fn given_open_sound_menu_when_item_removed_and_added_again_then_menu_stays_close
 
 #[test]
 fn given_network_or_battery_item_when_pressed_then_nothing_opens() {
-    for (kind, steps) in [(StatusKind::Network, 4), (StatusKind::Battery, 6)] {
-        // The text of the clock can change at each time, so the bar has no clock here.
-        let settings = Settings {
-            menu_bar_end: items(&[
-                MenuBarItem::KeyboardLayout,
-                MenuBarItem::Network,
-                MenuBarItem::Sound,
-                MenuBarItem::Battery,
-            ]),
-            ..Settings::default()
-        };
-        let mut screen = Screen::new(settings, state());
-        let item = screen.item(kind);
+    for device_item in [MenuBarItem::Network, MenuBarItem::Battery] {
+        let mut screen = Screen::new(Settings::default(), state());
+        let item = screen.item(device_item);
         let before: Vec<String> = screen.words().into_iter().map(ToOwned::to_owned).collect();
 
         screen.click(item.center());
@@ -1143,7 +1142,7 @@ fn given_window_without_name_or_title_when_shown_then_known_words_only() {
     let title_of = |title: &str, app_id: &str| {
         let mut state = state();
         state.snapshot.workspaces[0].windows[0] = window(1, title, app_id);
-        let screen = Screen::new(settings_without_clock(), state);
+        let screen = Screen::new(Settings::default(), state);
         let left = screen.cell(2).right();
         let right = screen.item(MenuBarItem::KeyboardLayout).left();
         let texts = screen.texts();
@@ -1350,14 +1349,10 @@ fn given_items_and_windows_when_shown_then_icon_of_each_one() {
     let mut state = state();
     let second = &mut state.snapshot.workspaces[1];
     second.needs_attention = true;
-    // This window gives no icon that the system has.
-    second.windows.push(window(4, "Build", "unknown"));
+    let window_without_known_icon = window(4, "Build", "unknown");
+    second.windows.push(window_without_known_icon);
     let screen = Screen::new(Settings::default(), state);
-    let side = screen.appearance().length(Length::SizeIcon);
-    let icon_at = |left: f32, role| {
-        let square = Rect::from_min_size(pos2(left, 6.0), Vec2::splat(side));
-        screen.icon_in(square, role)
-    };
+    let icon_at = |left: f32, role| screen.icon_in(icon_square(left), role);
 
     let launcher = screen.item(MenuBarItem::Launcher);
     assert_eq!(
