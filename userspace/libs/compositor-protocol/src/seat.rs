@@ -1,6 +1,4 @@
-//! The messages of the `seat` area. The seat is the keyboard and the mouse of
-//! the user. The area also has the shape of the cursor, and it tells the clients
-//! that the user changed the settings or the theme.
+//! The messages of the `seat` area. The seat is the keyboard and the mouse of the user.
 //!
 //! The compositor reads the input devices and sends each event to one window.
 //! The key events go to the window that has the focus. The pointer events go to
@@ -35,13 +33,10 @@ pub struct SetCursorRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetCursorResponse {}
 
-/// The clipboard holds a text of this number of bytes or less. JSON writes one
-/// byte as six bytes or less, so each such text fits into one message.
+// JSON writes one byte of text as six bytes or less, so each clipboard fits into one message.
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 
-/// Puts `text` into the clipboard of the system in place of the old text. The
-/// compositor ends the connection for a text that is longer than
-/// [`MAX_CLIPBOARD_BYTES`].
+/// The compositor ends the connection for a text that is longer than [`MAX_CLIPBOARD_BYTES`].
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetClipboardRequest {
     pub text: String,
@@ -50,13 +45,12 @@ pub struct SetClipboardRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetClipboardResponse {}
 
-/// Asks for the text that a client put into the clipboard last.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetClipboardRequest {}
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetClipboardResponse {
-    /// This is empty before the first [`SetClipboardRequest`].
+    /// The text is empty before the first [`SetClipboardRequest`].
     pub text: String,
 }
 

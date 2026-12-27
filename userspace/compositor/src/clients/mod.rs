@@ -13,8 +13,10 @@ use std::time::Instant;
 use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
 use compositor_protocol::seat::{
-    ConfigChangedEvent, CursorShape, NotifyConfigChangedRequest, NotifyConfigChangedResponse,
-    SeatEvent, SeatRequest, SeatResponse, SetCursorRequest, SetCursorResponse,
+    ConfigChangedEvent, CursorShape, GetClipboardRequest, GetClipboardResponse,
+    MAX_CLIPBOARD_BYTES, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
+    SeatRequest, SeatResponse, SetClipboardRequest, SetClipboardResponse, SetCursorRequest,
+    SetCursorResponse,
 };
 use compositor_protocol::window::{WindowEvent, WindowRequest};
 use compositor_protocol::{Event, Request, Response};
@@ -86,16 +88,32 @@ impl Client {
         Ok(change)
     }
 
-    fn serve_seat(&mut self, request: &SeatRequest) -> SeatResponse {
-        match request {
+    fn serve_seat(
+        &mut self,
+        request: SeatRequest,
+        clipboard: &mut String,
+    ) -> io::Result<SeatResponse> {
+        Ok(match request {
             SeatRequest::SetCursor(SetCursorRequest { shape }) => {
-                self.cursor_shape = *shape;
+                self.cursor_shape = shape;
                 SeatResponse::SetCursor(SetCursorResponse {})
+            }
+            SeatRequest::SetClipboard(SetClipboardRequest { text }) => {
+                if text.len() > MAX_CLIPBOARD_BYTES {
+                    return Err(io::Error::other("the clipboard text is too long"));
+                }
+                *clipboard = text;
+                SeatResponse::SetClipboard(SetClipboardResponse {})
+            }
+            SeatRequest::GetClipboard(GetClipboardRequest {}) => {
+                SeatResponse::GetClipboard(GetClipboardResponse {
+                    text: clipboard.clone(),
+                })
             }
             SeatRequest::NotifyConfigChanged(NotifyConfigChangedRequest {}) => {
                 SeatResponse::NotifyConfigChanged(NotifyConfigChangedResponse {})
             }
-        }
+        })
     }
 }
 
@@ -169,7 +187,6 @@ pub struct Clients {
     /// These keys come after the activation of a hidden layer surface, or after the start of a
     /// program.
     waiting_keys: WaitingKeys<ClientId>,
-    /// All clients share this text.
     clipboard: String,
     is_probing: bool,
 }
@@ -179,6 +196,7 @@ impl Clients {
         Self {
             clients: BTreeMap::new(),
             seat: Seat::new(pointer),
+            clipboard: String::new(),
             is_probing,
         }
     }
@@ -452,13 +470,17 @@ impl Clients {
                     Err(e) => return self.disconnect(id, &e, screen),
                 }
             }
-            Request::Seat(request) => {
-                let response = client.serve_seat(&request);
-                client.outbox.push_response(Response::Seat(response));
-                if let SeatRequest::NotifyConfigChanged(_) = request {
-                    self.send_config_changed();
+            Request::Seat(request) => match client.serve_seat(request, &mut self.clipboard) {
+                Ok(response) => {
+                    let is_config_changed =
+                        matches!(response, SeatResponse::NotifyConfigChanged(_));
+                    client.outbox.push_response(Response::Seat(response));
+                    if is_config_changed {
+                        self.send_config_changed();
+                    }
                 }
-            }
+                Err(e) => return self.disconnect(id, &e, screen),
+            },
         }
         Ok(())
     }

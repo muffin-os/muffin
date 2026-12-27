@@ -40,8 +40,6 @@ impl fmt::Display for WindowRect {
 pub struct InputMapper {
     position: Option<Pos2>,
     modifiers: Modifiers,
-    /// This is the last text that egui copies. No system clipboard exists.
-    clipboard: String,
 }
 
 impl InputMapper {
@@ -49,12 +47,8 @@ impl InputMapper {
         Self::default()
     }
 
-    /// This function keeps `text` for the next paste.
-    pub fn set_clipboard(&mut self, text: String) {
-        self.clipboard = text;
-    }
-
-    /// This function adds the egui events of `event` to `out`.
+    /// The text of [`Paste`](EguiEvent::Paste) is empty, because the mapper does not know the
+    /// clipboard.
     pub fn map(&mut self, event: SeatEvent, out: &mut Vec<EguiEvent>) {
         match event {
             SeatEvent::Focus(FocusEvent { has_focus }) => {
@@ -129,7 +123,7 @@ impl InputMapper {
                 match key {
                     Key::C => out.push(EguiEvent::Copy),
                     Key::X => out.push(EguiEvent::Cut),
-                    Key::V => out.push(EguiEvent::Paste(self.clipboard.clone())),
+                    Key::V => out.push(EguiEvent::Paste(String::new())),
                     _ => {}
                 }
             }
@@ -150,8 +144,9 @@ impl InputMapper {
 /// `frame_end` returns the number of events at the start of `events` that go
 /// into one frame. The other events go into the next frames.
 ///
-/// A frame ends after the first press of Enter. A frame also ends before the
-/// window loses the focus, unless that loss is the first event.
+/// A frame ends after the first press of Enter, and after the first copy or cut.
+/// A frame also ends before the window loses the focus, unless that loss is the
+/// first event.
 #[cfg(any(target_os = "muffin", test))]
 pub(crate) fn frame_end(events: &[EguiEvent]) -> usize {
     events
@@ -166,6 +161,9 @@ pub(crate) fn frame_end(events: &[EguiEvent]) -> usize {
                 pressed: true,
                 ..
             } => Some(index + 1),
+            // egui gives the copied text at the end of the frame. A paste reads the
+            // clipboard before its frame, so it must be in a later frame.
+            EguiEvent::Copy | EguiEvent::Cut => Some(index + 1),
             // The last focus event of a frame sets the window focus for the full
             // frame. A `Slider` ignores its arrow keys in a frame without the
             // window focus. Thus an arrow key from before the loss of the focus
@@ -452,7 +450,6 @@ mod tests {
     #[test]
     fn ctrl_gives_clipboard_events() {
         let mut mapper = InputMapper::new();
-        mapper.set_clipboard("pasted".to_owned());
         let with_ctrl = |code| {
             SeatEvent::Key(KeyEvent {
                 modifiers: CTRL,
@@ -469,10 +466,10 @@ mod tests {
             [EguiEvent::Copy, egui_press(Key::C, EGUI_CTRL)]
         );
         assert_eq!(
-            map(&mut mapper, with_ctrl(KEY_V)),
+            map(&mut mapper, press_with_ctrl(KEY_V)),
             [
-                EguiEvent::Paste("pasted".to_owned()),
-                egui_press(Key::V, ctrl)
+                EguiEvent::Paste(String::new()),
+                egui_press(Key::V, EGUI_CTRL)
             ]
         );
     }
@@ -543,6 +540,19 @@ mod tests {
         // Each typed key gives a key event and a text event.
         assert_eq!(frames.iter().map(Vec::len).collect::<Vec<_>>(), [3, 4]);
         assert_eq!(frame_end(&[]), 0);
+    }
+
+    #[test]
+    fn a_paste_is_in_a_later_frame_than_the_copy() {
+        let with_ctrl = |code| {
+            SeatEvent::Key(KeyEvent {
+                modifiers: CTRL,
+                ..key(code, KeyState::Pressed)
+            })
+        };
+        let frames = frames([with_ctrl(KEY_C), with_ctrl(KEY_V)]);
+        assert_eq!(frames[0].last(), Some(&EguiEvent::Copy));
+        assert!(frames[1].contains(&EguiEvent::Paste(String::new())));
     }
 
     #[test]

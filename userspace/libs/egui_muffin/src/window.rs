@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use std::{env, fmt, io};
 
 use compositor_protocol::seat::{
-    CursorShape, SeatRequest, SeatResponse, SetCursorRequest, SetCursorResponse,
+    CursorShape, GetClipboardRequest, GetClipboardResponse, MAX_CLIPBOARD_BYTES, SeatRequest,
+    SeatResponse, SetClipboardRequest, SetClipboardResponse, SetCursorRequest, SetCursorResponse,
 };
 use compositor_protocol::window::{
     ConfigureEvent, DamageRequest, DamageResponse, DisplayInfoRequest, DisplayInfoResponse,
@@ -178,6 +179,32 @@ impl Window {
         }
         self.cursor_shape = shape;
         Ok(())
+    }
+
+    /// `Window::set_clipboard` puts `text` into the clipboard of the system. A
+    /// text that is too long does not change the clipboard.
+    pub fn set_clipboard(&mut self, text: String) -> io::Result<()> {
+        if text.len() > MAX_CLIPBOARD_BYTES {
+            println!(
+                "egui_muffin: the clipboard cannot hold a text of {} bytes",
+                text.len()
+            );
+            return Ok(());
+        }
+        let request = SeatRequest::SetClipboard(SetClipboardRequest { text });
+        match call_seat(&mut self.connection, request)? {
+            SeatResponse::SetClipboard(SetClipboardResponse {}) => Ok(()),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// `Window::clipboard` returns the text in the clipboard of the system.
+    pub fn clipboard(&mut self) -> io::Result<String> {
+        let request = SeatRequest::GetClipboard(GetClipboardRequest {});
+        match call_seat(&mut self.connection, request)? {
+            SeatResponse::GetClipboard(GetClipboardResponse { text }) => Ok(text),
+            other => Err(unexpected(other)),
+        }
     }
 
     /// `Window::configure` obeys an event of [`Window::wait_events`]. It returns

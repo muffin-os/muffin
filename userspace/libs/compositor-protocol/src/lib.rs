@@ -35,7 +35,7 @@ const CONNECT_ATTEMPTS: u32 = 50;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// Upper bound for one frame body. The reader allocates this many bytes at most.
-pub const MAX_MESSAGE_BYTES: u32 = 64 * 1024;
+pub const MAX_MESSAGE_BYTES: u32 = 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
@@ -226,7 +226,7 @@ mod tests {
     use libinput::{KeyCode, KeyState, Modifiers};
 
     use super::*;
-    use crate::seat::{FocusEvent, KeyEvent};
+    use crate::seat::{FocusEvent, GetClipboardResponse, KeyEvent, MAX_CLIPBOARD_BYTES};
     use crate::window::{
         DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest,
         NewWindowResponse,
@@ -444,6 +444,17 @@ mod tests {
         assert_eq!(connection.next_event().unwrap(), focus(true));
         assert_eq!(connection.next_event().unwrap(), focus(false));
         assert_eq!(connection.take_queued_event(), None);
+    }
+
+    #[test]
+    fn given_longest_clipboard_when_written_then_fits_into_message() {
+        // JSON writes this character as `\u0001`, which is the longest form.
+        let text = "\u{1}".repeat(MAX_CLIPBOARD_BYTES);
+        let message = ServerMessage::Response(Response::Seat(SeatResponse::GetClipboard(
+            GetClipboardResponse { text },
+        )));
+
+        write_message(&mut io::sink(), &message).unwrap();
     }
 
     #[test]

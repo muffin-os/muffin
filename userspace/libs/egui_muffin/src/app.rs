@@ -181,9 +181,11 @@ impl App {
             self.receive_events()?;
         }
         let end = frame_end(&self.pending);
-        for event in &self.pending[..end] {
-            if let egui::Event::WindowFocused(has_focus) = event {
-                self.has_focus = *has_focus;
+        for event in &mut self.pending[..end] {
+            match event {
+                egui::Event::WindowFocused(has_focus) => self.has_focus = *has_focus,
+                egui::Event::Paste(text) => *text = self.window.clipboard()?,
+                _ => {}
             }
         }
         let mut raw_input = self.raw_input();
@@ -242,7 +244,7 @@ impl App {
 
         for command in output.platform_output.commands.drain(..) {
             if let OutputCommand::CopyText(text) = command {
-                self.mapper.set_clipboard(text);
+                self.window.set_clipboard(text)?;
             }
         }
         let shape = take_cursor_shape(&self.ctx, output.platform_output.cursor_icon);
