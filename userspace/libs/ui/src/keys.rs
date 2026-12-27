@@ -81,6 +81,18 @@ pub fn has_focus(ctx: &Context, control: Id) -> bool {
     ctx.memory(|memory| memory.has_focus(control))
 }
 
+pub(crate) fn pressed_key_without_modifiers(event: &Event) -> Option<Key> {
+    match *event {
+        Event::Key {
+            key,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+            ..
+        } => Some(key),
+        _ => None,
+    }
+}
+
 /// The key that moved the focus to `control` in this frame.
 #[must_use]
 pub fn arrival(ctx: &Context, control: Id) -> Option<Arrival> {

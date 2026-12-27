@@ -9,6 +9,7 @@ pub mod key_cap;
 mod label;
 pub mod list;
 pub mod menu;
+mod pass_state;
 mod placement;
 pub mod progress_bar;
 pub mod radio_button;

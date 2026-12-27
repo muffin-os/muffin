@@ -351,7 +351,7 @@ fn apply_wheel_steps_in_next_frame(events: &mut Vec<Event>, points_per_line: f32
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use egui::{Key, Modifiers, Pos2, Rect, ScrollArea, Shape, Vec2, vec2};
+    use egui::{Key, Modifiers, PointerButton, Pos2, Rect, ScrollArea, Shape, Vec2, vec2};
     use muffin_settings::Scale;
 
     use super::*;
@@ -394,6 +394,15 @@ pub(crate) mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
             focused: true,
             ..RawInput::default()
+        }
+    }
+
+    pub(crate) fn button_event(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
         }
     }
 
