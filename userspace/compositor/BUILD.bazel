@@ -31,7 +31,6 @@ rust_library(
         ":cursor",
         "//kernel/abi",
         "//userspace/libs/gfx",
-        "//userspace/libs/input",
     ],
 )
 
@@ -41,7 +40,118 @@ rust_test(
     size = "small",
 )
 
-# The seat has no device code, so it builds and tests on the host.
+# The rules for the layer surfaces have no device code, so they build and test on
+# the host.
+rust_library(
+    name = "layers",
+    srcs = glob(["src/layers/*.rs"]),
+    crate_name = "compositor_layers",
+    crate_root = "src/layers/lib.rs",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/gfx",
+    ],
+)
+
+rust_test(
+    name = "layers_test",
+    crate = ":layers",
+    size = "small",
+)
+
+# The rules for the popups have no device code, so they build and test on the host.
+rust_library(
+    name = "popups",
+    srcs = glob(["src/popups/*.rs"]),
+    crate_name = "compositor_popups",
+    crate_root = "src/popups/lib.rs",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/gfx",
+    ],
+)
+
+rust_test(
+    name = "popups_test",
+    crate = ":popups",
+    size = "small",
+)
+
+# The data for the system clients has no device code, so it builds and tests on the host.
+rust_library(
+    name = "shell",
+    srcs = glob(["src/shell/*.rs"]),
+    crate_name = "compositor_shell",
+    crate_root = "src/shell/lib.rs",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/wm",
+    ],
+)
+
+rust_test(
+    name = "shell_test",
+    crate = ":shell",
+    size = "small",
+    deps = ["//userspace/libs/settings"],
+)
+
+# `FramePainter` exists only for the muffin platform. The picture of a frame and the
+# division of a tile have no device code, so they build and test on the host.
+rust_library(
+    name = "frame",
+    srcs = glob(["src/frame/*.rs"]),
+    crate_name = "compositor_frame",
+    crate_root = "src/frame/lib.rs",
+    edition = "2024",
+    deps = [
+        ":seat",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/gfx",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+rust_test(
+    name = "frame_test",
+    crate = ":frame",
+    size = "small",
+    deps = ["//userspace/libs/settings"],
+)
+
+# The connection of the window management to the input and to the configuration has no
+# device code, so it builds and tests on the host.
+rust_library(
+    name = "wm",
+    srcs = glob(["src/wm/*.rs"]),
+    crate_name = "compositor_wm",
+    crate_root = "src/wm/lib.rs",
+    edition = "2024",
+    deps = [
+        ":cursor",
+        ":seat",
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/gfx",
+        "//userspace/libs/input",
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "//userspace/libs/wm",
+    ],
+)
+
+rust_test(
+    name = "wm_test",
+    crate = ":wm",
+    size = "small",
+    deps = [":frame"],
+)
+
 rust_library(
     name = "seat",
     srcs = glob(["src/seat/*.rs"]),
@@ -69,6 +179,7 @@ rust_binary(
     deps = [
         ":cursor",
         ":scene",
+        ":seat",
         "//kernel/abi",
         "//userspace/libs/compositor-protocol",
         "//userspace/libs/gfx",

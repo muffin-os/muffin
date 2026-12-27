@@ -7,10 +7,13 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Duration;
 
-use compositor_protocol::{Response, ServerMessage, write_message};
+use compositor_protocol::seat::SeatEvent;
+use compositor_protocol::{Event, Response, ServerMessage, write_message};
 use kernel_abi::{IoVec, MsgHdr, PollEvents, PollFd};
 
 use crate::errno_error;
+
+const MAX_WAITING_ITEMS: usize = 1024;
 
 enum Item {
     Message(ServerMessage),
@@ -55,12 +58,15 @@ impl Outbox {
         self.waiting.is_empty() && self.unsent_bytes.is_empty()
     }
 
-    /// Writes the messages for which the stream has space.
+    /// Does not block. After an error, the caller must disconnect the client.
     pub fn flush(&mut self) -> io::Result<()> {
         // A client that does not read must not stop the other clients, so we write only what
         // fits into the stream.
         while !self.is_empty() && self.has_space()? {
             self.write_next()?;
+        }
+        if self.waiting.len() > MAX_WAITING_ITEMS {
+            return Err(io::Error::other("the client does not read its messages"));
         }
         Ok(())
     }

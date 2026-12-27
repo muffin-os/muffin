@@ -8,11 +8,11 @@ use compositor_protocol::window::{
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
-use compositor_scene::stack::{Layer, Opacity, Surface, SurfaceId};
+use compositor_scene::stack::{Layer, Opacity, Surface, SurfaceId, SurfaceStack};
 use gfx::api::Rect;
 use gfx::backend::virtio::VirtioTexture;
 
-use super::Answer;
+use super::{Answer, WindowChange};
 use crate::gfx_error;
 
 pub struct Window {
@@ -46,6 +46,16 @@ impl Window {
         })
     }
 
+    pub fn has_surface(&self, id: &SurfaceId) -> bool {
+        self.surface == *id
+    }
+
+    /// This function returns the position of the top-left corner on the screen.
+    pub fn origin(&self, surfaces: &SurfaceStack<VirtioTexture>) -> (u32, u32) {
+        let rect = surfaces.get(&self.surface).rect();
+        (rect.x, rect.y)
+    }
+
     fn surface<'a>(&self, screen: &'a Screen) -> &'a Surface<VirtioTexture> {
         screen.scene().surfaces().get(&self.surface)
     }
@@ -73,10 +83,10 @@ impl Window {
     }
 
     /// This function shows the damage of the window. The first damage makes the
-    /// full window visible.
-    fn finish(&mut self, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
+    /// full window visible. The function returns `true` for this first damage.
+    fn finish(&mut self, screen: &mut Screen, is_probing: bool) -> io::Result<bool> {
         let Some(damage) = self.damage.take() else {
-            return Ok(());
+            return Ok(false);
         };
         let is_first = !self.surface(screen).is_visible();
         let surfaces = screen.scene_mut().surfaces_mut();
@@ -92,7 +102,7 @@ impl Window {
         {
             print_first_pixel("blit", shown, screen)?;
         }
-        Ok(())
+        Ok(is_first)
     }
 
     /// This function removes the window from the screen.
@@ -132,6 +142,7 @@ pub fn answer(
     is_probing: bool,
 ) -> io::Result<Answer> {
     let mut fd = None;
+    let mut change = None;
     let response = match request {
         WindowRequest::DisplayInfo(DisplayInfoRequest {}) => {
             WindowResponse::DisplayInfo(DisplayInfoResponse {
@@ -140,8 +151,10 @@ pub fn answer(
             })
         }
         WindowRequest::NewWindow(request) => {
+            change = Some(WindowChange::Opened);
             if let Some(replaced) = window.take() {
                 replaced.close(screen, is_probing)?;
+                change = Some(WindowChange::Replaced);
             }
             let created = window.insert(Window::open(request, screen)?);
             fd = Some(created.surface(screen).texture().fd());
@@ -159,17 +172,21 @@ pub fn answer(
                     .wait_fence(fence)
                     .map_err(|_| io::Error::other("fence"))?;
             }
-            window.finish(screen, is_probing)?;
+            if window.finish(screen, is_probing)? {
+                change = Some(WindowChange::Shown);
+            }
             WindowResponse::Finish(FinishResponse {})
         }
         WindowRequest::Destroy(DestroyRequest {}) => {
             let window = window.take().ok_or_else(no_window)?;
             window.close(screen, is_probing)?;
+            change = Some(WindowChange::Closed);
             WindowResponse::Destroy(DestroyResponse {})
         }
     };
     Ok(Answer {
         response: Response::Window(response),
         fd,
+        change,
     })
 }

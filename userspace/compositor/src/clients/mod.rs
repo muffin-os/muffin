@@ -1,6 +1,5 @@
-//! This module holds the clients of the compositor. The socket thread reads
-//! their requests, and the main thread answers them.
-
+mod frame;
+mod layer;
 mod outbox;
 mod socket;
 mod window;
@@ -10,8 +9,13 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-use compositor_protocol::{Request, Response};
+use compositor_cursor::pointer::Pointer;
+use compositor_protocol::seat::SeatEvent;
+use compositor_protocol::{Event, Request, Response};
 use compositor_scene::Screen;
+use compositor_scene::stack::{SurfaceId, SurfaceStack};
+use compositor_seat::{Seat, Windows};
+use gfx::backend::virtio::VirtioTexture;
 
 use self::outbox::Outbox;
 pub use self::socket::SocketReader;
@@ -52,8 +56,17 @@ struct Client {
 }
 
 impl Client {
-    fn serve(&mut self, request: Request, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
-        let Answer { response, fd } = match request {
+    fn serve(
+        &mut self,
+        request: Request,
+        screen: &mut Screen,
+        is_probing: bool,
+    ) -> io::Result<Option<WindowChange>> {
+        let Answer {
+            response,
+            fd,
+            change,
+        } = match request {
             Request::Window(request) => {
                 window::answer(&mut self.window, request, screen, is_probing)?
             }
@@ -62,11 +75,64 @@ impl Client {
         if let Some(fd) = fd {
             self.outbox.push_fd(fd)?;
         }
-        Ok(())
+        Ok(change)
     }
 }
 
-/// This is the table of the connected clients.
+/// The seat identifies a window by its client.
+struct ClientWindows<'a> {
+    clients: &'a BTreeMap<ClientId, Client>,
+    surfaces: &'a SurfaceStack<VirtioTexture>,
+}
+
+impl<'a> ClientWindows<'a> {
+    fn new(clients: &'a BTreeMap<ClientId, Client>, screen: &'a Screen) -> Self {
+        Self {
+            clients,
+            surfaces: screen.scene().surfaces(),
+        }
+    }
+
+    fn owner_of_buffer(&self, buffer: &SurfaceId) -> Option<ClientId> {
+        let owns = |client: &Client| {
+            client
+                .window
+                .as_ref()
+                .is_some_and(|window| window.has_surface(surface))
+        };
+        self.clients
+            .iter()
+            .find_map(|(&id, client)| owns(client).then_some(id))
+    }
+}
+
+impl Windows for ClientWindows<'_> {
+    type Id = ClientId;
+
+    fn at(&self, screen_position: (u32, u32)) -> Option<PointerTarget<ClientId>> {
+        if let Some(client) = self.owner(self.stack.input_at(screen_position)?) {
+            return Some(PointerTarget::Surface(client));
+        }
+        // The last buffer of a client can be smaller than its new content area.
+        match self.window_with_frame_at(position)? {
+            (client, window, FramePart::EmptyContent) if window.surface().has_finished_buffer() => {
+                Some(client)
+            }
+            _ => None,
+        }
+    }
+
+    fn origin_on_screen(&self, id: ClientId) -> (u32, u32) {
+        self.clients[&id]
+            .window
+            .as_ref()
+            .expect("the seat knows only a client with a window")
+            .origin(self.surfaces)
+    }
+}
+
+/// This is the table of the connected clients. It also holds the seat, which
+/// selects the client for each input event.
 pub struct Clients {
     clients: BTreeMap<ClientId, Client>,
     /// This has the id of each client whose surface is a layer surface.
@@ -89,10 +155,147 @@ pub struct Clients {
 }
 
 impl Clients {
-    pub fn new(is_probing: bool) -> Self {
+    /// `pointer` is the pointer that the screen shows.
+    pub fn new(pointer: Pointer, is_probing: bool) -> Self {
         Self {
             clients: BTreeMap::new(),
+            seat: Seat::new(pointer),
             is_probing,
+        }
+    }
+
+    pub fn pointer(&self) -> Pointer {
+        self.seat.pointer()
+    }
+
+    /// This function puts the seat events of one input event into the outboxes
+    /// of their clients. [`Clients::flush`] writes them. A press can close a popup and
+    /// hide a layer surface. A key can wait for [`Clients::route_waiting_keys`].
+    pub fn route_input(&mut self, event: libinput::Event, screen: &mut Screen) {
+        if let libinput::Event::Key {
+            state: KeyState::Pressed,
+            ..
+        } = event
+        {
+            self.frames.press_key();
+        }
+        if self.waiting_keys.end_at_super_or_button_press(event) {
+            while let Some(key) = self.waiting_keys.pop_ready_key() {
+                self.route_event(key, screen);
+            }
+        }
+        if let Some(event) = self.waiting_keys.hold(event) {
+            self.route_event(event, screen);
+        }
+    }
+
+    /// This function routes the keys that waited for a surface, if the wait is over.
+    pub fn route_waiting_keys(&mut self, now: Instant, screen: &mut Screen) {
+        loop {
+            let is_too_late = self.waiting_keys.deadline().is_some_and(|at| at <= now);
+            match self.waiting_keys.awaited() {
+                Some(Awaited::HiddenLayer(id)) if !self.can_take_keyboard_later(id, screen) => {
+                    self.waiting_keys.end();
+                }
+                Some(Awaited::HiddenLayer(id)) if is_too_late => {
+                    if let Some(options) = self.layers.options(id) {
+                        println!(
+                            "compositor: layer {} does not appear for the keys",
+                            options.role.name()
+                        );
+                    }
+                    self.waiting_keys.end();
+                }
+                Some(Awaited::NewWindow) if is_too_late => {
+                    println!("compositor: no new window opens for the keys");
+                    self.waiting_keys.end();
+                }
+                Some(_) | None => {}
+            }
+            let Some(key) = self.waiting_keys.pop_ready_key() else {
+                return;
+            };
+            self.route_event(key, screen);
+        }
+    }
+
+    /// This function returns `true` when the layer surface `id` is hidden and gets the
+    /// keyboard at its next `Show`.
+    fn can_take_keyboard_later(&self, id: ClientId, screen: &Screen) -> bool {
+        let Some(options) = self.layers.options(id) else {
+            return false;
+        };
+        if self.layers.is_visible(id) || self.layers.is_covered(id) {
+            return false;
+        }
+        match options.keyboard_mode {
+            KeyboardMode::Never => false,
+            KeyboardMode::OnActivation => self.is_last_activated_when_visible(id, screen),
+            KeyboardMode::Exclusive => true,
+        }
+    }
+
+    fn route_event(&mut self, event: libinput::Event, screen: &mut Screen) {
+        let has_moved = matches!(
+            event,
+            libinput::Event::Motion { .. } | libinput::Event::Position { .. }
+        );
+        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
+        let Routing { events, dismissed } =
+            self.seat.route_input(event, &surfaces, &mut self.windows);
+        self.send_seat_events(events);
+        self.track_pointer(has_moved, screen);
+        let used_shortcut = self.windows.take_used_shortcut();
+        if dismissed.is_empty() && used_shortcut.is_none() && !self.windows.has_effects() {
+            return;
+        }
+        if let Some(popup) = dismissed.popup {
+            self.close_popups(popup, screen);
+        }
+        if let Some(layer) = dismissed.layer {
+            self.dismiss_layer(layer, screen);
+        }
+        match used_shortcut {
+            Some(ShortcutUse::WindowAction) => {
+                // We apply the effects first, so that the seat knows the new focused window
+                // when the keyboard goes back to the windows.
+                self.apply_effects(screen);
+                self.give_keyboard_to_windows(screen);
+            }
+            Some(ShortcutUse::Role(role)) => self.press_role_shortcut(role, screen),
+            None => {}
+        }
+        self.update_screen(screen);
+    }
+
+    fn dismiss_layer(&mut self, id: ClientId, screen: &mut Screen) {
+        self.hide_layer(id, screen);
+        self.push_layer_event(id, LayerEvent::Hidden(HiddenEvent {}));
+    }
+
+    /// The user did an action with the windows. This function closes the overlays and ends
+    /// the activation of each layer surface. Thus the windows have the keyboard again. It also
+    /// ends the wait of the keys for a new window.
+    fn give_keyboard_to_windows(&mut self, screen: &mut Screen) {
+        // The activation ends first, so that no layer surface gets the keyboard for a short
+        // time when an overlay closes.
+        self.seat.end_all_activations();
+        self.waiting_keys.end_wait_for(Awaited::NewWindow);
+        self.close_overlays(screen);
+    }
+
+    /// This function closes the open menus and hides each surface with the exclusive
+    /// keyboard.
+    fn close_overlays(&mut self, screen: &mut Screen) {
+        self.close_menus(screen);
+        while let Some(id) = self.layers.surface_with_exclusive_keyboard() {
+            self.dismiss_layer(id, screen);
+        }
+    }
+
+    fn close_menus(&mut self, screen: &mut Screen) {
+        while let Some(id) = self.popups.first_menu() {
+            self.close_popups(id, screen);
         }
     }
 
@@ -210,8 +413,42 @@ impl Clients {
             return;
         };
         match client.serve(request, screen, self.is_probing) {
-            Ok(()) => Ok(()),
-            Err(e) => self.disconnect(id, &e, screen),
+            Ok(Some(change)) => self.update_seat(id, &change, screen),
+            Ok(None) => {}
+            Err(e) => return self.disconnect(id, &e, screen),
+        }
+        Ok(())
+    }
+
+    fn update_seat(&mut self, id: ClientId, change: &WindowChange, screen: &Screen) {
+        let events = match change {
+            WindowChange::Opened => self.seat.window_opened(id),
+            WindowChange::Shown => self
+                .seat
+                .window_shown(&ClientWindows::new(&self.clients, screen)),
+            // The new window is the top window. Thus it has the focus when the
+            // old one had it.
+            WindowChange::Replaced | WindowChange::Closed => self
+                .seat
+                .window_closed(id, &ClientWindows::new(&self.clients, screen)),
+        };
+        self.send(events);
+    }
+
+    fn arrange_popups(&mut self, screen: &mut Screen) {
+        let stack = screen.scene_mut().surfaces_mut();
+        for open_popup in self.popups.iter_parents_first() {
+            let parent_origin = self.clients[&open_popup.parent]
+                .surface()
+                .expect("a popup closes before its parent")
+                .origin();
+            let place = self.popups.place(&open_popup.placement, parent_origin);
+            if let Some(client) = self.clients.get_mut(&open_popup.id)
+                && let Some(OpenedSurface::Popup(popup)) = &mut client.opened_surface
+                && let Some(configure) = popup.set_place(place, stack)
+            {
+                client.push_configure(configure);
+            }
         }
     }
 
@@ -244,9 +481,13 @@ impl Clients {
     /// This function removes a client and its window. It has no effect after
     /// the first call for `id`.
     fn remove(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
-        match self.clients.remove(&id).and_then(|client| client.window) {
-            Some(window) => window.close(screen, self.is_probing),
-            None => Ok(()),
+        let Some(client) = self.clients.remove(&id) else {
+            return Ok(());
+        };
+        if let Some(window) = client.window {
+            window.close(screen, self.is_probing)?;
         }
+        self.update_seat(id, &WindowChange::Closed, screen);
+        Ok(())
     }
 }

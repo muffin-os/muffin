@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use compositor_cursor::arrow::{Arrow, VERTEX_COUNT};
-use compositor_cursor::pointer::{Pointer, PointerChange};
+use compositor_cursor::pointer::Pointer;
 use gfx::api::{
     BlendMode, CommandRecorder, GfxAllocator, GfxCompiler, GfxQueue, PipelineDesc, Rect,
 };
@@ -87,8 +87,8 @@ impl Screen {
     }
 
     #[must_use]
-    pub fn pointer(&self) -> &Pointer {
-        &self.pointer
+    pub fn pointer(&self) -> Pointer {
+        self.pointer
     }
 
     #[must_use]
@@ -105,22 +105,12 @@ impl Screen {
         self.present(&changed_rects)
     }
 
-    /// Applies one batch of input events. When the batch moves the cursor or
-    /// changes a button, it draws the old and the new area of the cursor again.
-    /// Returns the changes of the batch in sequence.
-    pub fn move_cursor(
-        &mut self,
-        events: impl IntoIterator<Item = libinput::Event>,
-    ) -> Result<Vec<PointerChange>> {
+    /// Shows the cursor for a new state of the pointer. This function draws the
+    /// old and the new area of the cursor again.
+    pub fn show_pointer(&mut self, pointer: Pointer) -> Result<()> {
         let before = self.cursor_bounds();
-        let changes: Vec<PointerChange> = events
-            .into_iter()
-            .filter_map(|event| self.pointer.apply(event))
-            .collect();
-        if !changes.is_empty() {
-            self.show(&[before.union(self.cursor_bounds())])?;
-        }
-        Ok(changes)
+        self.pointer = pointer;
+        self.show(&[before.union(self.cursor_bounds())])
     }
 
     /// Reads one pixel of the display back from the device. Returns `None` for

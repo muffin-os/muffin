@@ -83,6 +83,12 @@ impl<T> Surface<T> {
         &self.texture
     }
 
+    /// Returns the place of the surface on the screen.
+    #[must_use]
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
     #[must_use]
     pub fn is_visible(&self) -> bool {
         self.is_visible
@@ -445,6 +451,74 @@ mod tests {
 
         stack.mark_changed(&id, rect(1, 2, 5, 5));
         assert_eq!(stack.take_changed_rects(), [rect(11, 12, 5, 5)]);
+    }
+
+    #[test]
+    fn the_top_visible_surface_covers_a_pixel() {
+        let mut stack = stack_with_visible_background();
+        let window = show_new(&mut stack, "window", rect(10, 10, 20, 20), Layer::Window);
+        let bar = stack.add(surface(
+            "bar",
+            rect(0, 0, 100, 15),
+            Layer::Bar,
+            Opacity::OPAQUE,
+        ));
+        assert_eq!(stack.visible_at((10, 10)), Some(&window));
+        assert_eq!(
+            stack.from_top().next(),
+            Some(&bar),
+            "also when it is hidden"
+        );
+
+        stack.show(&bar);
+        assert_eq!(stack.input_at((10, 14)), Some(&bar));
+        assert_eq!(stack.input_at((10, 15)), Some(&window));
+        let background = stack.input_at((30, 15)).unwrap();
+        assert_eq!(stack.get(background).texture().name, "background");
+        assert_eq!(stack.input_at((SCREEN.width, 0)), None);
+    }
+
+    #[test]
+    fn a_drop_outline_and_a_tooltip_take_no_input() {
+        let mut stack = stack();
+        let window = show_new(&mut stack, "window", rect(0, 0, 50, 50), Layer::Window);
+        show_new(&mut stack, "outline", rect(0, 0, 20, 2), Layer::DropOutline);
+        assert_eq!(names_in(&stack, rect(0, 0, 1, 1)), ["outline"]);
+        assert_eq!(stack.input_at((0, 0)), Some(&window));
+        show_new(&mut stack, "tooltip", rect(0, 0, 20, 20), Layer::Tooltip);
+        assert_eq!(names_in(&stack, rect(0, 0, 1, 1)), ["tooltip"]);
+        assert_eq!(stack.input_at((0, 0)), Some(&window));
+
+        let menu = show_new(&mut stack, "menu", rect(0, 0, 10, 10), Layer::Popup);
+        assert_eq!(stack.input_at((0, 0)), Some(&menu));
+    }
+
+    #[test]
+    fn a_place_smaller_than_the_texture_cuts_the_surface_off() {
+        let mut stack = stack();
+        let large = rect(10, 10, 30, 20);
+        let small = rect(10, 10, 12, 20);
+        let id = show_new(&mut stack, "window", large, Layer::Window);
+        let _ = stack.take_changed();
+
+        stack.set_place(&id, small);
+        assert_eq!(stack.take_changed(), [large, small]);
+        let right_of_place = rect(22, 10, 18, 20);
+        assert_eq!(names_in(&stack, right_of_place), ["background"]);
+        assert_eq!(stack.input_at((21, 10)), Some(&id));
+        assert_ne!(stack.input_at((22, 10)), Some(&id));
+
+        stack.mark_changed(&id, rect(10, 0, 20, 5));
+        assert_eq!(stack.take_changed(), [rect(20, 10, 2, 5)]);
+
+        // The texture does not become larger than it is.
+        stack.set_place(&id, rect(10, 10, 60, 60));
+        assert_eq!(stack.take_changed(), [small, large]);
+
+        stack.set_place(&id, rect(10, 10, 0, 20));
+        assert_eq!(stack.take_changed(), [large]);
+        assert_eq!(names_in(&stack, SCREEN), ["background"]);
+        assert_eq!(stack.rect_on_screen(&id), None);
     }
 
     #[test]
