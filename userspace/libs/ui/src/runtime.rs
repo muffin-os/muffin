@@ -20,7 +20,7 @@ mod frame_loop {
     use egui::Ui;
     use egui_muffin::{ActivateEvent, App, LayerRole, WindowOptions};
 
-    use crate::app::{WindowRequests, take_window_requests};
+    use crate::app::{WindowRequests, request_command, take_window_requests};
     use crate::icons::Icon;
     use crate::theme_source::ThemeSource;
     use crate::{audit, probe, style};
@@ -31,10 +31,8 @@ mod frame_loop {
         run_with(probe_name, WindowOptions::default(), show)
     }
 
-    /// Runs an application as [`run`] does. The system shows `icon` for the window.
-    ///
-    /// `show` draws an [`AppFrame`](crate::app::AppFrame). The window gets the title
-    /// and the commands of the frame. The function also returns when the user quits the
+    /// Runs a program that draws an [`AppFrame`](crate::app::AppFrame) in `show`. The window gets the
+    /// title and the commands of the frame. The function also returns when the user quits the
     /// application.
     pub fn run_application(
         probe_name: &'static str,
@@ -68,7 +66,7 @@ mod frame_loop {
                 return Ok(());
             }
             forward_requests(&mut app, requests)?;
-            while let Some(command) = app.take_requested_command() {
+            while let Some(command) = app.take_requested_command_id() {
                 request_command(app.context(), command);
             }
             if app.take_config_changed() {

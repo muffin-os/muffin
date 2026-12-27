@@ -30,6 +30,7 @@ mod content;
 mod focus;
 mod menus;
 mod page;
+mod requested_commands;
 mod search;
 mod shortcuts;
 #[cfg(test)]
@@ -49,6 +50,8 @@ pub use menus::Menus;
 use menus::{FrameCommand, FrameCommandStates, SIDEBAR_LABEL, SidebarCommandState};
 use muffin_settings::Action;
 use muffin_theme::{Length, Role, TextStyle};
+use page::{Page, View};
+pub use requested_commands::request_command;
 use search::{CommandSearch, SearchOutcome, SearchTitle};
 pub use shortcuts::take_shortcut;
 pub use toolbar::{Toolbar, ToolbarButton};
@@ -100,17 +103,18 @@ enum SettingsPage<S> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameOutput {
-    /// The command of the application that the user started in this frame, from a
-    /// menu or from the command search. The frame does its own commands itself.
+    /// The command of the application that the user started from a menu, from the command
+    /// search, or in a system client, for example in the launcher.
     pub command: Option<CommandId>,
     /// The place for a dialog. The program shows the dialog after [`AppFrame::show`].
     pub area_below_menu_row: Rect,
 }
 
-/// Goes back from the settings or from the page about the application to the document,
-/// as the button `Back` does. The frame goes back itself after a command of the
-/// application from a menu or from the command search. Use this function for a command
-/// that the user started with its shortcut.
+/// Goes back from the settings or from the page about the application to the document, as
+/// the button `Back` does.
+///
+/// Use this function for a command that the user started with its shortcut. The frame itself
+/// goes back after each command of [`FrameOutput::command`].
 pub fn go_back_to_document(ctx: &Context) {
     ctx.data_mut(|data| data.insert_temp(Id::NULL, GoBackRequest));
     ctx.request_repaint();

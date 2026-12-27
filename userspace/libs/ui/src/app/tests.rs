@@ -579,6 +579,16 @@ impl Window {
         take_window_requests(&self.ctx)
     }
 
+    // The launcher takes the keyboard from the window.
+    fn open_launcher(&mut self) {
+        self.has_focus = false;
+        self.run_idle_frames();
+    }
+
+    fn start_from_launcher(&self, command: &str) {
+        request_command(&self.ctx, command.to_owned());
+    }
+
     #[track_caller]
     fn check_text_look(&self, words: &str, style: TextStyle, role: Role) {
         let shape = self.text_shape(words).unwrap();
@@ -1041,8 +1051,7 @@ fn given_list_with_the_focus_when_window_gets_narrow_then_ring_in_the_next_frame
 #[test]
 fn given_change_without_event_when_frame_loop_waits_then_screen_shows_all_of_it() {
     type Step = fn(&mut Window);
-    // Each change has a name, the steps before it, and the change itself.
-    let changes: [(&str, Step, Step); 9] = [
+    let changes_with_names_and_preparations: [(&str, Step, Step); 12] = [
         (
             "the window gets narrow",
             |window| window.focus(places()),
@@ -1114,6 +1123,27 @@ fn given_change_without_event_when_frame_loop_waits_then_screen_shows_all_of_it(
                 window.click(SIDEBAR_BUTTON);
             },
             |window| window.notes.should_open_place_in_next_frame = true,
+        ),
+        (
+            "a system client starts a command of the program",
+            Window::open_launcher,
+            |window| window.start_from_launcher("new"),
+        ),
+        (
+            "a system client opens the settings",
+            |window| {
+                window.focus(editor());
+                window.open_launcher();
+            },
+            |window| window.start_from_launcher("settings"),
+        ),
+        (
+            "a system client turns the sidebar off",
+            |window| {
+                window.focus(places());
+                window.open_launcher();
+            },
+            |window| window.start_from_launcher("sidebar"),
         ),
     ];
     for (name, prepare, change) in changes_with_names_and_preparations {
@@ -1608,9 +1638,7 @@ fn given_dialog_when_shortcut_pressed_then_nothing() {
     assert_eq!(window.text_shapes().filter(is_search_label).count(), 1);
 }
 
-/// Tells if two windows show the same. The galley of a text also has the places of its
-/// letters in the font texture, which can be different in the two windows.
-fn has_same_look(first: &Window, second: &Window) -> bool {
+fn have_same_look(first: &Window, second: &Window) -> bool {
     first.shapes.len() == second.shapes.len()
         && first
             .shapes
@@ -1622,6 +1650,8 @@ fn has_same_look(first: &Window, second: &Window) -> bool {
                 else {
                     return first == second;
                 };
+                // The galleys also have the places of the letters in the font texture, which can
+                // be different in the two windows.
                 let look = |text: &TextShape| (text.pos, text.override_text_color);
                 first.clip_rect == second.clip_rect
                     && look(first_text) == look(second_text)
@@ -1641,37 +1671,40 @@ fn given_command_of_a_system_client_when_run_then_same_result_as_from_the_menu()
         ("Window", "Sidebar", "sidebar"),
     ] {
         for is_page_open in [false, true] {
-            if is_page_open && id == "sidebar" {
-                // The item is disabled.
+            let is_disabled = is_page_open && id == "sidebar";
+            if is_disabled {
                 continue;
             }
             let open = || {
                 let mut window = Window::new(MEDIUM);
                 window.focus(editor());
                 if is_page_open {
-                    window.keys("Ctrl+,");
+                    window.tap_keys("Ctrl+,");
                 }
-                window.requests();
+                window.take_requests();
                 window
             };
             let mut expected = open();
-            expected.start(menu, label);
+            expected.start_from_menu(menu, label);
 
             let mut window = open();
             window.open_launcher();
-            window.request(id);
-            window.run_until_wait();
+            window.start_from_launcher(id);
+            window.run_until_frame_loop_waits();
 
             let name = format!("{id}, page: {is_page_open}");
-            assert_eq!(window.requests(), expected.requests(), "{name}");
+            assert_eq!(window.take_requests(), expected.take_requests(), "{name}");
             window.has_focus = true;
             for window in [&mut window, &mut expected] {
-                window.run(vec![Event::PointerGone]);
-                window.settle();
+                window.run_frame(vec![Event::PointerGone]);
+                window.run_idle_frames();
             }
-            assert_eq!(window.notes.commands, expected.notes.commands, "{name}");
+            assert_eq!(
+                window.notes.started_commands, expected.notes.started_commands,
+                "{name}"
+            );
             assert_eq!(window.focused(), expected.focused(), "{name}");
-            assert!(has_same_look(&window, &expected), "{name}");
+            assert!(have_same_look(&window, &expected), "{name}");
         }
     }
 }
@@ -1681,69 +1714,86 @@ fn given_commands_of_a_system_client_when_frames_run_then_one_in_each_frame_in_s
     let mut window = Window::new(MEDIUM);
     window.open_launcher();
     for command in ["sort-date", "settings", "new", "rename"] {
-        window.request(command);
+        window.start_from_launcher(command);
     }
 
-    window.run(Vec::new());
-    assert_eq!(window.notes.commands, ["sort-date"]);
-    window.run(Vec::new());
-    assert!(window.notes.settings.is_some());
-    window.run(Vec::new());
-    assert_eq!(window.notes.commands, ["sort-date", "new"]);
-    assert!(window.notes.content.is_some());
-    window.run_until_wait();
-    assert_eq!(window.notes.commands, ["sort-date", "new", "rename"]);
+    window.run_frame(Vec::new());
+    assert_eq!(window.notes.started_commands, ["sort-date"]);
+    window.run_frame(Vec::new());
+    assert!(window.notes.areas.settings.is_some());
+    window.run_frame(Vec::new());
+    assert_eq!(window.notes.started_commands, ["sort-date", "new"]);
+    assert!(window.notes.areas.content.is_some());
+    window.run_until_frame_loop_waits();
+    assert_eq!(
+        window.notes.started_commands,
+        ["sort-date", "new", "rename"]
+    );
 }
 
 #[test]
-fn given_command_that_is_disabled_or_absent_when_requested_then_nothing() {
+fn given_commands_that_are_absent_or_disabled_after_the_request_when_frame_runs_then_next_one() {
     let mut window = Window::new(MEDIUM);
-    window.focus(editor());
-    // The menus change after the request.
     for command in ["restore", "unknown", "new"] {
-        window.request(command);
+        window.start_from_launcher(command);
     }
     window.notes.is_restore_disabled = true;
-    window.run(Vec::new());
-    assert_eq!(window.notes.commands, ["new"]);
 
-    window.request("settings");
-    window.request("sidebar");
-    window.run_until_wait();
-    assert!(window.notes.settings.is_some());
-    window.keys("Space");
-    assert!(window.notes.sidebar.is_some());
+    window.run_frame(Vec::new());
 
-    window.request("settings");
+    assert_eq!(window.notes.started_commands, ["new"]);
+}
+
+#[test]
+fn given_requested_settings_page_when_sidebar_command_follows_then_sidebar_stays_on() {
+    let mut window = Window::new(MEDIUM);
+    window.focus(editor());
+
+    window.start_from_launcher("settings");
+    window.start_from_launcher("sidebar");
+    window.run_until_frame_loop_waits();
+
+    assert!(window.notes.areas.settings.is_some());
+    window.tap_keys("Space");
+    assert!(window.notes.areas.sidebar.is_some());
+    assert_eq!(window.notes.started_commands, [""; 0]);
+}
+
+#[test]
+fn given_requested_settings_when_program_removes_them_before_the_frame_then_document_stays() {
+    let mut window = Window::new(MEDIUM);
+
+    window.start_from_launcher("settings");
     window.notes.has_settings = false;
-    window.run_until_wait();
+    window.run_until_frame_loop_waits();
     window.notes.has_settings = true;
-    window.settle();
-    assert!(window.notes.content.is_some());
-    assert_eq!(window.notes.commands, ["new"]);
+    window.run_idle_frames();
+
+    assert!(window.notes.areas.content.is_some());
+    assert_eq!(window.notes.started_commands, [""; 0]);
 }
 
 #[test]
 fn given_dialog_when_command_requested_then_nothing_also_after_the_dialog() {
     let mut window = Window::new(MEDIUM);
     window.focus(editor());
-    window.requests();
-    // The first command opens the dialog.
-    for command in ["restore", "new", "settings", "quit"] {
-        window.request(command);
+    window.take_requests();
+    let command_that_opens_dialog = "restore";
+    for command in [command_that_opens_dialog, "new", "settings", "quit"] {
+        window.start_from_launcher(command);
     }
-    window.run_until_wait();
-    window.request("new");
-    window.run_until_wait();
-    window.notes.has_dialog = false;
-    window.settle();
-    assert_eq!(window.notes.commands, ["restore"]);
-    assert!(!window.requests().is_quitting && window.notes.content.is_some());
+    window.run_until_frame_loop_waits();
+    window.start_from_launcher("new");
+    window.run_until_frame_loop_waits();
+    window.notes.dialog = None;
+    window.run_idle_frames();
+    assert_eq!(window.notes.started_commands, ["restore"]);
+    assert!(!window.take_requests().should_quit && window.notes.areas.content.is_some());
     assert_eq!(window.focused(), Some(editor()));
 
-    window.request("new");
-    window.run_until_wait();
-    assert_eq!(window.notes.commands, ["restore", "new"]);
+    window.start_from_launcher("new");
+    window.run_until_frame_loop_waits();
+    assert_eq!(window.notes.started_commands, ["restore", "new"]);
 }
 
 #[test]
@@ -1834,14 +1884,14 @@ fn given_open_menu_when_command_requested_then_nothing_also_after_the_menu() {
 #[test]
 fn given_shortcut_and_requested_command_in_one_frame_when_run_then_both() {
     let mut window = Window::new(MEDIUM);
-    window.request("rename");
-    window.keys_down("Ctrl+,", None);
-    assert!(window.notes.settings.is_some() && window.notes.commands.is_empty());
+    window.start_from_launcher("rename");
+    window.press_keys("Ctrl+,", None);
+    assert!(window.notes.areas.settings.is_some() && window.notes.started_commands.is_empty());
     assert_eq!(window.repaint_delay, Duration::ZERO);
 
-    window.run_until_wait();
-    assert_eq!(window.notes.commands, ["rename"]);
-    assert!(window.notes.content.is_some());
+    window.run_until_frame_loop_waits();
+    assert_eq!(window.notes.started_commands, ["rename"]);
+    assert!(window.notes.areas.content.is_some());
 }
 
 #[test]

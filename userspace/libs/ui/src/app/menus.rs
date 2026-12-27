@@ -217,7 +217,19 @@ pub(super) struct ListedCommand<'a> {
     pub disabled_reason: Option<&'a str>,
 }
 
-impl ListedCommand<'_> {
+impl<'a> ListedCommand<'a> {
+    fn new(
+        command: &'a Command,
+        label: Cow<'a, str>,
+        disabled_reason_of_container: Option<&'a str>,
+    ) -> Self {
+        Self {
+            command,
+            label,
+            disabled_reason: disabled_reason_of_container.or(command.disabled_reason.as_deref()),
+        }
+    }
+
     pub const fn id(&self) -> &CommandId {
         &self.command.id
     }
@@ -272,11 +284,10 @@ pub(super) fn listed_commands(menus: &[Menu]) -> Vec<ListedCommand<'_>> {
     commands
 }
 
-/// Tells if the menus have the command `id` and the user can start it now.
-pub(super) fn can_run_command(menus: &[Menu], id: &str) -> bool {
-    commands(menus)
+pub(super) fn can_start(menus: &[Menu], id: &CommandId) -> bool {
+    listed_commands(menus)
         .iter()
-        .any(|listed| listed.command.id.as_str() == id && listed.disabled_reason.is_none())
+        .any(|listed| listed.id() == id && listed.disabled_reason.is_none())
 }
 
 pub(super) fn window_commands(menus: &[Menu]) -> Vec<WindowCommand> {
