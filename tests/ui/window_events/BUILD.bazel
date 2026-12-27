@@ -1,0 +1,111 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_library(
+    name = "editor",
+    srcs = ["editor.rs"],
+    edition = "2024",
+    target_compatible_with = ["@platforms//os:none"],
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+[
+    rust_binary(
+        name = name,
+        srcs = [name + ".rs"],
+        edition = "2024",
+        platform = "//platforms:x86_64-unknown-muffin",
+        deps = [
+            ":editor",
+            "//userspace/libs/theme",
+        ],
+    )
+    for name in [
+        "source",
+        "target",
+    ]
+]
+
+rust_library(
+    name = "steps",
+    testonly = True,
+    srcs = ["steps.rs"],
+    crate_name = "event_steps",
+    edition = "2024",
+    deps = ["//tests/support"],
+)
+
+# `events-source` starts `events-target`, so only `events-source` is a service.
+[
+    ui_test(
+        name = name,
+        files = {
+            "bin/events-source": ":source",
+            "bin/events-target": ":target",
+        },
+        services = ["events-source"],
+        deps = [
+            ":steps",
+            "//tests/support/look",
+            "//userspace/libs/theme",
+        ],
+    )
+    for name in [
+        "cursor_hidden",
+        "no_answer",
+        "paste",
+    ]
+]
+
+rust_binary(
+    name = "large",
+    srcs = ["large.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//tests/ui/compositor_scene:client",
+        "//tests/ui/compositor_scene:colors",
+        "//userspace/libs/theme",
+    ],
+)
+
+ui_test(
+    name = "configure",
+    files = {"bin/events-large": ":large"},
+    services = ["events-large"],
+    deps = [
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+rust_binary(
+    name = "resize_probe",
+    srcs = ["resize_probe.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//kernel/abi",
+        "//tests/support/guest",
+        "//tests/ui/compositor_scene:client",
+        "//tests/ui/compositor_scene:colors",
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/gfx",
+        "//userspace/libs/sys",
+        "//userspace/libs/theme",
+    ],
+)
+
+ui_test(
+    name = "resize",
+    files = {"bin/compositor": ":resize_probe"},
+    services = [],
+)
