@@ -382,6 +382,20 @@ fn run_command_from_submenu(ui: &mut UiSession, name: &str, look: &Look) -> Resu
 fn wait_for_context_menu(ui: &mut UiSession) -> Result<[Rect; 2], String> {
     // The program prints the lines of a frame in the order of the names.
     ui.wait_for("widget context-menu")?;
+    ui.wait_for("widget delete-picture")?;
+    ui.widgets(["context-menu", "delete-picture"])
+}
+
+fn run_command_from_context_menu(
+    ui: &mut UiSession,
+    name: &str,
+    look: &Look,
+) -> Result<(), String> {
+    let picture = ui.widget("picture")?;
+    let press = (picture.x + 16, picture.y + 8);
+    ui.move_to(press)?;
+    ui.press(MouseButton::Right)?;
+    let [menu, delete] = wait_for_context_menu(ui)?;
     ui.release(MouseButton::Right)?;
     check_eq("corner of the context menu", menu.top_left(), press)?;
     ui.move_to(look.pointer_at_right_end(delete))?;
@@ -522,47 +536,7 @@ fn open_submenu_left_of_menu_at_screen_edge(ui: &mut UiSession, look: &Look) -> 
         check_current_garden(screen, move_to, garden)
     })?;
     ui.click(MouseButton::Left)?;
-    wait_for_command(ui, "move-garden")?;
-
-    let picture = ui.widget("picture")?;
-    let position = (picture.x_end() - 30, picture.y_end() - 10);
-    let commands_before = count_lines_with(ui, "menu-demo: command");
-    ui.move_to(position)?;
-    ui.click(MouseButton::Right)?;
-    ui.wait_for("widget context-menu")?;
-    let menu = ui.widget("context-menu")?;
-    let delete = ui.widget("delete-picture")?;
-    let (width, height) = DEFAULT_SCREEN_SIZE;
-    if menu.x_end() > width as i32 || menu.y_end() > height as i32 {
-        return Err(format!("the menu {menu:?} is not fully on the screen"));
-    }
-    let is_covered = (delete.x..delete.x_end()).contains(&position.0)
-        && (delete.y..delete.y_end()).contains(&position.1);
-    if !is_covered {
-        return Err(format!(
-            "{delete:?} does not cover the press at {position:?}"
-        ));
-    }
-    ui.click(MouseButton::Left)?;
-    check_shot(ui, "menu-context-edge", look, |screen| {
-        screen.check_item(delete, Role::SurfaceRaised, None, Role::Text)
-    })?;
-    if count_lines_with(ui, "menu-demo: command") != commands_before {
-        return Err("a click without a move must not start a command".to_owned());
-    }
-    ui.press(MouseButton::Left)?;
-    ui.move_to((position.0 - 1, position.1))?;
-    check_shot(ui, "menu-context-edge-pressed", look, |screen| {
-        screen.check_item(
-            delete,
-            Role::AccentPressed,
-            Some(Role::OnAccent),
-            Role::OnAccent,
-        )
-    })?;
-    ui.release(MouseButton::Left)?;
-    wait_for_command(ui, "delete-picture")?;
-    ui.key("f9")
+    wait_for_command(ui, "move-garden")
 }
 
 fn click_without_move_and_check_item(
