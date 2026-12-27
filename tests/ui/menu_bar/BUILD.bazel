@@ -1,0 +1,54 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "window",
+    srcs = ["window.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "layer",
+    srcs = ["layer.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "@user_crates//egui",
+    ],
+)
+
+# The disk starts `notes` as a service, and `notes` starts `files` at a press of `F5`.
+ui_test(
+    name = "menu_bar",
+    contents = {
+        "usr/share/applications/files.yaml": "name: Files\nexec: /bin/files\n",
+        "usr/share/applications/notes.yaml": "name: Notes\nexec: /bin/notes\n",
+    },
+    files = {
+        "bin/bar": "//userspace/system/bar",
+        "bin/files": ":window",
+        "bin/notes": ":window",
+        "bin/test-launcher": ":layer",
+        "bin/test-notifications": ":layer",
+    },
+    services = [
+        "bar",
+        "notes",
+        "test-launcher",
+        "test-notifications",
+    ],
+    deps = [
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
