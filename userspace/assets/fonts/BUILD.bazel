@@ -1,0 +1,26 @@
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "inter_regular",
+    srcs = ["@inter//:extras/ttf/Inter-Regular.ttf"],
+)
+
+filegroup(
+    name = "inter_semibold",
+    srcs = ["@inter//:extras/ttf/Inter-SemiBold.ttf"],
+)
+
+filegroup(
+    name = "jetbrains_mono_regular",
+    srcs = ["@jetbrains_mono//:fonts/ttf/JetBrainsMono-Regular.ttf"],
+)
+
+# The SIL Open Font License requires its text with each copy of the fonts, also
+# when a program embeds them.
+filegroup(
+    name = "licenses",
+    srcs = [
+        "@inter//:LICENSE.txt",
+        "@jetbrains_mono//:OFL.txt",
+    ],
+)
