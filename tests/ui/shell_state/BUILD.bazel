@@ -1,0 +1,157 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_library(
+    name = "common",
+    srcs = ["common.rs"],
+    crate_name = "shell_common",
+    edition = "2024",
+)
+
+rust_binary(
+    name = "window",
+    srcs = ["window.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":common",
+        "//tests/support/guest",
+        "//tests/ui/window_management:clients",
+        "//userspace/libs/egui_muffin",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "bar",
+    srcs = ["bar.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":common",
+        "//tests/support/guest",
+        "//tests/ui/window_management:clients",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "overlay",
+    srcs = ["overlay.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":common",
+        "//tests/support/guest",
+        "//tests/ui/window_management:clients",
+        "//userspace/libs/egui_muffin",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "notification",
+    srcs = ["notification.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":common",
+        "//tests/support/guest",
+        "//tests/ui/window_management:clients",
+        "//userspace/libs/egui_muffin",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "observer",
+    srcs = ["observer.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/compositor-protocol",
+    ],
+)
+
+rust_library(
+    name = "steps",
+    testonly = True,
+    srcs = ["steps.rs"],
+    crate_name = "shell_steps",
+    edition = "2024",
+    deps = [
+        ":common",
+        "//tests/support",
+        "//tests/ui/window_management:steps",
+    ],
+)
+
+# `shell-one` or `shell-launcher` starts `shell-two`, so `shell-two` is not a service.
+WINDOWS = {
+    "bin/shell-one": ":window",
+    "bin/shell-two": ":window",
+}
+
+ui_test(
+    name = "shell_state",
+    files = WINDOWS | {
+        "bin/shell-bar": ":bar",
+        "bin/shell-notification": ":notification",
+        "bin/shell-observer": ":observer",
+    },
+    services = [
+        "shell-bar",
+        "shell-notification",
+        "shell-observer",
+        "shell-one",
+    ],
+    deps = [
+        ":common",
+        ":steps",
+        "//tests/support/look",
+        "//tests/ui/window_management:steps",
+        "//userspace/libs/theme",
+    ],
+)
+
+ui_test(
+    name = "pointer_focus",
+    contents = {"etc/muffin/settings.yaml": "window.focus: pointer\n"},
+    files = WINDOWS | {"bin/shell-bar": ":bar"},
+    services = [
+        "shell-bar",
+        "shell-one",
+    ],
+    deps = [
+        ":common",
+        ":steps",
+        "//tests/ui/window_management:steps",
+    ],
+)
+
+ui_test(
+    name = "activation",
+    files = WINDOWS | {
+        "bin/shell-bar": ":bar",
+        "bin/shell-launcher": ":overlay",
+        "bin/shell-notification": ":notification",
+        "bin/shell-sheet": ":overlay",
+        "bin/shell-two": ":window",
+    },
+    services = [
+        "shell-bar",
+        "shell-launcher",
+        "shell-notification",
+        "shell-one",
+        "shell-sheet",
+    ],
+    deps = [
+        ":common",
+        ":steps",
+        "//tests/ui/window_management:steps",
+    ],
+)
