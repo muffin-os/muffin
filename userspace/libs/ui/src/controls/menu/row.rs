@@ -436,7 +436,9 @@ impl<'a> Row<'a> {
     fn element_at(&self, position: Pos2) -> Option<&TitleElement> {
         self.elements
             .iter()
-            .find(|element| element.rect.contains(position))
+            // The edge between two titles is a part of the right title only.
+            // `Rect::contains` is true for the two titles.
+            .rfind(|element| element.rect.contains(position))
     }
 
     fn focused_element(&self, ctx: &Context) -> Option<&RowElement> {

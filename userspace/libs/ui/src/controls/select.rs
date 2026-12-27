@@ -16,6 +16,7 @@ use super::scrollbar::{self, Axis, Scrollbar};
 use crate::audit::{self, Availability, ControlName, ControlRecord, Record};
 use crate::icons::{self, Icon};
 use crate::overlay::{Overlay, OverlayHost, OverlayKind, OverlayPlace};
+use crate::scale::GlobalScale;
 use crate::states::{Control, Element, Interaction, State};
 use crate::style::{self, Appearance};
 use crate::tooltip::Tooltip;
@@ -558,7 +559,7 @@ impl Rows {
         };
         // A low screen makes the list lower than its rows need, so the number of the
         // rows does not tell if all of them fit.
-        if rows.content_height() > rows.view.height() + rows.scale.half_pixel() {
+        if !rows.scale.fits(rows.content_height(), rows.view.height()) {
             let left = rows.view.right() - appearance.length(Length::SizeScrollbar);
             rows.track = Some(rows.view.with_min_x(left));
             rows.view.max.x = left;
@@ -604,8 +605,9 @@ impl Rows {
         }
     }
 
-    fn row_at(&self, position: Pos2, offset: f32) -> Option<usize> {
-        if !self.view.contains(position) {
+    fn row_at(&self, cursor: Pos2, offset: f32) -> Option<usize> {
+        let cursor = self.scale.pixel_center(cursor);
+        if !self.view.contains(cursor) {
             return None;
         }
         let row = ((cursor.y - self.view.top() + offset) / self.row_height) as usize;
@@ -1819,6 +1821,35 @@ mod tests {
                 window.send(key_event(key, false, Modifiers::NONE));
                 assert_eq!(window.list_rect(), None);
             }
+        }
+    }
+
+    #[test]
+    fn given_long_list_when_cursor_on_the_first_pixel_after_the_rows_then_no_hidden_row() {
+        for mut window in Window::with_and_without_popup(&CITIES, 0) {
+            window.click(window.select_rect().center());
+            window.move_to(window.point_in_visible_row(9));
+            assert_eq!(window.current_label(), CITIES[9]);
+
+            let list = window.list_rect().unwrap();
+            let first_pixel_of_padding = pos2(list.center().x, list.bottom() - LIST_PADDING);
+            window.move_to(first_pixel_of_padding);
+            assert_eq!(window.current_label(), CITIES[9]);
+            assert_eq!(window.visible_labels(), CITIES[..ROWS_IN_VIEW]);
+            window.wheel_down(1.0);
+            window.settle();
+            assert_eq!(window.current_label(), CITIES[9]);
+            window.wheel_up(1.0);
+
+            let first_pixel_of_row_2 = list.top() + LIST_PADDING + 2.0 * ROW_HEIGHT;
+            window.move_to(pos2(list.center().x, first_pixel_of_row_2));
+            assert_eq!(window.current_label(), CITIES[2]);
+            window.move_to(pos2(list.center().x, first_pixel_of_row_2 - 1.0));
+            assert_eq!(window.current_label(), CITIES[1]);
+
+            window.press(first_pixel_of_padding);
+            window.release(window.point_in_visible_row(3));
+            assert_eq!(window.changes, [3]);
         }
     }
 

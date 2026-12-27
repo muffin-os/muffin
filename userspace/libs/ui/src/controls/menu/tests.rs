@@ -1932,6 +1932,23 @@ fn given_open_menu_when_cursor_moves_to_a_disabled_title_then_menu_stays() {
 }
 
 #[test]
+fn given_edge_between_two_parts_when_cursor_on_it_then_the_part_after_the_edge() {
+    let mut window = Window::new();
+    window.open_with_mouse(0);
+    window.move_to(window.title(1).left_center());
+    assert_eq!(
+        window.menus_on_screen()[0].min,
+        window.title(1).left_bottom()
+    );
+
+    let edge = OPEN_CENTER_Y - ITEM_HEIGHT / 2.0;
+    window.move_to(window.in_top_menu(edge));
+    assert_eq!(window.current_labels(), ["Open"]);
+    window.move_to(window.in_top_menu(edge - 1.0));
+    assert_eq!(window.current_labels(), ["New"]);
+}
+
+#[test]
 fn given_row_with_disabled_titles_only_when_tab_pressed_then_no_stop() {
     let mut window = Window::new();
     for menu in &mut window.menus {

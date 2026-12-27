@@ -782,19 +782,7 @@ impl Level {
         cursor_since_opening: &mut CursorSinceOpening,
     ) -> Option<PointerAction> {
         let ctx = ui.ctx();
-        // The list can be larger than its popup or its scroll area. A submenu or a
-        // different overlay can cover a part of the list.
-        let is_visible = |position| {
-            ui.clip_rect().contains(position) && ctx.layer_id_at(position) == Some(ui.layer_id())
-        };
-        let item_at = |position| {
-            is_visible(position)
-                .then(|| list.item_at(origin, position))
-                .flatten()
-        };
-        let menu = Rect::from_min_size(origin, list.size);
-        let is_on_menu = |position| menu.contains(position) && is_visible(position);
-
+        let list = PlacedList { ui, list, origin };
         let mut action = None;
         let events = pointer_events(ui);
         for (event_index, event) in events.iter().enumerate() {
