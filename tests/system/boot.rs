@@ -1,20 +1,17 @@
-//! This test boots the real ISO and the real main disk on a virgl GPU with a
-//! virtio keyboard and a virtio mouse. After the compositor listens on its
-//! socket, the host captures the screen through VNC and stops QEMU through QMP.
-//!
-//! The test writes the screen as `boot.png` into the undeclared test outputs.
-
 use std::time::Duration;
 
-use test_support::{KernelTest, host_env, qmp, vnc};
+use muffin_theme::{Base, Length, Role};
+use test_look::{Look, Screen};
+use test_support::ui::{DEFAULT_SCREEN, DEFAULT_SCREEN_SIZE, FAILURE_MARKER, UiRun, UiSession};
+use test_support::vnc::Image;
+use test_support::{check_eq, host_env};
 
-// We use the default size of `virtio-gpu-gl`, so the test sees the same screen
-// as `bazel run //muffinos`.
-const SCREEN_WIDTH: u32 = 1280;
-const SCREEN_HEIGHT: u32 = 800;
-/// This is the wait between the start of the compositor and the capture. In
-/// this time, the service manager spawns the other services and the clients
-/// draw their first frames.
+mod service_lines;
+
+use service_lines::{SERVICE_EXITED, SERVICE_READY_LINES};
+
+// The desktop and the menu bar print their ready lines after their first frame is on the screen,
+// so this wait is only a margin for a busy host.
 const SESSION_SETTLE: Duration = Duration::from_secs(3);
 
 fn parsed_service_count(line: &str) -> Option<usize> {
@@ -31,54 +28,78 @@ fn service_with_failed_exec(line: &str) -> Option<&str> {
     (status == "127").then_some(name)
 }
 
-#[test]
-fn the_main_disk_boots_into_the_session() {
-    let (width, height) = DEFAULT_SCREEN_SIZE;
-    let qmp_socket = qmp::socket_path("boot");
-    let vnc_socket = vnc::socket_path("boot");
-    let mut parsed_services = None;
-    let mut image = None;
-    let transcript = KernelTest::new("boot", host_env!())
-        .virgl_gpu(width, height)
-        .qemu_args(["-device", "virtio-keyboard-pci"])
-        .qemu_args(["-device", "virtio-mouse-pci"])
-        .qemu_args(qmp::qemu_args(&qmp_socket))
-        .qemu_args(vnc::qemu_args(&vnc_socket))
-        .run_until_poweroff_observing(|line| {
-            if line.contains("FAIL") {
-                return Err(format!("a line contains FAIL: {line:?}"));
-            }
-            if let Some(name) = service_with_failed_exec(line) {
-                return Err(format!(
-                    "the service {name:?} cannot execute its program, probably because \
-                     the program is absent from the main disk: {line:?}"
-                ));
-            }
-            if let Some(count) = parsed_service_count(line) {
-                parsed_services = Some(count);
-            } else if line.contains("compositor: listening on /var/run/compositor.sock") {
-                thread::sleep(SESSION_SETTLE);
-                image = Some(vnc::capture(&vnc_socket)?);
-                qmp::Qmp::connect(&qmp_socket).quit();
-            }
-            Ok(())
-        });
-    let _ = fs::remove_file(&vnc_socket);
+fn error_in_line(line: &str) -> Option<String> {
+    if line.contains(FAILURE_MARKER) {
+        return Some(format!("a line contains {FAILURE_MARKER}: {line:?}"));
+    }
+    service_with_failed_exec(line).map(|name| {
+        format!(
+            "the service {name:?} cannot execute its program, probably because \
+             the program is absent from the main disk: {line:?}"
+        )
+    })
+}
 
-    let image = image.expect("the run captured the screen");
-    let path = image.save("boot.png").expect("write the screenshot");
-    eprintln!("boot: screenshot {}", path.display());
+fn check_no_error_line(ui: &mut UiSession) -> Result<(), String> {
+    match ui.transcript().iter().find_map(|line| error_in_line(line)) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
 
-    let parsed_services = parsed_services.expect("a `services: parsed` line");
-    let spawned_services = transcript
+fn wait_for_each_service(ui: &mut UiSession) -> Result<(), String> {
+    // A service that fails prints no ready line, so we also stop at the first error.
+    ui.wait_until("each service is ready", |ui| {
+        let transcript = ui.transcript();
+        let has_line = |marker: &str| transcript.iter().any(|line| line.contains(marker));
+        let has_error = transcript.iter().any(|line| error_in_line(line).is_some());
+        has_error || SERVICE_READY_LINES.into_iter().all(has_line)
+    })?;
+    check_no_error_line(ui)
+}
+
+fn check_each_service_spawned_once(transcript: &[String]) -> Result<(), String> {
+    let parsed_count = transcript
+        .iter()
+        .find_map(|line| parsed_service_count(line))
+        .ok_or("no `services: parsed` line")?;
+    let spawned_count = transcript
         .iter()
         .filter(|line| line.contains("services: spawned "))
         .count();
-    assert_eq!(
-        spawned_services, parsed_services,
-        "the service manager did not spawn each parsed service one time"
-    );
-    assert_eq!((image.width, image.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
-    let colours = image.distinct_colours(0..SCREEN_WIDTH, 0..SCREEN_HEIGHT);
-    assert!(colours >= 2, "the screen has only {colours} colours");
+    check_eq("spawned services", spawned_count, parsed_count)
+}
+
+fn check_bar_and_desktop(image: &Image) -> Result<(), String> {
+    let look = Look::built_in(Base::Light);
+    let screen = Screen::new(image, &look);
+    // The cell of the shown workspace has a different line at its bottom. The cell is in the left
+    // half of the bar.
+    let bar = look.menu_bar(DEFAULT_SCREEN);
+    let right_half_of_bar = bar.last_columns(bar.width / 2);
+    let bottom_line = right_half_of_bar.last_rows(look.length(Length::LineWidth));
+    screen
+        .check_fill(bottom_line, Role::Border)
+        .map_err(|e| format!("the menu bar is not on the screen: {e}"))?;
+    // The compositor paints no dots while the desktop is absent.
+    let work_area = look.work_area_below_bar(DEFAULT_SCREEN);
+    match screen.pixel_count(work_area, Role::DesktopPattern) {
+        0 => Err("the desktop has no pattern".to_owned()),
+        _ => Ok(()),
+    }
+}
+
+#[test]
+fn the_main_disk_boots_into_the_session() {
+    UiRun::new("boot", host_env!())
+        .run(|ui| {
+            wait_for_each_service(ui)?;
+            ui.sleep(SESSION_SETTLE)?;
+            let image = ui.shot("boot")?;
+            check_no_error_line(ui)?;
+            check_each_service_spawned_once(ui.transcript())?;
+            check_eq("size of the screenshot", image.size(), DEFAULT_SCREEN_SIZE)?;
+            check_bar_and_desktop(&image)
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
 }

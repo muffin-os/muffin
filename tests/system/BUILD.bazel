@@ -30,5 +30,8 @@ rust_test(
         "resources:memory:4096",
     ],
     timeout = "moderate",
-    deps = ["//tests/support"],
+    deps = [
+        "//tests/support",
+        "//userspace/libs/theme",
+    ],
 )
