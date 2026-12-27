@@ -5,14 +5,17 @@ use std::time::Duration;
 use egui::epaint::{ClippedShape, RectShape, TextShape};
 use egui::{
     Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Sense, Shape, Vec2, ViewportId,
+    pos2,
 };
 use muffin_settings::{Choice, MenuRowMode, Scale, Shortcut, ShortcutTable};
 use muffin_theme::{Focus, Typeface};
 
+use super::search::SearchTerm;
 use super::*;
 use crate::controls::list::{List, ListState, Row};
 use crate::controls::menu::{Command, Entry, Submenu};
 use crate::controls::text_input::TextInputOutput;
+use crate::overlay::popup_tests::TestCompositor;
 use crate::overlay::{Overlay, OverlayKind, OverlayPlace};
 use crate::states::{Control, Interaction, State};
 use crate::style::Appearance;
@@ -95,6 +98,7 @@ struct Notes {
     has_unsaved_changes: bool,
     is_new_disabled: bool,
     is_restore_disabled: bool,
+    has_revert_before_restore: bool,
     status: &'static str,
     query: String,
     places: ListState<&'static str>,
@@ -124,6 +128,7 @@ impl Default for Notes {
             has_unsaved_changes: false,
             is_new_disabled: false,
             is_restore_disabled: false,
+            has_revert_before_restore: false,
             status: "5 notes",
             query: String::new(),
             places: ListState::new(),
@@ -150,15 +155,16 @@ impl Notes {
         if self.is_restore_disabled {
             restore = restore.disabled(NO_OLDER_VERSION);
         }
+        let mut note = vec![
+            command("new", "New").shortcut(shortcut("Ctrl+N")).into(),
+            command("rename", "Rename").into(),
+        ];
+        if self.has_revert_before_restore {
+            note.push(command("revert", "Revert").into());
+        }
+        note.push(restore.into());
         Menus::new("Notes")
-            .document(Menu::new(
-                "Note",
-                [
-                    command("new", "New").shortcut(shortcut("Ctrl+N")).into(),
-                    command("rename", "Rename").into(),
-                    restore.into(),
-                ],
-            ))
+            .document(Menu::new("Note", note))
             .selection([command("copy", "Copy").into()])
             .window(
                 [command("zoom-in", "Zoom in").into(), Entry::Separator],
@@ -366,6 +372,8 @@ struct Window {
     output: Option<FrameOutput>,
     shapes: Vec<ClippedShape>,
     repaint_delay: Duration,
+    has_popup_surfaces: bool,
+    has_focus: bool,
     time_secs: f64,
 }
 
@@ -401,6 +409,8 @@ impl Window {
             output: None,
             shapes: Vec::new(),
             repaint_delay: Duration::ZERO,
+            has_popup_surfaces: false,
+            has_focus: true,
             time_secs: 1.0,
         };
         window.run_idle_frames();
@@ -415,6 +425,10 @@ impl Window {
             events,
             ..input_of_window(self.size_pixels)
         };
+        if self.has_popup_surfaces {
+            let viewport = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+            viewport.inner_rect = input.screen_rect;
+        }
         let ctx = self.ctx.clone();
         let mut output = ctx.run_ui(input, |ui| self.output = Some(self.notes.show(ui)));
         self.shapes = mem::take(&mut output.shapes);
@@ -442,11 +456,16 @@ impl Window {
         panic!("The frames do not end.");
     }
 
-    /// Presses and releases a key with its modifiers.
-    fn keys(&mut self, keys: &str) {
-        self.run(vec![key_event(keys, true, false)]);
-        self.run(vec![key_event(keys, false, false)]);
-        self.settle();
+    fn press_keys(&mut self, keys: &str, typed: Option<&str>) {
+        let press = key_press(keys);
+        let text = typed.map(|text| Event::Text(text.to_owned()));
+        self.run_frame([press].into_iter().chain(text).collect());
+    }
+
+    fn tap_keys(&mut self, keys: &str) {
+        self.press_keys(keys, None);
+        self.run_frame(vec![key_release(keys)]);
+        self.run_idle_frames();
     }
 
     fn type_text(&mut self, text: &str) {
@@ -456,10 +475,10 @@ impl Window {
             } else {
                 letter.to_uppercase().to_string()
             };
-            self.keys_down(&key, Some(&letter.to_string()));
-            self.run(vec![key_event(&key, false, false)]);
+            self.press_keys(&key, Some(&letter.to_string()));
+            self.run_frame(vec![key_release(&key)]);
         }
-        self.settle();
+        self.run_idle_frames();
     }
 
     fn press_mouse(&mut self, position: Pos2) {
@@ -1316,6 +1335,7 @@ fn given_tab_when_pressed_then_areas_in_the_order_of_the_design() {
         order.push(window.focused().unwrap());
     }
     let notes = &window.notes;
+    assert_eq!(order[1], SearchTitle::id());
     assert_eq!(
         order[2..],
         [notes.new_button_id(), notes.search_id(), places(), editor(),]
@@ -1481,6 +1501,7 @@ fn given_changed_shortcuts_when_pressed_then_only_the_new_ones() {
     for (action, keys) in [
         (Action::QuitApplication, "Ctrl+W"),
         (Action::OpenApplicationSettings, "F2"),
+        (Action::SearchCommands, "Ctrl+Shift+P"),
     ] {
         table.set(action, shortcut(keys)).unwrap();
     }
@@ -1488,14 +1509,25 @@ fn given_changed_shortcuts_when_pressed_then_only_the_new_ones() {
     let shown = window.take_requests().changed_commands.unwrap();
     assert_eq!(shown[0].shortcut.as_deref(), Some("F2"));
 
-    for keys in ["Ctrl+Q", "Ctrl+,"] {
-        window.keys(keys);
-        assert!(!window.requests().is_quitting && window.notes.content.is_some());
+    for keys in ["Ctrl+Q", "Ctrl+,", "Ctrl+/", "Ctrl+P"] {
+        window.tap_keys(keys);
+        assert!(!window.take_requests().should_quit && window.notes.areas.content.is_some());
+        assert_eq!(
+            window.text_rect(search::LABEL).map(|text| text.top()),
+            Some(4.0)
+        );
     }
-    window.keys("F2");
-    assert!(window.notes.settings.is_some());
-    window.keys("Ctrl+W");
-    assert!(window.requests().is_quitting);
+    window.tap_keys("Ctrl+Shift+P");
+    assert!(window.text_shapes().filter(is_search_label).count() == 2);
+    window.tap_keys("Esc");
+    window.tap_keys("F2");
+    assert!(window.notes.areas.settings.is_some());
+    window.tap_keys("Ctrl+W");
+    assert!(window.take_requests().should_quit);
+}
+
+fn is_search_label(shape: &&TextShape) -> bool {
+    shape.galley.text() == search::LABEL
 }
 
 #[test]
@@ -1507,6 +1539,7 @@ fn given_dialog_when_shortcut_pressed_then_nothing() {
     for keys in ["Ctrl+Q", "Ctrl+,", "Ctrl+/"] {
         window.tap_keys(keys);
     }
+    window.click_text(search::LABEL);
 
     assert!(!window.take_requests().should_quit && window.notes.areas.content.is_some());
     assert_eq!(window.text_shapes().filter(is_search_label).count(), 1);
@@ -1920,6 +1953,442 @@ fn given_disabled_menu_when_commands_listed_then_its_reason() {
 }
 
 #[test]
+fn given_text_when_commands_searched_then_best_names_first() {
+    let command = |label: &'static str| Command::new(label, label);
+    let many = (0..20).map(|_| Command::new("many", "Table row").into());
+    let menus = [
+        Menu::new(
+            "Note",
+            [
+                command("Reset the settings").into(),
+                command("Settings")
+                    .other_names(["Preferences", "Options"])
+                    .into(),
+                command("Presettings").into(),
+                command("Settle").into(),
+                command("Übersicht").into(),
+                Submenu::new("Sort by", [command("Name").into()]).into(),
+            ],
+        ),
+        Menu::new("Table", many),
+        Menu::new(
+            "Other",
+            [
+                command("Table").into(),
+                command("Prefer this note").into(),
+                command("Make the text optimal").into(),
+            ],
+        ),
+    ];
+    let commands = menus::listed_commands(&menus);
+    let search = |query: &str| -> Vec<String> {
+        let term = SearchTerm::new(query);
+        let found = term.map(|term| term.best_matches(&commands));
+        found
+            .unwrap_or_default()
+            .iter()
+            .map(|command| command.label.clone().into_owned())
+            .collect()
+    };
+    assert_eq!(
+        search("sett"),
+        ["Settings", "Settle", "Reset the settings", "Presettings"]
+    );
+    assert_eq!(search("SETTINGS")[0], "Settings");
+    assert_eq!(search("preferences"), ["Settings"]);
+    // `Settings` has the other name `Preferences`, and a label counts more.
+    assert_eq!(search("pref"), ["Prefer this note", "Settings"]);
+    assert_eq!(search("opti"), ["Make the text optimal", "Settings"]);
+    assert_eq!(search("übers"), ["Übersicht"]);
+    assert_eq!(search("name"), ["Sort by › Name"]);
+    assert_eq!(search("sort by"), ["Sort by › Name"]);
+    assert_eq!(search("ttings").len(), 3);
+    assert_eq!(search("print"), Vec::<String>::new());
+    assert_eq!(search(""), Vec::<String>::new());
+    let found = search("table");
+    assert_eq!((found.len(), found[0].as_str()), (MAX_ITEMS, "Table"));
+}
+
+#[test]
+fn given_command_search_when_command_typed_then_enter_starts_it() {
+    let mut window = Window::new(MEDIUM);
+    window.focus(editor());
+
+    window.tap_keys("Ctrl+/");
+    window.type_text("rename");
+    window.tap_keys("Enter");
+    assert_eq!(window.notes.started_commands, ["rename"]);
+    assert_eq!(window.focused(), Some(editor()));
+    window.tap_keys("Space");
+    assert_eq!(window.notes.editor_activation_count, 1);
+}
+
+#[test]
+fn given_command_search_when_space_typed_then_it_is_a_part_of_the_text() {
+    let mut window = Window::new(MEDIUM);
+    window.tap_keys("Ctrl+/");
+    window.type_text("zoom i");
+    assert_eq!(window.notes.started_commands, Vec::<String>::new());
+    window.tap_keys("Enter");
+    assert_eq!(window.notes.started_commands, ["zoom-in"]);
+}
+
+#[test]
+fn given_settings_from_the_search_when_space_pressed_then_back_button_has_the_focus() {
+    let mut window = Window::new(MEDIUM);
+    window.focus(editor());
+    window.tap_keys("Ctrl+/");
+    window.type_text("preferences");
+    window.tap_keys("Enter");
+    assert!(window.notes.areas.settings.is_some());
+    window.tap_keys("Space");
+    assert!(window.notes.areas.content.is_some());
+}
+
+#[test]
+fn given_command_search_when_arrow_keys_used_then_different_command() {
+    let mut window = Window::new(MEDIUM);
+    window.tap_keys("Ctrl+/");
+    window.type_text("sort");
+    let results = ["Sort by › Name", "Sort by › Date"];
+    assert!(
+        results
+            .iter()
+            .all(|label| window.text_rect(label).is_some())
+    );
+    window.tap_keys("Down");
+    window.tap_keys("Down");
+    window.tap_keys("Up");
+    // This text finds a command only if the arrow keys did not move the caret.
+    window.type_text(" by");
+    window.tap_keys("Down");
+    window.tap_keys("Enter");
+    assert_eq!(window.notes.started_commands, ["sort-date"]);
+}
+
+#[test]
+fn given_command_search_when_commands_change_then_same_current_command() {
+    let mut window = Window::new(MEDIUM);
+    window.tap_keys("Ctrl+/");
+    window.type_text("re");
+    window.tap_keys("Down");
+    window.check_text_look("Restore a version…", TextStyle::Body, Role::OnAccent);
+    window.notes.is_restore_disabled = true;
+    window.run_idle_frames();
+    window.tap_keys("Enter");
+    assert_eq!(window.notes.started_commands, Vec::<String>::new());
+    window.notes.is_restore_disabled = false;
+    window.notes.has_revert_before_restore = true;
+    window.run_idle_frames();
+    window.tap_keys("Enter");
+    assert_eq!(window.notes.started_commands, ["restore"]);
+}
+
+#[test]
+fn given_command_search_when_closed_without_command_then_focus_back_and_empty_again() {
+    let mut window = Window::new(MEDIUM);
+    window.focus(editor());
+    for closes_with_mouse in [false, true] {
+        window.tap_keys("Ctrl+/");
+        window.type_text("ren");
+        assert!(window.text_rect("Rename").is_some());
+        if closes_with_mouse {
+            window.click(pos2(100.0, 300.0));
+        } else {
+            window.tap_keys("Esc");
+        }
+        assert!(window.text_rect("Rename").is_none());
+        assert_eq!(window.focused(), Some(editor()));
+    }
+    window.tap_keys("Ctrl+/");
+    assert_eq!(window.text_shapes().filter(is_search_label).count(), 2);
+    assert_eq!(window.notes.started_commands, Vec::<String>::new());
+}
+
+#[test]
+fn given_search_title_when_used_then_panel_at_its_place() {
+    let mut window = Window::new(MEDIUM);
+    window.check_text_look(search::LABEL, TextStyle::Body, Role::TextMuted);
+    let label = window.text_rect(search::LABEL).unwrap();
+    let right = 600.0 - 12.0;
+    assert!((right - 1.0..=right).contains(&label.right()), "{label}");
+    let title_left = label.left() - 8.0 - 16.0 - 12.0;
+    let raised = window.color(Role::SurfaceRaised);
+    let hover_place = pos2(title_left + 2.0, 5.0);
+    assert_eq!(window.visible_fill_at(hover_place), raised);
+    window.move_cursor_to(label.center());
+    window.run_idle_frames();
+    assert_eq!(
+        window.visible_fill_at(hover_place),
+        window.color(Role::Fill)
+    );
+    window.check_text_look(search::LABEL, TextStyle::Body, Role::Text);
+
+    window.press_mouse(label.center());
+    window.run_idle_frames();
+    let panel_without_text = Rect::from_min_size(pos2(240.0, 0.0), vec2(360.0, 44.0));
+    assert_eq!(search_panel(&window), Some(panel_without_text));
+    window.release_mouse(label.center());
+    window.run_idle_frames();
+    window.type_text("re");
+    // The results are `Rename`, `Restore a version…`, and `Settings`, which has the other name
+    // `Preferences`.
+    let rows_height = 3.0 * 28.0;
+    let height = 8.0 + 28.0 + 4.0 + 4.0 + rows_height + 4.0;
+    let panel_with_rows = Rect::from_min_size(panel_without_text.min, vec2(360.0, height));
+    assert_eq!(search_panel(&window), Some(panel_with_rows));
+    let row = window.text_rect("Restore a version…").unwrap();
+    assert_eq!(row.min.y, 44.0 + 28.0 + 4.0);
+    window.click(row.center());
+    assert_eq!(window.notes.started_commands, ["restore"]);
+    assert_eq!(search_panel(&window), None);
+}
+
+#[test]
+fn given_each_scale_when_search_used_with_the_keyboard_then_sizes_of_the_design() {
+    for scale in Scale::ALL.iter().copied() {
+        let mut window = Window::at_scale(scale, MEDIUM);
+        let factor = scale.factor();
+        let global_scale = window.appearance.scale();
+        let pixels = |points: f32| global_scale.round(points);
+        window.focus(SearchTitle::id());
+        window.check_text_look(search::LABEL, TextStyle::Body, Role::TextMuted);
+        let label = window.text_rect(search::LABEL).unwrap();
+        let label_width = (label.width() * factor).ceil() / factor;
+        let label_left = 600.0 - 12.0 - label_width;
+        assert!((label.left() - label_left).abs() < 0.01, "{scale:?}");
+        let title = rect(label_left - 36.0, 0.0, 600.0, pixels(28.0));
+        let ring_width = window.appearance.length(Length::LineFocus);
+        assert!((ring_width - pixels(2.0)).abs() < 0.01, "{scale:?}");
+        check_near(scale, window.focus_ring_rect().unwrap(), title, 0.01);
+        let icon_place = pos2(title.left() + 12.0, 6.0);
+        let icon = Rect::from_min_size(icon_place, Vec2::splat(16.0));
+        let is_icon = |shape: &ClippedShape| {
+            let place = shape.shape.visual_bounding_rect();
+            place.is_positive() && icon.expand(0.5).contains_rect(place)
+        };
+        assert!(window.shapes.iter().any(is_icon), "{scale:?}");
+
+        window.tap_keys("Space");
+        check_near(
+            scale,
+            search_panel(&window).unwrap(),
+            rect(240.0, 0.0, 600.0, 44.0),
+            0.01,
+        );
+        window.type_text("re");
+        let height = 40.0 + 4.0 + 3.0 * pixels(28.0) + 4.0;
+        check_near(
+            scale,
+            search_panel(&window).unwrap(),
+            rect(240.0, 0.0, 600.0, height),
+            0.01,
+        );
+        window.check_text_look("Rename", TextStyle::Body, Role::OnAccent);
+        window.tap_keys("Esc");
+        assert_eq!(window.focused(), Some(SearchTitle::id()), "{scale:?}");
+    }
+}
+
+#[test]
+fn given_search_title_when_cursor_rests_then_name_and_shortcut() {
+    let mut window = Window::new(MEDIUM);
+    let label = window.text_rect(search::LABEL).unwrap();
+
+    window.rest_cursor_at(label.center());
+
+    assert!(window.text_rect("Search commands  Ctrl+/").is_some());
+}
+
+#[test]
+fn given_disabled_command_when_found_then_reason() {
+    let mut window = Window::new(MEDIUM);
+    window.notes.is_restore_disabled = true;
+    window.tap_keys("Ctrl+/");
+    window.type_text("restore");
+
+    assert!(window.text_rect(NO_OLDER_VERSION).is_some());
+}
+
+#[test]
+fn given_settings_from_the_search_when_key_follows_immediately_then_back_button_gets_it() {
+    let mut window = Window::new(MEDIUM);
+    let input = window.notes.search_id();
+    window.focus(input);
+    window.tap_keys("Ctrl+/");
+    window.type_text("preferences");
+    for key in ["Enter", "Space"] {
+        window.run_frame(vec![key_press(key)]);
+        window.run_frame(vec![key_release(key)]);
+    }
+    window.run_idle_frames();
+
+    assert!(window.notes.areas.settings.is_none() && window.notes.areas.content.is_some());
+    assert_eq!(window.focused(), Some(input));
+}
+
+#[test]
+fn given_settings_from_the_search_after_alt_when_esc_pressed_then_back_button_has_the_focus() {
+    let mut window = Window::new(MEDIUM);
+    window.focus(editor());
+    window.tap_alt();
+    window.click_text(search::LABEL);
+    window.type_text("preferences");
+    window.tap_keys("Enter");
+    window.tap_keys("Esc");
+    assert!(window.notes.areas.settings.is_some());
+    window.tap_keys("Space");
+    let is_back_button_activated = window.notes.areas.settings.is_none();
+    assert!(is_back_button_activated);
+    assert_eq!(window.focused(), Some(editor()));
+}
+
+#[test]
+fn given_command_search_when_window_gets_narrow_then_visible_control_has_the_focus_after_it() {
+    let mut window = Window::new(MEDIUM);
+    window.focus(places());
+    window.tap_keys("Ctrl+/");
+    window.size_pixels = NARROW;
+    window.run_idle_frames();
+    window.tap_keys("Esc");
+    assert_eq!(window.focused(), Some(editor()));
+}
+
+#[test]
+fn given_command_search_when_window_loses_the_focus_then_closed() {
+    let mut window = Window::new(MEDIUM);
+    window.focus(editor());
+    window.tap_keys("Ctrl+/");
+    window.type_text("ren");
+
+    window.has_focus = false;
+    window.run_frame(vec![Event::WindowFocused(false)]);
+    window.run_idle_frames();
+    assert_eq!(search_panel(&window), None);
+
+    window.has_focus = true;
+    window.run_frame(vec![Event::WindowFocused(true)]);
+    window.run_idle_frames();
+    assert_eq!(search_panel(&window), None);
+    assert_eq!(window.focused(), Some(editor()));
+}
+
+fn search_panel(window: &Window) -> Option<Rect> {
+    let menu_outline = window.color(Role::BorderStrong);
+    let menu_fill = window.color(Role::SurfaceRaised);
+    window.shapes.iter().find_map(|shape| match &shape.shape {
+        Shape::Rect(rect) if rect.stroke.color == menu_outline && rect.fill == menu_fill => {
+            Some(rect.rect)
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn given_unknown_name_when_searched_then_sentence() {
+    let mut window = Window::new(MEDIUM);
+    window.tap_keys("Ctrl+/");
+    window.type_text("print");
+
+    window.check_text_look(search::NO_COMMAND, TextStyle::Body, Role::TextMuted);
+    let message = window.text_rect(search::NO_COMMAND).unwrap();
+    assert_eq!(message.min, pos2(240.0 + 12.0, 44.0));
+    assert_eq!(
+        search_panel(&window).unwrap().height(),
+        44.0 + 2.0 * 20.0 + 8.0
+    );
+    window.tap_keys("Enter");
+    assert_eq!(window.notes.started_commands, Vec::<String>::new());
+    assert!(search_panel(&window).is_some());
+}
+
+#[test]
+fn given_search_in_a_popup_when_used_then_command_and_no_lost_key() {
+    let mut window = Window::new(MEDIUM);
+    let compositor = TestCompositor::install(&window.ctx);
+    compositor.use_for_overlays(&window.ctx);
+    window.has_popup_surfaces = true;
+    window.run_idle_frames();
+    window.focus(editor());
+    window.tap_keys("Ctrl+/");
+    let send_to_both = |window: &mut Window, popup_events: &[Event], events: Vec<Event>| {
+        for popup in &mut *compositor.popups() {
+            popup.events_in_pixels.extend(popup_events.iter().cloned());
+        }
+        compositor.begin_frame();
+        window.run_frame(events);
+        compositor.close_popups_not_shown();
+    };
+    let send = |window: &mut Window, events: Vec<Event>| send_to_both(window, &events, Vec::new());
+    let surface_pixels = |compositor: &TestCompositor| compositor.popups()[0].screen_rect_pixels;
+    let height = |compositor: &TestCompositor| surface_pixels(compositor).height();
+    assert_eq!(height(&compositor), 44.0);
+    assert_eq!(surface_pixels(&compositor).right_top(), pos2(600.0, 0.0));
+
+    let press = |letter: &str| {
+        let text = Event::Text(letter.to_lowercase());
+        vec![key_press(letter), text]
+    };
+    // A fast user types the first letter before the popup has the keyboard.
+    send_to_both(&mut window, &[], press("Z"));
+    send(&mut window, vec![key_release("Z")]);
+    send(&mut window, press("O"));
+    send(&mut window, vec![key_release("O")]);
+    assert_eq!(height(&compositor), 40.0 + 4.0 + 28.0 + 4.0);
+    send(&mut window, vec![key_press("Enter")]);
+    send(&mut window, vec![key_release("Enter")]);
+    assert_eq!(window.notes.started_commands, ["zoom-in"]);
+
+    window.run_frame(vec![key_press("Space")]);
+    window.run_frame(vec![key_release("Space")]);
+    assert_eq!(window.notes.editor_activation_count, 1);
+}
+
+#[test]
+fn given_menu_row_after_alt_when_search_used_then_same_as_with_the_row() {
+    let appearance = appearance_with_menu_row(MenuRowMode::AfterAlt);
+    let mut window = Window::with_appearance(appearance, MEDIUM, Notes::default());
+    assert_eq!(window.area_below_menu_row().top(), 0.0);
+    assert!(window.text_rect(search::LABEL).is_none());
+    window.focus(editor());
+
+    window.tap_keys("Ctrl+/");
+    assert_eq!(search_panel(&window).unwrap().right_top(), pos2(600.0, 0.0));
+    window.tap_keys("Esc");
+    window.tap_keys("Ctrl+,");
+    window.click_text("Back");
+    assert_eq!(window.focused(), Some(editor()));
+}
+
+#[test]
+fn given_search_from_a_row_after_alt_when_esc_pressed_then_each_one_closes_one_level() {
+    let appearance = appearance_with_menu_row(MenuRowMode::AfterAlt);
+    let mut window = Window::with_appearance(appearance, MEDIUM, Notes::default());
+    window.focus(editor());
+    window.tap_alt();
+    assert_eq!(window.area_below_menu_row().top(), 28.0);
+    window.click_text(search::LABEL);
+    assert!(search_panel(&window).is_some());
+    window.tap_keys("Esc");
+    assert_eq!(search_panel(&window), None);
+    assert_eq!(window.area_below_menu_row().top(), 28.0);
+    window.tap_keys("Esc");
+    assert_eq!(window.focused(), Some(editor()));
+    assert_eq!(window.area_below_menu_row().top(), 0.0);
+}
+
+#[test]
+fn given_row_after_alt_when_tab_pressed_then_first_control_below_the_row_has_the_focus() {
+    let appearance = appearance_with_menu_row(MenuRowMode::AfterAlt);
+    let mut window = Window::with_appearance(appearance, MEDIUM, Notes::default());
+    window.focus(editor());
+    window.tap_alt();
+    window.tap_keys("Tab");
+    assert_eq!(window.area_below_menu_row().top(), 0.0);
+    assert_eq!(window.focused(), Some(window.notes.new_button_id()));
+}
+
+#[test]
 fn given_small_window_when_shown_then_cut_off_and_usable() {
     for size in [
         vec2(240.0, 300.0),
@@ -1934,12 +2403,16 @@ fn given_small_window_when_shown_then_cut_off_and_usable() {
             assert_eq!(toolbar_past_the_edge.top(), 32.0);
             assert_eq!(toolbar_past_the_edge.height(), 28.0);
             window.focus(editor());
-            window.keys("Ctrl+,");
-            assert!(window.notes.settings.is_some());
-            // The user sees the button `Back` in a window of this height.
-            if size.y > 40.0 * scale.factor() {
-                window.keys("Space");
-                assert!(window.notes.content.is_some());
+            window.tap_keys("Ctrl+/");
+            window.type_text("rename");
+            window.tap_keys("Enter");
+            assert_eq!(window.notes.started_commands, ["rename"]);
+            window.tap_keys("Ctrl+,");
+            assert!(window.notes.areas.settings.is_some());
+            let is_back_button_visible = size.y > 40.0 * scale.factor();
+            if is_back_button_visible {
+                window.tap_keys("Space");
+                assert!(window.notes.areas.content.is_some());
             }
         }
     }

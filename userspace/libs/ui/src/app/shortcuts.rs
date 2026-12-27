@@ -6,13 +6,12 @@ use crate::overlay::OverlayHost;
 /// Takes the presses of `shortcut` from the input, and tells if one of them is not a repeat
 /// of the key.
 ///
-/// The result is always `false` while a menu or a dialog has the keyboard. Use this
-/// function for the shortcuts of the commands that the application adds to its menus,
-/// because the menus only show a shortcut. The function does not know if a command is
-/// disabled, so do not call it for a disabled command. To show the document after the
-/// command, call [`go_back_to_document`](super::go_back_to_document).
-///
-/// The frame itself reads the shortcuts of `Settings` and of `Quit`.
+/// The result is `false` while a menu or a dialog has the keyboard. It is always `false` for a
+/// shortcut with `Super`, because the compositor uses these shortcuts. The frame reads only the
+/// shortcuts of its own commands. Call this function for each other command that the user can
+/// start now, because the menus only show a shortcut. To show the document after the command,
+/// also call [`go_back_to_document`](super::go_back_to_document).
+#[must_use]
 pub fn take_shortcut(ui: &Ui, shortcut: Shortcut) -> bool {
     // egui does not report `Super`, so a press of the key alone looks like the shortcut.
     let is_system_shortcut = shortcut.modifiers.contains(Modifier::Super);

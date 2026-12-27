@@ -3,7 +3,8 @@ use std::borrow::Cow;
 use egui_muffin::WindowCommand;
 use muffin_settings::{Action, ShortcutTable};
 
-use crate::controls::menu::{Command, Entry, Menu, SubmenuEntry};
+use crate::controls::menu::list::Item;
+use crate::controls::menu::{Command, CommandId, Entry, Menu, SubmenuEntry};
 use crate::format;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,19 +217,7 @@ pub(super) struct ListedCommand<'a> {
     pub disabled_reason: Option<&'a str>,
 }
 
-impl<'a> ListedCommand<'a> {
-    fn new(
-        command: &'a Command,
-        label: Cow<'a, str>,
-        disabled_reason_of_container: Option<&'a str>,
-    ) -> Self {
-        Self {
-            command,
-            label,
-            disabled_reason: disabled_reason_of_container.or(command.disabled_reason.as_deref()),
-        }
-    }
-
+impl ListedCommand<'_> {
     pub const fn id(&self) -> &CommandId {
         &self.command.id
     }

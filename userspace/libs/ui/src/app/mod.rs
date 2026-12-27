@@ -30,6 +30,7 @@ mod content;
 mod focus;
 mod menus;
 mod page;
+mod search;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,7 @@ pub use menus::{ACTIONS_WITH_FRAME_COMMAND, Menus};
 use menus::{FrameCommand, FrameCommandStates, SIDEBAR_LABEL, SidebarCommandState};
 use muffin_settings::Action;
 use muffin_theme::{Length, Role, TextStyle};
+use search::{CommandSearch, SearchOutcome, SearchTitle};
 pub use shortcuts::take_shortcut;
 pub use toolbar::{Toolbar, ToolbarButton};
 pub use window::{WindowRequests, WindowTitle, take_window_requests};
@@ -57,7 +59,7 @@ use crate::controls::menu::{CommandId, Menu, MenuRow};
 use crate::icons::Icon;
 use crate::overlay::OverlayHost;
 use crate::style::Appearance;
-use crate::{menu_structure, style, text};
+use crate::{format, menu_structure, style, text};
 
 const SIDEBAR_LABEL: &str = "Sidebar";
 
@@ -98,8 +100,8 @@ enum SettingsPage<S> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameOutput {
-    /// The command of the application that the user started in this frame. The frame
-    /// does its own commands itself.
+    /// The command of the application that the user started in this frame, from a
+    /// menu or from the command search. The frame does its own commands itself.
     pub command: Option<CommandId>,
     /// The place for a dialog. The program shows the dialog after [`AppFrame::show`].
     pub area_below_menu_row: Rect,
@@ -107,8 +109,8 @@ pub struct FrameOutput {
 
 /// Goes back from the settings or from the page about the application to the document,
 /// as the button `Back` does. The frame goes back itself after a command of the
-/// application from a menu. Use this function for a command that the user started with
-/// its shortcut.
+/// application from a menu or from the command search. Use this function for a command
+/// that the user started with its shortcut.
 pub fn go_back_to_document(ctx: &Context) {
     ctx.data_mut(|data| data.insert_temp(Id::NULL, GoBackRequest));
     ctx.request_repaint();
@@ -271,40 +273,168 @@ impl<S> AppFrame<S> {
     }
 }
 
-/// Shows the menu row, and reads the shortcuts of the frame.
-/// Returns the command that the user starts. It can be a command of the frame.
-fn show_menu_row(
+impl<S> SettingsPage<S> {
+    fn disabled_reason(&self) -> Option<&str> {
+        match self {
+            Self::Present { .. } => None,
+            Self::Absent { reason } => Some(reason),
+        }
+    }
+
+    fn show(&self, ui: &mut Ui, app: &mut S) {
+        if let Self::Present { show } = self {
+            show(app, ui);
+        }
+    }
+}
+
+impl<S> DocumentView<S> {
+    fn shown_sidebar(
+        &self,
+        visibility: SidebarVisibility,
+        ctx: &Context,
+    ) -> Option<fn(&mut S, &mut Ui) -> SidebarOutcome> {
+        self.sidebar.filter(|_| visibility.is_shown(ctx))
+    }
+
+    fn show(&self, ui: &mut Ui, app: &mut S, sidebar: &mut SidebarVisibility, area: Rect) -> Rect {
+        let ctx = &ui.ctx().clone();
+        let appearance = style::appearance(ctx);
+        let is_window_narrow = WidthClass::of(ctx) == WidthClass::Narrow;
+        // The button of the toolbar can change the visibility for the next frame.
+        let shown_sidebar = self.shown_sidebar(*sidebar, ctx);
+        let mut free = FreeSpace::new(area, &appearance);
+
+        if let Some(show) = self.toolbar {
+            let area = free.take_row_at_top(Length::SizeRowLarge);
+            let sidebar_of_document = self.sidebar.is_some().then_some(&mut *sidebar);
+            show_toolbar(ui, app, area, sidebar_of_document, show);
+        }
+        if let Some(show) = self.tab_strip {
+            let area = free.take_row_at_top(Length::SizeRow);
+            show_tab_strip(ui, app, area, show);
+        }
+        let status_line = self
+            .status_line
+            .as_ref()
+            .map(|status_line| (status_line, free.take_row_at_bottom(Length::SizeStatusLine)));
+        let has_content = !(is_window_narrow && shown_sidebar.is_some());
+        if let Some(show) = shown_sidebar {
+            let area = if has_content {
+                free.take_sidebar()
+            } else {
+                free.rect()
+            };
+            let outcome = show_sidebar(ui, app, area, has_content, show);
+            if outcome == SidebarOutcome::ItemOpened && !has_content {
+                sidebar.hide_in_place_of_content();
+                // This frame still has the sidebar in the place of the content. The program
+                // can open an item in a frame without an event, and then egui does not draw
+                // the next frame itself.
+                ctx.request_repaint();
+            }
+        }
+        let main_area = free.rect();
+        if has_content {
+            paint_and_probe_area(ui, "content", main_area, Role::Surface, None);
+            let kind = UiKind::CentralPanel;
+            let column = Layout::top_down(Align::Min);
+            let mut content_ui = area_ui(ui, "content", kind, main_area, main_area, column);
+            self.content.show(&mut content_ui, app);
+        }
+        if let Some((status_line, area)) = status_line {
+            status_line.show(ui, area);
+        }
+        main_area
+    }
+}
+
+fn show_toolbar<S>(
+    ui: &mut Ui,
+    app: &mut S,
+    area: Rect,
+    sidebar: Option<&mut SidebarVisibility>,
+    show: fn(&mut S, Toolbar<'_>),
+) {
+    let ctx = &ui.ctx().clone();
+    show_top_bar(ui, "toolbar", area, |ui| {
+        let mut toolbar = Toolbar::new(ui);
+        let is_window_narrow = WidthClass::of(ctx) == WidthClass::Narrow;
+        if let Some(sidebar) = sidebar.filter(|_| is_window_narrow) {
+            let button = ToolbarButton::new(Icon::Folder, SIDEBAR_LABEL);
+            if toolbar.button(button).is_activated {
+                sidebar.toggle(ctx);
+            }
+        }
+        show(app, toolbar);
+    });
+}
+
+fn show_tab_strip<S>(ui: &mut Ui, app: &mut S, area: Rect, show: fn(&mut S, &mut Ui)) {
+    let line = Some(LineEdge::Bottom);
+    paint_and_probe_area(ui, "tab-strip", area, Role::SurfaceRaised, line);
+    // The contents also cover the line, because a tab strip has its own line at that place.
+    let column = Layout::top_down(Align::Min);
+    let mut strip_ui = area_ui(ui, "tab-strip", UiKind::TopPanel, area, area, column);
+    show(app, &mut strip_ui);
+}
+
+fn show_sidebar<S>(
+    ui: &mut Ui,
+    app: &mut S,
+    area: Rect,
+    is_beside_content: bool,
+    show: fn(&mut S, &mut Ui) -> SidebarOutcome,
+) -> SidebarOutcome {
+    let appearance = style::appearance(ui.ctx());
+    let line = is_beside_content.then_some(LineEdge::Right);
+    paint_and_probe_area(ui, "sidebar", area, Role::SurfaceRaised, line);
+    let mut contents = area;
+    contents.min.y += appearance.length(Length::Space4);
+    if is_beside_content {
+        contents.max.x -= appearance.length(Length::LineWidth);
+    }
+    let column = Layout::top_down(Align::Min);
+    let mut sidebar_ui = area_ui(ui, "sidebar", UiKind::LeftPanel, area, contents, column);
+    show(app, &mut sidebar_ui)
+}
+
+fn show_menu_row_and_command_search(
     ui: &mut Ui,
     menus: &[Menu],
-) -> (MenuRowOutput, Option<CommandId>) {
+    search: &mut Option<CommandSearch>,
+) -> (Rect, Option<CommandId>) {
+    let ctx = &ui.ctx().clone();
+    let appearance = style::appearance(ctx);
     let shortcuts = &appearance.settings.shortcuts;
     let search_title = SearchTitle::new(ctx);
     let row = MenuRow::new(menus)
-        .min_width_after_titles(search_title.width)
+        .min_width_after_titles(search_title.width(&appearance))
         .show(ui);
-    let mut command = row.selected_command.clone();
+    let is_row_visible = row.is_visible();
+    let mut command = row.selected_command;
 
     let search_shortcut = shortcuts.get(Action::SearchCommands);
-    let is_title_pressed = row.is_visible()
-        && search_title.show(
-            ui,
-            row.rect_after_titles,
-            &format::shortcut(search_shortcut),
-        );
-    if is_title_pressed || take_shortcut(ui, search_shortcut) {
-        state.search = Some(CommandSearch::default());
+    let is_title_activated = is_row_visible
+        && search_title
+            .show(ui, row.rect_after_titles, search_shortcut)
+            .is_activated;
+    if is_title_activated || take_shortcut(ui, search_shortcut) {
+        *search = Some(CommandSearch::default());
     }
-    if let Some(search) = &mut state.search {
-        let commands = menus::commands(menus);
-        match search.show(ui, row.rect.right_top(), &commands) {
+    if let Some(open_search) = search {
+        let commands = menus::listed_commands(menus);
+        match open_search.show(ui, row.rect.right_top(), &commands) {
             SearchOutcome::StaysOpen => {}
-            SearchOutcome::Closed => state.search = None,
+            SearchOutcome::ClosedWithoutCommand => *search = None,
             SearchOutcome::Selected(selected) => {
-                state.search = None;
+                *search = None;
                 command = Some(selected);
             }
         }
     }
+    (row.rect, command)
+}
 
 fn take_frame_shortcut(ui: &Ui) -> Option<CommandId> {
     let appearance = style::appearance(ui.ctx());
@@ -418,6 +548,7 @@ struct FrameState {
     /// The control that has the focus when no menu and no dialog is open.
     last_focus: Option<Id>,
     /// The last control that was gone, so that the frame searched for a different one.
+    /// The frame does not keep the title of the command search here.
     hidden_focus: Option<Id>,
     /// The first control that was gone since a page took the place of the document.
     document_focus: Option<Id>,
@@ -482,6 +613,9 @@ impl FrameState {
     /// 3. The first control of `new_area`.
     /// 4. The first control of `space`, which is the window without the menu row.
     ///
+    /// If the control that is gone is the title of the command search, only the fourth one
+    /// applies.
+    ///
     /// The comment in the body gives the cases of a control that the program removes or
     /// adds itself, in which the function does not act.
     ///
@@ -503,7 +637,8 @@ impl FrameState {
             |control: Id| ctx.viewport(|viewport| viewport.this_pass.widgets.get(control).copied());
         let focused = ctx
             .memory(|memory| memory.focused())
-            // A dialog can have the focus.
+            // A dialog can have the focus. The command search still has it in the frame in
+            // which it closes.
             .filter(|control| {
                 widget_of(*control).is_none_or(|widget| widget.layer_id == ui.layer_id())
             })
@@ -534,11 +669,18 @@ impl FrameState {
                     self.document_focus.get_or_insert(control);
                     None
                 };
-                [self.hidden_focus.replace(control), document_focus]
-                    .into_iter()
-                    .flatten()
-                    .find(|control| widget_of(*control).is_some())
-                    .or_else(|| first_control(ui, new_area))
+                if control == SearchTitle::id() {
+                    // `Tab` moved the focus from the menu titles to the title of the command
+                    // search, and the row disappeared. The first control below the row is
+                    // the next one.
+                    None
+                } else {
+                    [self.hidden_focus.replace(control), document_focus]
+                        .into_iter()
+                        .flatten()
+                        .find(|control| widget_of(*control).is_some())
+                        .or_else(|| first_control(ui, new_area))
+                }
             }
             None if !self.needs_page_focus => return,
             None => first_control(ui, new_area),
