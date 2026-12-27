@@ -50,7 +50,7 @@ Each state has a second sign that a user sees without color.
 | Thing | Minimum |
 |---|---|
 | This minimum applies to text on its background. | 4.5:1 |
-| This minimum applies to a line that shows a state or the edge of a control. | 3:1 |
+| This minimum applies to a line that shows a state or the edge of a control. | The contrast is 3:1. For the outline of a control, it is against the background outside the control. |
 | This minimum applies to the second sign of a state. | The contrast is 3:1 against the surface next to the sign. |
 
 The page [contrast](../theme/contrast.md) gives the ratio of each pair. A [custom theme](../theme/custom-themes.md) must pass the same minimums.

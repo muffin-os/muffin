@@ -55,13 +55,15 @@ A disabled control also has a dashed line in `border-strong`. Thus color is not 
 ## Lines, marks, and icons that carry a meaning
 
 Some lines show a state or the edge of a control. These lines must have a ratio of 3:1 or more against the fill adjacent to them.
-The same minimum applies to a mark on an accent fill and to a status icon.
+For the outline of a control, this is the background outside the control. It is not the fill inside the control.
+The same minimum applies to a mark on an accent fill and to a status icon. For these, the ratio is against the fill below them.
 
 | Role of the line or mark | Background role | Light theme | Dark theme | Minimum |
 |---|---|---|---|---|
 | `border-strong` | `surface` | 5.00:1 | 6.48:1 | 3:1 |
 | `border-strong` | `surface-raised` | 4.64:1 | 5.11:1 | 3:1 |
 | `border-strong` | `surface-sunken` | 5.37:1 | 7.29:1 | 3:1 |
+| `border-strong` | `fill-pressed` | 2.17:1 | 2.17:1 | none |
 | `accent-border` | `surface` | 4.50:1 | 10.29:1 | 3:1 |
 | `accent-border` | `surface-raised` | 4.18:1 | 8.11:1 | 3:1 |
 | `accent-border` | `desktop` | 3.64:1 | 11.57:1 | 3:1 |
@@ -74,6 +76,8 @@ The same minimum applies to a mark on an accent fill and to a status icon.
 | `warning-border` | `surface-raised` | 4.01:1 | 8.28:1 | 3:1 |
 | `success-border` | `surface-raised` | 3.80:1 | 8.50:1 | 3:1 |
 | `info-border` | `surface-raised` | 3.97:1 | 8.33:1 | 3:1 |
+
+The pair `border-strong` on `fill-pressed` occurs while a button is pressed. The outline is then against the fill inside the control, so the pair has no minimum.
 
 The role `border` is a soft line between two areas. It has no meaning, and it has no minimum.
 
