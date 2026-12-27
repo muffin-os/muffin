@@ -304,10 +304,9 @@ impl Controller {
         self.update_pointer()
     }
 
-    /// Takes the position of the pointer after a change that is not a movement
-    /// of the pointer, for example a new layout of the windows. The cursor and
-    /// the drop outline obey the position. No window gets the focus, and a gap
-    /// in a drag does not move.
+    /// Takes the position of a pointer that did not move after something below
+    /// it changed, for example the layout. No window gets the focus, and a gap in
+    /// a drag does not move.
     pub fn rest_pointer(&mut self, point: Point) -> Vec<Effect> {
         self.pointer = Some(point);
         self.update_pointer()

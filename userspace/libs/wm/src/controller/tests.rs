@@ -808,6 +808,22 @@ fn drag_of_a_gap_does_not_move_the_focus() {
 }
 
 #[test]
+fn pointer_that_does_not_move_changes_the_cursor_and_not_the_focus() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    compositor.set_settings(FOCUS_BY_POINTER);
+
+    let border_of_a = Point { x: 637, y: 100 };
+    assert_eq!(compositor.controller.rest_pointer(border_of_a), []);
+    assert_eq!(
+        compositor.controller.cursor_override(),
+        Some(CursorShape::ResizeHorizontal)
+    );
+    let content_of_a = Point { x: 100, y: 100 };
+    assert_eq!(compositor.controller.rest_pointer(content_of_a), []);
+    assert_eq!(compositor.controller.cursor_override(), None);
+}
+
+#[test]
 fn size_change_mode_continues_with_new_settings() {
     let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
     compositor.focus(A);
