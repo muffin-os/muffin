@@ -193,21 +193,17 @@ pub struct RunCommandRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunCommandResponse {}
 
-/// The user starts a program, and the client expects its first window. The client sends the
-/// request before it starts the program. A client that hides its surface for this sends the
-/// request before it hides the surface.
+/// The user starts a program. The next window that the user opens also gets the keys that the user
+/// types before it opens. The surface with the keyboard gets these keys in these cases:
 ///
-/// The user can type immediately. Thus the compositor keeps the keys, and the next window that
-/// the user opens gets them. The keys go to the surface that has the keyboard in these cases:
+/// - No such window opens in a short time.
+/// - The user presses `Super` or a mouse button.
+/// - A client sends [`FocusWindowRequest`] or [`GoToWorkspaceRequest`].
+/// - A layer surface takes the keyboard or gets an [`ActivateEvent`](crate::layer::ActivateEvent).
+///   A hidden surface can then get the keys after its `Show`, as the event tells.
 ///
-/// - No such window opens for 2 seconds. For example, the program ends before that.
-/// - The user presses `Super` or a mouse button. Such a press has no delay, and the earlier
-///   keys go before it.
-/// - A client sends [`FocusWindowRequest`], [`GoToWorkspaceRequest`], or an
-///   [`ActivateRoleRequest`](crate::layer::ActivateRoleRequest) with an effect. After an
-///   activation, the keys can wait for the activated surface.
-/// - A layer surface appears and takes the keyboard. For example, the user called the launcher
-///   again before this request arrived.
+/// The client sends the request before it starts the program and before it hides its own surface.
+/// Otherwise the first keys go to the window that has the focus.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpectWindowRequest {}
 
@@ -243,6 +239,7 @@ pub enum ShellRequest {
     CloseWindow(CloseWindowRequest),
     RunCommand(RunCommandRequest),
     SetStatus(SetStatusRequest),
+    ExpectWindow(ExpectWindowRequest),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,6 +250,7 @@ pub enum ShellResponse {
     CloseWindow(CloseWindowResponse),
     RunCommand(RunCommandResponse),
     SetStatus(SetStatusResponse),
+    ExpectWindow(ExpectWindowResponse),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,7 +365,13 @@ impl ShellClient {
         self.call(request).map(|SetStatusResponse {}| ())
     }
 
-    fn call(&mut self, request: ShellRequest) -> io::Result<ShellResponse> {
+    /// See [`ExpectWindowRequest`].
+    pub fn expect_window(&mut self) -> io::Result<()> {
+        self.call(ExpectWindowRequest {})
+            .map(|ExpectWindowResponse {}| ())
+    }
+
+    fn call<C: ShellCall>(&mut self, request: C) -> io::Result<C::Response> {
         let response = call(&mut self.connection, request);
         // A program that only sends requests never empties the queue of the connection. Without
         // this, each `ConfigChanged` would stay in memory.

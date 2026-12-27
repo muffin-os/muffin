@@ -9,6 +9,7 @@ use compositor_protocol::layer::{
 };
 use compositor_protocol::{Event, Response};
 use compositor_scene::{Screen, stack};
+use compositor_seat::Awaited;
 
 use super::opened_surface::OpenedSurface;
 use super::surface::{ClientSurface, Visibility};
@@ -144,7 +145,7 @@ impl Clients {
         }
     }
 
-    fn finish_hide(&mut self, id: ClientId, screen: &mut Screen) {
+    fn finish_layer_hide(&mut self, id: ClientId, screen: &mut Screen) {
         if let Some(options) = self.layers.options(id) {
             println!("compositor: layer {} hidden", options.role.name());
         }
@@ -189,7 +190,8 @@ impl Clients {
         }
         self.waiting_keys.end_wait_for(Awaited::NewWindow);
         self.push_event(id, Event::Layer(LayerEvent::Activate(activation)));
-        if self.layers.options(id).keyboard_mode == KeyboardMode::OnActivation {
+        let options = self.layers.options(id);
+        if options.is_some_and(|options| options.keyboard_mode == KeyboardMode::OnActivation) {
             self.update_seat(screen, |seat, surfaces| seat.activate(id, surfaces));
             // A hidden surface does this at its `Show`, because its client can decide not to
             // show it.
@@ -201,9 +203,6 @@ impl Clients {
         if self.takes_keyboard_at_next_show(id, screen) {
             self.waiting_keys
                 .start(Awaited::HiddenLayer(id), Instant::now());
-        }
-        if self.takes_keyboard_at_next_show(id, screen) {
-            self.waiting_keys.start(Awaited::Layer(id), Instant::now());
         }
     }
 

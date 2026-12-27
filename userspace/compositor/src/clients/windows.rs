@@ -7,6 +7,7 @@ use compositor_protocol::window::{
 };
 use compositor_protocol::{Event, Response};
 use compositor_scene::Screen;
+use compositor_seat::Awaited;
 use compositor_wm::screen_rect;
 use muffin_wm::controller::Effect;
 use muffin_wm::layout::{Tile, WindowId};

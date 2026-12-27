@@ -140,7 +140,6 @@ ui_test(
         "bin/shell-launcher": ":overlay",
         "bin/shell-notification": ":notification",
         "bin/shell-sheet": ":overlay",
-        "bin/shell-two": ":window",
     },
     services = [
         "shell-bar",

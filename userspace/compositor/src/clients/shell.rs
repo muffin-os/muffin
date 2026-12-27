@@ -1,15 +1,17 @@
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use compositor_protocol::layer::LayerRole;
 use compositor_protocol::shell::{
-    CloseWindowRequest, CloseWindowResponse, FocusWindowRequest, FocusWindowResponse,
-    GoToWorkspaceRequest, GoToWorkspaceResponse, RunActionRequest, RunActionResponse,
-    SetStatusRequest, SetStatusResponse, ShellEvent, ShellRequest, ShellResponse, Snapshot,
-    SubscribeRequest, SubscribeResponse, WindowId,
+    CloseWindowRequest, CloseWindowResponse, ExpectWindowRequest, ExpectWindowResponse,
+    FocusWindowRequest, FocusWindowResponse, GoToWorkspaceRequest, GoToWorkspaceResponse,
+    RunCommandRequest, RunCommandResponse, SetStatusRequest, SetStatusResponse, ShellEvent,
+    ShellRequest, ShellResponse, Snapshot, SubscribeRequest, SubscribeResponse, WindowId,
 };
 use compositor_protocol::window::{CommandRequestedEvent, WindowEvent};
 use compositor_protocol::{Event, Response};
 use compositor_scene::Screen;
+use compositor_seat::Awaited;
 use compositor_wm::WindowManager;
 
 use super::{Client, ClientId, Clients, window_of};
@@ -63,6 +65,10 @@ impl Clients {
                     self.send_to_subscribers(&event);
                 }
             }
+            ShellRequest::ExpectWindow(ExpectWindowRequest {}) => {
+                self.respond_shell(id, ShellResponse::ExpectWindow(ExpectWindowResponse {}));
+                self.waiting_keys.start(Awaited::NewWindow, Instant::now());
+            }
         }
     }
 
@@ -76,7 +82,6 @@ impl Clients {
         }
     }
 
-    /// This function sends the snapshot to the subscribers when it changed.
     pub(super) fn publish_snapshot(&mut self) {
         let event = self
             .shell

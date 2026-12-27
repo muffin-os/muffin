@@ -1,7 +1,7 @@
 use shell_common::{BAR, LAUNCHER, NOTIFICATION, ONE, SHEET, TWO, launcher_action};
 use shell_steps::{
-    BAR, NOTIFICATION, ONE, SCREEN, after, check_absent, focus_line, key, only_window, place_line,
-    shortcut, wait_for_all, wait_for_clients,
+    BAR, NOTIFICATION, ONE, SCREEN, TWO, after, check_absent, focus_line, key, only_window,
+    place_line, shortcut, wait_for_all, wait_for_clients,
 };
 use test_support::host_env;
 use test_support::ui::{DEFAULT_SCREEN, MouseButton, UiRun, UiSession};
@@ -11,10 +11,10 @@ use wm_steps::{
     shortcut_and_wait, surface_line, text_line,
 };
 
-const LAUNCHER: &str = "shell-launcher";
-const SHEET: &str = "shell-sheet";
-/// The compositor prints this when a client did not show its surface in time.
-const TOO_LATE: &str = "does not appear for the keys";
+const NO_SURFACE_IN_TIME: &str = "does not appear for the keys";
+const NO_WINDOW_IN_TIME: &str = "compositor: no new window opens for the keys";
+const NOTIFICATION_SHOWN: &str = "compositor: layer notification shown";
+const LAUNCHER_HIDDEN: &str = "compositor: layer launcher hidden";
 
 fn call_and_type_immediately(
     ui: &mut UiSession,
@@ -272,6 +272,89 @@ fn the_shortcut_of_the_bar_ends_the_full_screen(ui: &mut UiSession) -> Result<()
         ],
     )?;
     move_focus_with_esc(ui, BAR, ONE)
+}
+
+/// Opens the launcher and presses `qcode` there. The launcher then expects a new window and
+/// hides.
+fn expect_a_window(ui: &mut UiSession, qcode: &str) -> Result<usize, String> {
+    shortcut(ui, &["spc"], &[focus_line(LAUNCHER, true)])?;
+    key(ui, qcode, &["compositor: layer launcher hidden".to_owned()])
+}
+
+/// The launcher starts a program. The new window gets the text that the user types before it
+/// opens. `ONE` had the focus before the launcher, and it gets no text.
+fn type_before_a_new_window_opens(ui: &mut UiSession) -> Result<(), String> {
+    let line_count = expect_a_window(ui, "f5")?;
+    ui.type_text("gh")?;
+    ui.wait_for_lines(
+        line_index,
+        &[
+            focus_line(TWO, true),
+            text_line(TWO, "gh"),
+            any_surface_line(ONE),
+        ],
+    )?;
+    check_no_lines(ui, line_index, &[&any_text_line(ONE), NO_WINDOW_IN_TIME])
+}
+
+/// The launcher expects a window, but it starts no program, so no window opens. The window with
+/// the focus gets the text after some time. A shortcut and a press of the mouse do not wait,
+/// and the window gets the text before them. A command of a client also ends the wait.
+fn type_when_no_window_opens(ui: &mut UiSession) -> Result<(), String> {
+    let line_count = expect_a_window(ui, "f6")?;
+    ui.type_text("i")?;
+    ui.wait_for_lines(line_index, &[NO_WINDOW_IN_TIME, &text_line(TWO, "ghi")])
+}
+
+    let line_count = expect_a_window(ui, "f6")?;
+    ui.type_text("j")?;
+    let launcher = [text_line(TWO, "ghij"), focus_line(LAUNCHER, true)];
+    shortcut(ui, &["spc"], &launcher)?;
+    key(ui, "esc", &[focus_line(TWO, true)])?;
+    check_absent(ui, line_count, NO_WINDOW)?;
+
+fn a_request_of_a_client_ends_the_wait_for_a_window(ui: &mut UiSession) -> Result<(), String> {
+    for (qcode, text, receiver_line) in [
+        (overlay_key::FOCUS_WINDOW, "k", text_line(TWO, "ghijk")),
+        (
+            overlay_key::GO_TO_ACTIVE_WORKSPACE,
+            "l",
+            text_line(TWO, "ghijkl"),
+        ),
+        (overlay_key::CALL_BAR, "m", any_text_line(BAR)),
+    ] {
+        let line_count = expect_a_window(ui, qcode)?;
+        ui.type_text(text)?;
+        ui.wait_for_lines(line_index, &[receiver_line])
+            .and_then(|()| ui.check_no_line(line_index, NO_WINDOW_IN_TIME))
+            .map_err(|e| format!("{qcode}: {e}"))?;
+    }
+    key(ui, "esc", &[focus_line(BAR, false), focus_line(TWO, true)])?;
+
+    let first = ui.widget(ONE)?;
+    ui.move_to(first.center())?;
+    let line_count = expect_a_window(ui, "f6")?;
+    ui.type_text("n")?;
+    ui.act_and_wait(
+        |ui| ui.click(MouseButton::Left),
+        &[text_line(TWO, "ghijkln"), focus_line(ONE, true)],
+    )?;
+    ui.check_no_line(line_index, NO_WINDOW_IN_TIME)
+}
+
+/// The launcher appears again while the keys wait for a new window. It gets the text and does
+/// not wait. With `F11`, the keys waited for the launcher before.
+fn type_when_the_launcher_appears_again(ui: &mut UiSession) -> Result<(), String> {
+    for qcode in ["f10", "f11"] {
+        let line_count = expect_a_window(ui, qcode)?;
+        ui.type_text("y")?;
+        wait_for_all(ui, line_count, &[text_line(LAUNCHER, "")])?;
+        for line in [NO_WINDOW, &text_line(ONE, ""), &text_line(TWO, "")] {
+            check_absent(ui, line_count, line).map_err(|e| format!("{qcode}: {e}"))?;
+        }
+        key(ui, "esc", &[focus_line(LAUNCHER, false)])?;
+    }
+    Ok(())
 }
 
 #[test]

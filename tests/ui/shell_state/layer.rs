@@ -8,20 +8,31 @@
 //! - The launcher needs [`LAUNCHER_DELAY`] after its activation to appear. With the action
 //!   `ignore`, it does nothing. With the action `refuse`, it gives the keyboard back.
 //! - The shortcut sheet appears immediately after its activation.
-//! - The notification appears after an activation with the action `add`, and the program
-//!   then gives the keyboard back. It sets the status value [`COUNT`] to the number of
-//!   these activations. With the action `quit`, the program ends. With a different action
-//!   or without an action, it appears. Before the first `add`, it has nothing to show, so
-//!   it gives the keyboard back.
+//! - After an activation with the action `add`, the program gives the keyboard back and
+//!   shows the notification. It sets the status value [`COUNT`] to the number of these
+//!   activations. With the action `quit`, the program ends. With a different action or
+//!   without an action, the notification appears. Before the first `add`, the program has
+//!   nothing to show, so it gives the keyboard back.
 //!
 //! `Esc` hides each surface other than the bar. `Enter` in the launcher or in the shortcut
-//! sheet gives the focus to the focused window. The program prints `ready` after its first
-//! frame. It prints each activation, each change of the focus, each typed text, and when the
-//! compositor hides the surface. The bar also prints the places of its cells, each change of
-//! the status value, and a line after the commands without an effect.
+//! sheet gives the focus to the focused window. `F5` to `F11` there send `ExpectWindow` and
+//! hide the surface. Then each key does this:
+//!
+//! - `F5` starts `shell-two` after [`START_DELAY`]. The other keys start no program.
+//! - `F6` does nothing more.
+//! - `F7` sends `FocusWindow` for the focused window.
+//! - `F8` sends `GoToWorkspace` for the active workspace.
+//! - `F9` calls the bar.
+//! - `F10` shows the surface again.
+//! - `F11` calls the launcher and sends `ExpectWindow` one more time.
+//!
+//! The program prints `ready` after its first frame. It prints each activation, each change
+//! of the focus, each typed text, and when the compositor hides the surface. The bar also
+//! prints the places of its cells, each change of the status value, and a line after the
+//! commands without an effect.
 
 use std::path::Path;
-use std::process::exit;
+use std::process::{Command, exit};
 use std::time::Duration;
 use std::{env, io, thread};
 
@@ -37,6 +48,8 @@ use muffin_theme::{Base, Focus, Length, Rgb, Role, TextStyle, Theme};
 
 /// The user types some characters in this time.
 const LAUNCHER_DELAY: Duration = Duration::from_millis(500);
+/// The user types some characters before the new window opens.
+const START_DELAY: Duration = Duration::from_millis(500);
 const COUNT: &str = "notifications.count";
 
 fn theme() -> Theme {
@@ -368,6 +381,51 @@ fn run_overlay(mut panel: Panel, role: LayerRole, delay: Duration) -> io::Result
             && let Some(focused) = focused_window(&view.state())
         {
             client.focus_window(focused)?;
+        }
+        let start_keys = [
+            Key::F5,
+            Key::F6,
+            Key::F7,
+            Key::F8,
+            Key::F9,
+            Key::F10,
+            Key::F11,
+        ];
+        if let Some(key) = start_keys.into_iter().find(|&key| panel.is_pressed(key)) {
+            client.expect_window()?;
+            app.hide()?;
+            match key {
+                Key::F5 => {
+                    thread::sleep(START_DELAY);
+                    Command::new("/bin/shell-two").spawn()?;
+                }
+                Key::F7 => {
+                    if let Some(focused) = focused_window(&view.state()) {
+                        client.focus_window(focused)?;
+                    }
+                }
+                Key::F8 => {
+                    let active = view.state().snapshot.active_workspace;
+                    client.go_to_workspace(active)?;
+                }
+                Key::F9 => {
+                    let activation = ActivateEvent {
+                        action: None,
+                        anchor: None,
+                    };
+                    app.activate_role(LayerRole::Bar, activation)?;
+                }
+                Key::F10 => app.show(),
+                Key::F11 => {
+                    let activation = ActivateEvent {
+                        action: None,
+                        anchor: None,
+                    };
+                    app.activate_role(LayerRole::Launcher, activation)?;
+                    client.expect_window()?;
+                }
+                _ => {}
+            }
         }
         if panel.is_pressed(Key::Escape) {
             app.hide()?;

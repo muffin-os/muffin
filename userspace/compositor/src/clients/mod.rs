@@ -62,20 +62,6 @@ pub enum ClientEvent {
     ReadingEnded(ClientId),
 }
 
-struct SizeAndPosition(Rect);
-
-impl fmt::Display for SizeAndPosition {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Rect {
-            x,
-            y,
-            width,
-            height,
-        } = self.0;
-        write!(f, "{width}x{height} at ({x},{y})")
-    }
-}
-
 struct Client {
     outbox: Outbox,
     opened_surface: Option<OpenedSurface>,
@@ -179,7 +165,7 @@ impl Surfaces for ClientSurfaces<'_> {
         }
     }
 
-    fn origin(&self, id: ClientId) -> (u32, u32) {
+    fn origin_on_screen(&self, id: ClientId) -> (u32, u32) {
         self.clients[&id]
             .surface()
             .expect("the seat knows only a client with a surface")
@@ -196,6 +182,10 @@ impl Surfaces for ClientSurfaces<'_> {
 
     fn is_menu_bar(&self, id: ClientId) -> bool {
         self.layers.has_role(id, LayerRole::Bar)
+    }
+
+    fn visible_layer_with_exclusive_keyboard(&self) -> Option<ClientId> {
+        self.layers.surface_with_exclusive_keyboard()
     }
 
     fn popup_with_keyboard(&self) -> Option<ClientId> {
@@ -228,8 +218,6 @@ pub struct Clients {
     decorations: Decorations,
     shell: Shell<ClientId>,
     seat: Seat<ClientId>,
-    /// These keys come after the activation of a hidden layer surface, or after the start of a
-    /// program.
     waiting_keys: WaitingKeys<ClientId>,
     clipboard: String,
     is_probing: bool,
@@ -297,12 +285,11 @@ impl Clients {
         }
     }
 
-    /// This function routes the keys that waited for a surface, if the wait is over.
     pub fn route_waiting_keys(&mut self, now: Instant, screen: &mut Screen) {
         loop {
             let is_too_late = self.waiting_keys.deadline().is_some_and(|at| at <= now);
             match self.waiting_keys.awaited() {
-                Some(Awaited::HiddenLayer(id)) if !self.can_take_keyboard_later(id, screen) => {
+                Some(Awaited::HiddenLayer(id)) if !self.takes_keyboard_at_next_show(id, screen) => {
                     self.waiting_keys.end();
                 }
                 Some(Awaited::HiddenLayer(id)) if is_too_late => {
@@ -374,14 +361,18 @@ impl Clients {
         self.push_event(id, Event::Layer(LayerEvent::Hidden(HiddenEvent {})));
     }
 
-    /// The user did an action with the windows. This function closes the overlays and ends
-    /// the activation of each layer surface. Thus the windows have the keyboard again. It also
-    /// ends the wait of the keys for a new window.
     fn give_keyboard_to_windows(&mut self, screen: &mut Screen) {
         // The activation ends first, so that no layer surface gets the keyboard for a short
         // time when an overlay closes.
         self.seat.end_all_activations();
         self.waiting_keys.end_wait_for(Awaited::NewWindow);
+        self.apply_effects_and_close_overlays(screen);
+    }
+
+    fn apply_effects_and_close_overlays(&mut self, screen: &mut Screen) {
+        // The focused window gets the keyboard when an overlay closes, so the seat must know
+        // the new focused window before that.
+        self.apply_effects(screen);
         self.close_overlays(screen);
     }
 
@@ -533,84 +524,6 @@ impl Clients {
         self.track_pointer(false, screen);
     }
 
-    /// This function tells the window management what is below the pointer.
-    fn track_pointer(&mut self, has_moved: bool, screen: &Screen) {
-        // Each button belongs to the place of its press, and a press does not change the
-        // cursor.
-        if self.seat.pointer().buttons().is_any_down() && !self.windows.holds_pointer() {
-            return;
-        };
-        match request {
-            Request::Window(request) => self.serve_window(id, request, screen),
-            Request::Layer(request) => self.serve_layer(id, request, screen),
-            Request::Popup(request) => self.serve_popup(id, request, screen),
-            Request::Shell(request) => {
-                self.serve_shell(id, request, screen);
-                Ok(())
-            }
-            Request::Seat(request) => {
-                let response = client.serve_seat(request, &mut self.clipboard)?;
-                let is_config_changed = matches!(response, SeatResponse::NotifyConfigChanged(_));
-                client.outbox.push_response(Response::Seat(response));
-                if is_config_changed {
-                    self.reload_config(screen)?;
-                    self.send_config_changed();
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// This function reads the settings and the theme again and obeys each change.
-    fn reload_config(&mut self, screen: &mut Screen) -> io::Result<()> {
-        let config = Config::load();
-        if config == *self.windows.config() {
-            return Ok(());
-        }
-        select_keyboard_layout(&mut self.seat, &config);
-        screen
-            .scene_mut()
-            .set_background(config.desktop_color())
-            .map_err(gfx_error)?;
-        screen
-            .set_cursor_look(cursor_look(&config))
-            .map_err(gfx_error)?;
-        self.frames.set_config(&config, screen);
-        for window in self.clients.values_mut().filter_map(Client::window_mut) {
-            window.set_frame_sizes(self.frames.sizes());
-        }
-        self.windows.set_config(config);
-        self.update_screen(screen);
-        Ok(())
-    }
-
-    fn send_config_changed(&mut self) {
-        for client in self.clients.values_mut() {
-            client
-                .outbox
-                .push_event(Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})));
-        }
-    }
-
-    /// This function obeys a change of the surfaces and the effects of the window
-    /// management. It gives each surface its place and tells the seat. The change is on the
-    /// screen after the next [`Clients::advance_fades`].
-    fn update_screen(&mut self, screen: &mut Screen) {
-        loop {
-            self.apply_effects(screen);
-            self.arrange(screen);
-            // A new work area gives the windows new places.
-            if !self.windows.has_effects() {
-                break;
-            }
-        }
-        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
-        let events = self.seat.surfaces_changed(&surfaces);
-        self.send(events);
-        self.keyboard_changed();
-        self.track_pointer(false, screen);
-    }
-
     fn update_seat(
         &mut self,
         screen: &Screen,
@@ -638,8 +551,10 @@ impl Clients {
 
     fn pointer_place(&self, screen: &Screen) -> PointerPlace {
         let pointer = self.seat.pointer();
-        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
-        if surfaces.popup_keyboard().is_some() || surfaces.exclusive_keyboard().is_some() {
+        let surfaces = self.surfaces(screen);
+        if surfaces.popup_with_keyboard().is_some()
+            || surfaces.visible_layer_with_exclusive_keyboard().is_some()
+        {
             return PointerPlace::BlockedByOverlay;
         }
         match surfaces.at(pointer.position()) {
@@ -647,7 +562,10 @@ impl Clients {
                 PointerPlace::WindowContent
             }
             Some(PointerTarget::Surface(id))
-                if self.layers.options(id).layer == Layer::Background =>
+                if self
+                    .layers
+                    .options(id)
+                    .is_some_and(|options| options.layer == Layer::Background) =>
             {
                 PointerPlace::Desktop
             }

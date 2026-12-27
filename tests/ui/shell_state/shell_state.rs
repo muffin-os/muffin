@@ -1,7 +1,5 @@
-use muffin_theme::{Focus, Length, Role};
-use shell_common::{
-    BAR, NOTIFICATION, NOTIFICATION_COUNT_STATUS_KEY, OBSERVER, ONE, TWO, command_id,
-};
+use muffin_theme::{Length, Role};
+use shell_common::{BAR, NOTIFICATION, NOTIFICATION_COUNT, ONE, TWO, command};
 use shell_steps::{
     BAR, NOTIFICATION, ONE, SCREEN, TWO, after, check_absent, color, focus_line, key, length,
     only_window, place_line, shortcut, wait_for_all, wait_for_clients,
