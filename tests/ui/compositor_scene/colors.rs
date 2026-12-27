@@ -1,5 +1,3 @@
-//! These are the colors of the windows in the tests of this package.
-
 use muffin_theme::{Base, Focus, Rgb, Role, Theme};
 
 pub fn lower() -> Rgb {
@@ -10,7 +8,7 @@ pub fn upper() -> Rgb {
     color(Role::InfoFill)
 }
 
-fn color(role: Role) -> Rgb {
+pub fn color(role: Role) -> Rgb {
     Theme::built_in(Base::Light).color(role, Focus::Focused)
 }
 

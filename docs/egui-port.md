@@ -59,6 +59,7 @@ The frame flow is as follows:
 | `//userspace/shell:core_test` | host | It checks the shell command parser, the path resolution and `tree`. |
 | `//tests/support:test` | host | It checks the CRC-32 of the VNC PNG encoder. |
 | `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows that overlap. It checks each pixel of the screen after a client ends and after a client destroys its window. |
+| `//tests/ui/compositor_scene:composition` | QEMU | It draws a scene with layers and an opacity on `/dev/render0` and checks pixels of the picture. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
 
 Both `gfx_egui_probe` and `egui_smoke` are permanent tests. The probe is the only check of the virgl commands against the host. `egui_smoke` is the smallest check that egui builds and runs.

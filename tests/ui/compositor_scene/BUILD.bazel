@@ -1,7 +1,8 @@
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
 load("//tests/ui:defs.bzl", "ui_test")
 
-# The clients and the test get the colors of the windows from this library.
+package(default_visibility = ["//tests/ui:__subpackages__"])
+
 rust_library(
     name = "colors",
     srcs = ["colors.rs"],
@@ -66,8 +67,17 @@ rust_binary(
     edition = "2024",
     platform = "//platforms:x86_64-unknown-muffin",
     deps = [
+        ":client",
         ":colors",
+        "//tests/support/guest",
         "//userspace/compositor:scene",
+        "//userspace/libs/gfx",
         "//userspace/libs/theme",
     ],
+)
+
+ui_test(
+    name = "composition",
+    files = {"bin/composition-probe": ":composition_probe"},
+    services = ["composition-probe"],
 )
