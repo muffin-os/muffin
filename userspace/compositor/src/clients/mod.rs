@@ -2,6 +2,7 @@ mod frame;
 mod layer;
 mod outbox;
 mod socket;
+mod surface;
 mod window;
 
 use std::collections::BTreeMap;
@@ -136,7 +137,7 @@ impl<'a> ClientWindows<'a> {
             client
                 .window
                 .as_ref()
-                .is_some_and(|window| window.has_surface(surface))
+                .is_some_and(|window| window.surface().is_finished_buffer(surface))
         };
         self.clients
             .iter()
@@ -165,6 +166,7 @@ impl Windows for ClientWindows<'_> {
             .window
             .as_ref()
             .expect("the seat knows only a client with a window")
+            .surface()
             .origin()
     }
 }
