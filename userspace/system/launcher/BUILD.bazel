@@ -10,6 +10,12 @@ rust_library(
     crate_name = "launcher_core",
     crate_root = "src/core/lib.rs",
     edition = "2024",
+    deps = [
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/settings",
+        "//userspace/libs/ui",
+        "@user_crates//rust-yaml",
+    ],
 )
 
 rust_test(
