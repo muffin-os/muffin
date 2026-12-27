@@ -1,6 +1,7 @@
 //! This module holds the clients of the compositor. The socket thread reads
 //! their requests, and the main thread answers them.
 
+mod outbox;
 mod socket;
 mod window;
 
@@ -9,12 +10,12 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-use compositor_protocol::{Request, Response, ServerMessage, write_message};
+use compositor_protocol::{Request, Response};
 use compositor_scene::Screen;
 
+use self::outbox::Outbox;
 pub use self::socket::SocketReader;
 use self::window::Window;
-use crate::errno_error;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ClientId(u64);
@@ -31,8 +32,22 @@ pub enum ClientEvent {
     ReadingEnded(ClientId),
 }
 
+struct SizeAndPosition(Rect);
+
+impl fmt::Display for SizeAndPosition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = self.0;
+        write!(f, "{width}x{height} at ({x},{y})")
+    }
+}
+
 struct Client {
-    stream: Arc<UnixStream>,
+    outbox: Outbox,
     window: Option<Window>,
 }
 
@@ -43,10 +58,9 @@ impl Client {
                 window::answer(&mut self.window, request, screen, is_probing)?
             }
         };
-        write_message(&mut &*self.stream, &ServerMessage::Response(response))?;
+        self.outbox.push_response(response);
         if let Some(fd) = fd {
-            muffin_sys::send_fd(self.stream.as_raw_fd(), fd)
-                .map_err(|e| errno_error("send_fd", e))?;
+            self.outbox.push_fd(fd)?;
         }
         Ok(())
     }
@@ -91,7 +105,7 @@ impl Clients {
                 self.clients.insert(
                     client,
                     Client {
-                        stream,
+                        outbox: Outbox::new(stream),
                         window: None,
                     },
                 );
@@ -195,14 +209,34 @@ impl Clients {
         if self.seat.pointer().buttons().is_any_down() && !self.windows.holds_pointer() {
             return;
         };
-        let Err(e) = client.serve(request, screen, self.is_probing) else {
-            return Ok(());
-        };
+        match client.serve(request, screen, self.is_probing) {
+            Ok(()) => Ok(()),
+            Err(e) => self.disconnect(id, &e, screen),
+        }
+    }
+
+    /// This function writes the messages for which the streams of the clients
+    /// have space. A client that fails ends.
+    pub fn flush(&mut self, screen: &mut Screen) -> io::Result<()> {
+        while let Some((id, e)) = self
+            .clients
+            .iter_mut()
+            .find_map(|(&id, client)| Some((id, client.outbox.flush().err()?)))
+        {
+            self.disconnect(id, &e, screen)?;
+        }
+    }
+
+    pub fn has_unsent_messages(&self) -> bool {
+        self.clients
+            .values()
+            .any(|client| !client.outbox.is_empty())
+    }
+
+    fn disconnect(&mut self, id: ClientId, e: &io::Error, screen: &mut Screen) -> io::Result<()> {
         println!("compositor: client error {e}");
-        // The shutdown wakes the socket thread. It then reads the end of
-        // the stream and drops its read side.
-        if let Err(e) = client.stream.shutdown(Shutdown::Both) {
-            println!("compositor: shutdown error {e}");
+        if let Some(client) = self.clients.get(&id) {
+            client.outbox.shut_down();
         }
         self.remove(id, screen)
     }

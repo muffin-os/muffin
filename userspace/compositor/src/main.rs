@@ -17,8 +17,8 @@ use std::num::NonZeroUsize;
 use std::os::unix::net::UnixListener;
 use std::process::exit;
 use std::sync::Arc;
-use std::sync::mpsc::{self, SendError, Sender};
-use std::time::Instant;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
+use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
 use compositor_cursor::arrow::{Fill, Outline};
@@ -31,9 +31,7 @@ use muffin_sys::Errno;
 
 use crate::clients::{ClientEvent, Clients, SocketReader};
 
-/// The input ring buffer holds this many events. When the main thread falls
-/// behind, the buffer drops the oldest events.
-const INPUT_CAPACITY: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+const WRITE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 fn gfx_error(e: GfxError) -> io::Error {
     io::Error::other(format!("gfx {e:?}"))
@@ -161,6 +159,39 @@ struct Compositor {
 }
 
 impl Compositor {
+    fn run(mut self, events: &Receiver<Event>) -> io::Result<Infallible> {
+        loop {
+            if let Some(event) = self.next_event(events)? {
+                self.handle(event)?;
+            }
+            let now = Instant::now();
+            self.clients.beat(now);
+            self.clients.route_waiting_keys(now, &mut self.screen);
+            self.clients.remove_abandoned_windows(&mut self.screen)?;
+            self.clients.draw_frames(now, &mut self.screen)?;
+            self.clients.advance_fades(now, &mut self.screen);
+            self.screen.refresh().map_err(gfx_error)?;
+            self.clients.publish_snapshot_and_flush(&mut self.screen)?;
+        }
+    }
+
+    /// This function returns `None` when it is time to write the unsent
+    /// messages again.
+    fn next_event(&self, events: &Receiver<Event>) -> io::Result<Option<Event>> {
+        let received = if self.clients.has_unsent_messages() {
+            events.recv_timeout(WRITE_RETRY_INTERVAL)
+        } else {
+            events.recv().map_err(RecvTimeoutError::from)
+        };
+        match received {
+            Ok(event) => Ok(Some(event)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(io::Error::other("every worker thread ended"))
+            }
+        }
+    }
+
     fn handle(&mut self, event: Event) -> io::Result<()> {
         match event {
             Event::Client(event) => self.clients.handle(event, &mut self.screen),
@@ -179,7 +210,7 @@ impl Compositor {
     }
 }
 
-fn run() -> io::Result<()> {
+fn run() -> io::Result<Infallible> {
     let is_probing = env::args().skip(1).any(|arg| arg == "--probe");
     let config = Config::load();
     let mut screen =
@@ -204,22 +235,18 @@ fn run() -> io::Result<()> {
             .forward_events(|event| events.send(Event::Client(event)).map_err(main_thread_ended))
     })?;
 
-    let mut compositor = Compositor {
+    let compositor = Compositor {
         screen,
         clients: Clients::new(is_probing),
         reporter: is_probing.then_some(CursorReporter {
             has_reported: false,
         }),
     };
-    for event in received {
-        compositor.handle(event)?;
-    }
-    Err(io::Error::other("every worker thread ended"))
+    compositor.run(&received)
 }
 
 fn main() {
-    if let Err(e) = run() {
-        println!("compositor: FAIL {e}");
-        exit(1);
-    }
+    let Err(e) = run();
+    println!("compositor: FAIL {e}");
+    exit(1);
 }
