@@ -213,7 +213,7 @@ The API is `App::open()`, `App::open_with(options)` and `App::next_frame(ui)`. `
 
 The cursor gets the shape that agrees with the cursor icon of egui. `request_progress_cursor(ctx)` asks for the shape `progress` for one frame.
 
-`App::close_requested()` tells that the user wants to close the window, for example with `Super`+`Q`. The window stays open until the app ends or drops its `App`. `App::take_config_changed()` tells that a program sent `NotifyConfigChanged` after it stored settings or a theme. `App::activate_role(role, activation)` calls a layer surface, for example the shortcut sheet.
+`App::close_requested()` tells that the user wants to close the window, for example with `Super`+`Q`. The window stays open until the app ends or drops its `App`. `App::take_requested_command_id()` gives the id of a command that the user started in a system client. `App::take_config_changed()` tells that a program sent `NotifyConfigChanged` after it stored settings or a theme. `App::activate_role(role, activation)` calls a layer surface, for example the shortcut sheet.
 
 `LayerApp` runs the same event loop for a layer surface. Section 3.8 describes it.
 
@@ -338,9 +338,11 @@ A system client, for example the menu bar, reads the state of the windows and th
 - The snapshot has the workspaces that exist, with the title, the application id, and the icon name of each window. It also has the number of the active workspace, and the focused window with its commands. `Snapshot::fill_position()` gives the position of a window that fills the workspace.
 - The compositor sends a new snapshot when something in it changed. All changes of one request give one snapshot. A client that reads slowly can get only the last snapshot.
 - A status value is a text with a key, for example `notifications.count`. `SetStatus` sets it for all subscribers. The value goes away when the connection that set it last ends.
-- `GoToWorkspace` shows a workspace. It closes the open menus and hides a visible surface with the keyboard mode `Exclusive`. An activated bar keeps the keyboard, so the user can go to one more workspace from there.
-- `FocusWindow` shows the workspace of a window and gives the keyboard to the window. It closes the same overlays, and it ends the activation of a layer surface.
-- `CloseWindow` sends `CloseRequested` to the client of the window, also on a different workspace.
+- `GoToWorkspace` shows a workspace. It closes the open menus and hides a visible surface with the keyboard mode `Exclusive`. It ends the activation of a notification. An activated bar keeps the keyboard if no window covers it, so the user can go to one more workspace from there.
+- `FocusWindow` shows the workspace of a window and gives the keyboard to the window. It closes the same overlays, and it ends the activation of each layer surface.
+- `CloseWindow` sends `CloseRequested` to the client of the window, also on a different workspace. Section 3.12 gives the exception for a client that does not answer.
+- `RunCommand` (`ShellClient::run_command`) starts a command that a window gave with `SetCommands`, for example from the launcher. The client gets `CommandRequested` with the id of the command and the serial of the last input, if there is one. The request does not move the keyboard. A command that the window does not have, or that is disabled, does nothing.
+- `ExpectWindow` tells that the user starts a program. A client sends it before it starts the program, and before it hides its surface for this. The next window that the user opens then gets the keys that the user types before it opens (`WaitingKeys`, as section 3.8 tells for an activation). When no window opens for 2 seconds, the surface with the keyboard gets the keys, so they are late there. A press of `Super` or of a mouse button, `FocusWindow`, `GoToWorkspace`, an activation, and a layer surface that appears and takes the keyboard end the wait earlier.
 - A command with the id of a window that does not exist has no effect.
 
 In `egui_muffin`, `LayerApp::subscribe_to_shell()` returns a `ShellView`. The UI code reads the current state with `ShellView::state()`, and each change starts a frame. `ShellClient` has its own connection. The UI code can send a command with it during a frame, so a press on a workspace cell changes the workspace at the press.

@@ -17,6 +17,8 @@ use crate::{FrameTimes, Window, WindowOptions, WindowRect};
 pub struct App {
     frames: FrameLoop<Window>,
     is_close_requested: bool,
+    requested_command_ids: VecDeque<String>,
+    last_command_input: Option<InputSerial>,
 }
 
 impl App {
@@ -42,13 +44,16 @@ impl App {
         Ok(Self {
             frames: FrameLoop::new(window)?,
             is_close_requested: false,
+            requested_command_ids: VecDeque::new(),
+            last_command_input: None,
         })
     }
 
-    /// `App::input_serial` returns the number of the last key event or button event of the
-    /// window and its popups. It is `None` before the first one.
-    pub fn input_serial(&self) -> Option<InputSerial> {
-        self.frames.input_serial()
+    /// The last input is a key event or a button event of the window or its popups, or the
+    /// input that started a command of [`App::take_requested_command_id`]. The result is `None`
+    /// before the first input.
+    pub fn last_input_serial(&self) -> Option<InputSerial> {
+        self.frames.last_input_serial().max(self.last_command_input)
     }
 
     pub fn context(&self) -> &Context {
@@ -100,14 +105,13 @@ impl App {
         self.is_close_requested
     }
 
-    /// `App::take_requested_command` returns the [`WindowCommand::id`] of the oldest command
-    /// that the user started in a system client, for example in the launcher. It returns each
-    /// command one time. The app does the command as if the user started it in the window.
-    /// The next frame then does not wait, so that it can show the result.
-    pub fn take_requested_command(&mut self) -> Option<String> {
-        let command = self.requested_commands.pop_front()?;
-        self.frames.skip_wait();
-        Some(command)
+    /// Takes the oldest command that the user started in a system client, for example in the
+    /// launcher. The next frame then does not wait, so that it can show the result of the
+    /// command.
+    pub fn take_requested_command_id(&mut self) -> Option<String> {
+        let id = self.requested_command_ids.pop_front()?;
+        self.frames.request_frame();
+        Some(id)
     }
 
     /// Returns `true` one time after the settings or the theme changed. The next frame then does
@@ -127,10 +131,18 @@ impl App {
     /// than one time for a frame.
     pub fn next_frame(&mut self, ui: impl FnMut(&mut Ui)) -> io::Result<FrameTimes> {
         self.is_close_requested = false;
-        let on_event = |event| {
-            if let Event::Window(WindowEvent::CloseRequested(CloseRequestedEvent {})) = event {
+        let on_event = |event| match event {
+            Event::Window(WindowEvent::CloseRequested(CloseRequestedEvent {})) => {
                 self.is_close_requested = true;
             }
+            Event::Window(WindowEvent::CommandRequested(CommandRequestedEvent {
+                command_id,
+                input,
+            })) => {
+                self.requested_command_ids.push_back(command_id);
+                self.last_command_input = input;
+            }
+            _ => {}
         };
         self.frames.next_frame(on_event, ui)
     }

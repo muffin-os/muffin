@@ -2,9 +2,11 @@ use std::collections::BTreeMap;
 
 use compositor_protocol::shell::{
     CloseWindowRequest, CloseWindowResponse, FocusWindowRequest, FocusWindowResponse,
-    GoToWorkspaceRequest, GoToWorkspaceResponse, SetStatusRequest, SetStatusResponse, ShellEvent,
-    ShellRequest, ShellResponse, Snapshot, SubscribeRequest, SubscribeResponse, WindowId,
+    GoToWorkspaceRequest, GoToWorkspaceResponse, RunActionRequest, RunActionResponse,
+    SetStatusRequest, SetStatusResponse, ShellEvent, ShellRequest, ShellResponse, Snapshot,
+    SubscribeRequest, SubscribeResponse, WindowId,
 };
+use compositor_protocol::window::{CommandRequestedEvent, WindowEvent};
 use compositor_protocol::{Event, Response};
 use compositor_scene::Screen;
 use compositor_wm::WindowManager;
@@ -50,6 +52,10 @@ impl Clients {
                 self.respond_shell(id, ShellResponse::CloseWindow(CloseWindowResponse {}));
                 self.request_close(window.into());
             }
+            ShellRequest::RunCommand(RunCommandRequest { window, command_id }) => {
+                self.respond_shell(id, ShellResponse::RunCommand(RunCommandResponse {}));
+                self.request_command(window.into(), command_id);
+            }
             ShellRequest::SetStatus(SetStatusRequest { key, value }) => {
                 self.respond_shell(id, ShellResponse::SetStatus(SetStatusResponse {}));
                 if let Some(event) = self.shell.set_status(id, key, value) {
@@ -59,6 +65,17 @@ impl Clients {
         }
     }
 
+    fn request_command(&mut self, id: ClientId, command_id: String) {
+        if window_of(&self.clients, id).is_some_and(|window| window.can_run_command(&command_id)) {
+            let event = CommandRequestedEvent {
+                command_id,
+                input: self.seat.last_input_serial(),
+            };
+            self.push_event(id, Event::Window(WindowEvent::CommandRequested(event)));
+        }
+    }
+
+    /// This function sends the snapshot to the subscribers when it changed.
     pub(super) fn publish_snapshot(&mut self) {
         let event = self
             .shell

@@ -189,11 +189,9 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.focused_window.is_some() && self.focused_window == self.keyboard_surface()
     }
 
-    /// Returns the serial of the last key event or button event that has one. A key together
-    /// with `Super` and a key that the window management uses have none. The result is 0 before
-    /// the first serial, and no input has the serial 0.
+    /// Some inputs have no serial, for example a key together with `Super`.
     #[must_use]
-    pub fn last_input_serial(&self) -> InputSerial {
+    pub fn last_input_serial(&self) -> Option<InputSerial> {
         self.last_serial
     }
 

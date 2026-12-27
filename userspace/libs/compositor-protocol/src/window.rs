@@ -218,15 +218,13 @@ pub struct PingEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloseRequestedEvent {}
 
-/// The user started a command of the window in a system client, for example in the
-/// launcher. The client does the command as if the user started it in the window.
+/// The user started a command of the window in a system client, for example in the launcher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandRequestedEvent {
-    /// This is the [`WindowCommand::id`] of a command that is not disabled.
-    pub id: String,
-    /// The last key event or button event of the user that has a serial. A window that the
-    /// command opens for the user has this serial in [`WindowCause::Input`].
-    pub input: InputSerial,
+    pub command_id: String,
+    /// The last input of the user, or `None` before the first one. A window that the command opens
+    /// has this serial in [`WindowCause::Input`].
+    pub input: Option<InputSerial>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

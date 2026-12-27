@@ -111,12 +111,20 @@ impl Window {
         &self.data.commands
     }
 
-    /// Returns `true` when the window has the command `id` and the user can start it now.
+    fn set_commands(&mut self, commands: Vec<WindowCommand>) {
+        if self.data.commands == commands {
+            return;
+        }
+        let ids: Vec<_> = commands.iter().map(|command| &command.id).collect();
+        println!("compositor: window {:?} commands={ids:?}", self.data.title);
+        self.data.commands = commands;
+    }
+
     pub fn can_run_command(&self, id: &str) -> bool {
         self.data
             .commands
             .iter()
-            .any(|command| command.id == id && command.disabled_reason.is_none())
+            .any(|command| command.id == id && command.is_enabled())
     }
 
     pub fn describe(&self, id: shell::WindowId) -> shell::ShellWindow {

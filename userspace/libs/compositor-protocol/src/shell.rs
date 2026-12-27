@@ -168,22 +168,17 @@ pub struct CloseWindowRequest {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloseWindowResponse {}
 
-/// Starts a command that a window gave with
-/// [`SetCommandsRequest`](crate::window::SetCommandsRequest). The client of the window gets
-/// [`CommandRequestedEvent`](crate::window::CommandRequestedEvent). The request does not
-/// move the keyboard. It has no effect when the window has no such command or when the
-/// command is disabled.
+/// Sends [`CommandRequestedEvent`](crate::window::CommandRequestedEvent) to the client of the
+/// window. The request has no effect when the window has no such command or when the command is
+/// disabled.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunActionRequest {
+pub struct RunCommandRequest {
     pub window: WindowId,
-    /// This is the [`WindowCommand::id`].
     pub command_id: String,
 }
 
-/// The answer to the request to start a command of a window. It does not tell if the
-/// command exists or if it is disabled.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunActionResponse {}
+pub struct RunCommandResponse {}
 
 /// The user starts a program, and the client expects its first window. The client sends the
 /// request before it starts the program. A client that hides its surface for this sends the
@@ -233,6 +228,7 @@ pub enum ShellRequest {
     GoToWorkspace(GoToWorkspaceRequest),
     FocusWindow(FocusWindowRequest),
     CloseWindow(CloseWindowRequest),
+    RunCommand(RunCommandRequest),
     SetStatus(SetStatusRequest),
 }
 
@@ -242,6 +238,7 @@ pub enum ShellResponse {
     GoToWorkspace(GoToWorkspaceResponse),
     FocusWindow(FocusWindowResponse),
     CloseWindow(CloseWindowResponse),
+    RunCommand(RunCommandResponse),
     SetStatus(SetStatusResponse),
 }
 
@@ -337,6 +334,15 @@ impl ShellClient {
     pub fn close_window(&mut self, window: WindowId) -> io::Result<()> {
         self.call(CloseWindowRequest { window })
             .map(|CloseWindowResponse {}| ())
+    }
+
+    /// See [`RunCommandRequest`].
+    pub fn run_command(&mut self, window: WindowId, command_id: &str) -> io::Result<()> {
+        let request = RunCommandRequest {
+            window,
+            command_id: command_id.to_owned(),
+        };
+        self.call(request).map(|RunCommandResponse {}| ())
     }
 
     /// See [`SetStatusRequest`].
