@@ -1,6 +1,3 @@
-//! This module holds the one surface that a client can have: a window or a layer
-//! surface.
-
 use std::io;
 use std::time::Instant;
 
@@ -15,34 +12,37 @@ use crate::gfx_error;
 pub enum OpenedSurface {
     Window(Box<Window>),
     Layer(ClientSurface),
+    // A client can still send requests about a popup that the compositor closed, because it
+    // does not know yet that the popup is closed. Thus such a popup stays here, hidden.
+    Popup(ClientSurface),
 }
 
 impl OpenedSurface {
     pub fn surface(&self) -> &ClientSurface {
         match self {
             Self::Window(window) => window.surface(),
-            Self::Layer(surface) => surface,
+            Self::Layer(surface) | Self::Popup(surface) => surface,
         }
     }
 
     pub fn surface_mut(&mut self) -> &mut ClientSurface {
         match self {
             Self::Window(window) => window.surface_mut(),
-            Self::Layer(surface) => surface,
+            Self::Layer(surface) | Self::Popup(surface) => surface,
         }
     }
 
     pub fn window(&self) -> Option<&Window> {
         match self {
             Self::Window(window) => Some(window),
-            Self::Layer(_) => None,
+            Self::Layer(_) | Self::Popup(_) => None,
         }
     }
 
     pub fn window_mut(&mut self) -> Option<&mut Window> {
         match self {
             Self::Window(window) => Some(window),
-            Self::Layer(_) => None,
+            Self::Layer(_) | Self::Popup(_) => None,
         }
     }
 
@@ -79,7 +79,7 @@ impl OpenedSurface {
     pub fn close(self, screen: &mut Screen, is_probing: bool) -> io::Result<()> {
         let surface = match self {
             Self::Window(window) => window.into_surface(),
-            Self::Layer(surface) => surface,
+            Self::Layer(surface) | Self::Popup(surface) => surface,
         };
         let shown = surface.rect_on_screen(screen);
         surface.close(screen)?;

@@ -2,6 +2,7 @@ mod frame;
 mod layer;
 mod opened_surface;
 mod outbox;
+mod popup;
 mod socket;
 mod surface;
 mod window;
@@ -15,6 +16,7 @@ use std::time::Instant;
 use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
 use compositor_layers::Layers;
+use compositor_popups::Popups;
 use compositor_protocol::layer::{HiddenEvent, LayerEvent};
 use compositor_protocol::seat::{
     ConfigChangedEvent, CursorShape, GetClipboardRequest, GetClipboardResponse,
@@ -22,7 +24,7 @@ use compositor_protocol::seat::{
     SeatRequest, SeatResponse, SetClipboardRequest, SetClipboardResponse, SetCursorRequest,
     SetCursorResponse,
 };
-use compositor_protocol::window::{WindowEvent, WindowRequest};
+use compositor_protocol::window::{ConfigureEvent, WindowEvent, WindowRequest};
 use compositor_protocol::{Event, Request, Response};
 use compositor_scene::Screen;
 use compositor_scene::stack::{SurfaceId, SurfaceStack};
@@ -78,6 +80,30 @@ struct Client {
 }
 
 impl Client {
+    fn new(stream: Arc<UnixStream>) -> Self {
+        Self {
+            outbox: Outbox::new(stream),
+            opened_surface: None,
+            has_opened_window: false,
+            cursor_shape: CursorShape::default(),
+        }
+    }
+
+    fn open_surface(&mut self, opened: OpenedSurface) {
+        self.has_opened_window |= opened.window().is_some();
+        self.push_configure(opened.surface().configure_event());
+        self.opened_surface = Some(opened);
+    }
+
+    fn surface(&self) -> Option<&ClientSurface> {
+        self.opened_surface.as_ref().map(OpenedSurface::surface)
+    }
+
+    fn push_configure(&mut self, configure: ConfigureEvent) {
+        self.outbox
+            .push_event(Event::Window(WindowEvent::Configure(configure)));
+    }
+
     fn window(&self) -> Option<&Window> {
         self.opened_surface.as_ref()?.window()
     }
@@ -137,6 +163,7 @@ impl Client {
 struct ClientSurfaces<'a> {
     clients: &'a BTreeMap<ClientId, Client>,
     layers: &'a Layers<ClientId>,
+    popups: &'a Popups<ClientId>,
     stack: &'a SurfaceStack<VirtioTexture>,
 }
 
@@ -144,11 +171,13 @@ impl<'a> ClientSurfaces<'a> {
     fn new(
         clients: &'a BTreeMap<ClientId, Client>,
         layers: &'a Layers<ClientId>,
+        popups: &'a Popups<ClientId>,
         screen: &'a Screen,
     ) -> Self {
         Self {
             clients,
             layers,
+            popups,
             stack: screen.scene().surfaces(),
         }
     }
@@ -156,9 +185,8 @@ impl<'a> ClientSurfaces<'a> {
     fn owner_of_buffer(&self, buffer: &SurfaceId) -> Option<ClientId> {
         let owns = |client: &Client| {
             client
-                .top_level
-                .as_ref()
-                .is_some_and(|top_level| top_level.surface().is_finished_buffer(surface))
+                .surface()
+                .is_some_and(|surface| surface.is_finished_buffer(buffer))
         };
         self.clients
             .iter()
@@ -184,10 +212,8 @@ impl Surfaces for ClientSurfaces<'_> {
 
     fn origin_on_screen(&self, id: ClientId) -> (u32, u32) {
         self.clients[&id]
-            .top_level
-            .as_ref()
-            .expect("the seat knows only a client with a surface")
             .surface()
+            .expect("the seat knows only a client with a surface")
             .origin()
     }
 
@@ -211,17 +237,30 @@ impl Surfaces for ClientSurfaces<'_> {
         self.layers.surface_with_exclusive_keyboard()
     }
 
-    fn hidden_by_press_outside(&self) -> Option<ClientId> {
-        self.layers.hidden_by_press_outside()
+    fn popup_with_keyboard(&self) -> Option<ClientId> {
+        self.popups.menu_with_keyboard()
+    }
+
+    fn popup_root(&self, id: ClientId) -> Option<ClientId> {
+        self.popups.is_open(id).then(|| self.popups.root(id))
+    }
+
+    fn dismissed_by_press(&self, pressed: Option<ClientId>) -> Dismissed<ClientId> {
+        // A popup on the launcher is a part of the launcher.
+        let pressed_root = pressed.map(|surface| self.popups.root(surface));
+        Dismissed {
+            popup: self.popups.menu_to_close_on_press(pressed),
+            layer: self
+                .layers
+                .surface_to_hide_on_press_outside()
+                .filter(|&launcher| pressed_root != Some(launcher)),
+        }
     }
 }
 
-/// This is the table of the connected clients. It also holds the seat, which
-/// selects the client for each input event, and the state of the layer surfaces.
 pub struct Clients {
     clients: BTreeMap<ClientId, Client>,
     layers: Layers<ClientId>,
-    /// This has the id of each client whose surface is an open popup.
     popups: Popups<ClientId>,
     windows: WindowManager,
     /// This window covers the full screen.
@@ -245,6 +284,7 @@ impl Clients {
             clients: BTreeMap::new(),
             work_area: layers.work_area(),
             layers,
+            popups: Popups::new(width, height),
             seat: Seat::new(Pointer::new(width, height)),
             clipboard: String::new(),
             is_probing,
@@ -520,6 +560,7 @@ impl Clients {
                 }
             }
             Request::Layer(request) => self.serve_layer(id, request, screen),
+            Request::Popup(request) => self.serve_popup(id, request, screen),
             Request::Seat(request) => {
                 let response = client.serve_seat(request, &mut self.clipboard)?;
                 let is_config_changed = matches!(response, SeatResponse::NotifyConfigChanged(_));
@@ -544,27 +585,53 @@ impl Clients {
     /// places, draws the changed parts of the screen, and tells the seat.
     fn update_screen(&mut self, screen: &mut Screen) -> io::Result<()> {
         self.arrange(screen)?;
-        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, screen);
+        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
         let events = self.seat.surfaces_changed(&surfaces);
         self.send(events);
         Ok(())
     }
 
-    /// The surface of the client `id` is closed. This function does the work of
+    /// This function closes the surface that the client `id` has.
+    fn close_surface(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
+        let opened = self
+            .clients
+            .get_mut(&id)
+            .and_then(|client| client.top_level.take());
+        match surface {
+            Some(surface) => {
+                surface.close(screen, self.is_probing)?;
+                self.finish_close(id, screen)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// The surface of the client `id` is closed. The client can have a new one in its
+    /// place. This function closes the popups on the old surface and does the work of
     /// [`Clients::update_screen`] for this change.
     fn finish_close(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
         self.layers.remove(id);
+        let mut popups = self.popups.close(id);
+        popups.retain(|&popup| popup != id);
+        self.hide_popups(&popups, screen);
         self.arrange(screen)?;
-        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, screen);
-        let events = self.seat.surface_closed(id, &surfaces);
-        self.send(events);
+        // The seat can ask for the place of its other surfaces when one closes. The
+        // surface of `id` has no place now, so it is the first one that the seat forgets.
+        self.tell_seat_closed(iter::once(id).chain(popups), screen);
         Ok(())
+    }
+
+    fn tell_seat_closed(&mut self, closed: impl IntoIterator<Item = ClientId>, screen: &Screen) {
+        for id in closed {
+            let events = self.seat.surface_closed(id);
+            self.send_seat_events(events);
+        }
     }
 
     /// This function gives each surface its place for the current work area and draws
     /// the changed parts of the screen. A window of `OpenWindow` is in the center of
-    /// the work area, and a layer surface is in its bounds. A client gets a `Configure`
-    /// when the place of its surface changes.
+    /// the work area, a layer surface is in its bounds, and a popup is next to its parent.
+    /// A client gets a `Configure` when the place of its surface changes.
     fn arrange(&mut self, screen: &mut Screen) -> io::Result<()> {
         let stack = screen.scene_mut().surfaces_mut();
         let work_area = self.layers.work_area();
@@ -581,12 +648,22 @@ impl Clients {
             let configure = match &mut client.top_level {
                 Some(TopLevel::Window(window)) => window.set_work_area(work_area, stack),
                 Some(TopLevel::Layer(surface)) => surface.set_rect(self.layers.rect(id), stack),
-                None => None,
+                // The popups get their places after their parents.
+                Some(TopLevel::Popup(_)) | None => None,
             };
-            if let Some(configure) = configure {
-                client
-                    .outbox
-                    .push_event(Event::Window(WindowEvent::Configure(configure)));
+            client.push_configure(configure);
+        }
+        for open_popup in self.popups.iter_parents_first() {
+            let parent_origin = self.clients[&open_popup.parent]
+                .surface()
+                .expect("a popup closes before its parent")
+                .origin();
+            let rect = self.popups.place(&open_popup.placement, parent_origin);
+            if let Some(client) = self.clients.get_mut(&open_popup.id)
+                && let Some(TopLevel::Popup(popup)) = &mut client.top_level
+            {
+                let configure = popup.set_rect(rect, stack);
+                client.push_configure(configure);
             }
         }
         screen.refresh().map_err(gfx_error)

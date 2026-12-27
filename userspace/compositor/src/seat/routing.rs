@@ -8,13 +8,20 @@ use compositor_protocol::seat::{
 };
 use libinput::{ButtonState, Event, KeyCode, KeyState, Keyboard, Modifiers, MouseButton};
 
-/// The seat asks these questions about the surfaces on the screen. A surface is a
-/// window or a layer surface. Each position is a pixel of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerTarget<Id> {
+    Surface(Id),
+    /// The compositor draws the frame, so no surface gets the pointer there.
+    Frame {
+        window: Id,
+        part: FramePart,
+    },
+}
+
 pub trait Surfaces {
     type Id: Copy + Eq;
 
-    /// Returns the surface that the user sees at `position`.
-    fn at(&self, position: (u32, u32)) -> Option<Self::Id>;
+    fn at(&self, screen_position: (u32, u32)) -> Option<PointerTarget<Self::Id>>;
 
     /// Returns the position of the top-left corner of a surface. The seat asks only
     /// for a surface that [`Surfaces::at`] returned and that is not closed.
@@ -28,20 +35,39 @@ pub trait Surfaces {
 
     fn is_visible_layer(&self, surface: Self::Id) -> bool;
 
-    /// Returns the visible layer surface that takes the keyboard from all other
-    /// surfaces.
-    fn exclusive_keyboard(&self) -> Option<Self::Id>;
+    fn popup_with_keyboard(&self) -> Option<Self::Id>;
 
-    /// Returns the visible layer surface that a press outside hides.
-    fn hidden_by_press_outside(&self) -> Option<Self::Id>;
+    /// Returns the window or the layer surface that the chain of popups with `surface` starts
+    /// at. The result is `None` for a surface that is not an open popup.
+    fn popup_root(&self, surface: Self::Id) -> Option<Self::Id>;
+
+    fn visible_layer_with_exclusive_keyboard(&self) -> Option<Self::Id>;
+
+    fn dismissed_by_press(&self, pressed_surface: Option<Self::Id>) -> Dismissed<Self::Id>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dismissed<Id> {
+    pub popup: Option<Id>,
+    pub layer: Option<Id>,
+}
+
+impl<Id> Dismissed<Id> {
+    pub const NONE: Self = Self {
+        popup: None,
+        layer: None,
+    };
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.popup.is_none() && self.layer.is_none()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Routing<Id> {
     pub events: Vec<(Id, SeatEvent)>,
-    /// The user pressed outside this layer surface. The owner of the seat must hide
-    /// it.
-    pub hidden: Option<Id>,
+    pub dismissed: Dismissed<Id>,
 }
 
 struct PointerFocus<Id> {
@@ -69,10 +95,11 @@ const FIRST_SERIAL: InputSerial = InputSerial(1);
 
 /// `Seat` selects the surfaces that have the pointer and the keyboard.
 ///
-/// The keyboard goes to the first of these that is present: the layer surface with
-/// the exclusive keyboard, the activated layer surface, and the focused window. Each
-/// of the three stays selected while one before it has the keyboard. Thus the
-/// keyboard goes back when a layer surface becomes hidden.
+/// The keyboard goes to the first of these that is present: the popup that takes the
+/// keyboard, the layer surface with the exclusive keyboard, the activated layer surface,
+/// and the focused window. The last three stay selected while one before them has the
+/// keyboard. Thus the keyboard goes back when a popup closes and when a layer surface
+/// becomes hidden.
 ///
 /// The owner of the seat calls [`Seat::surfaces_changed`] or
 /// [`Seat::surface_closed`] after it changes the surfaces. While one or more
@@ -160,7 +187,7 @@ impl<Id: Copy + Eq> Seat<Id> {
         windows: &mut impl WindowManagement<Id>,
     ) -> Routing<Id> {
         let mut events = Vec::new();
-        let mut hidden = None;
+        let mut dismissed = Dismissed::NONE;
         if let Event::Motion { .. } = event {
             self.has_typed_since_mouse_motion = false;
         }
@@ -180,7 +207,7 @@ impl<Id: Copy + Eq> Seat<Id> {
                     Some(PointerChange::Button {
                         button,
                         state: ButtonState::Pressed,
-                    }) => hidden = self.press_button(button, surfaces, &mut events),
+                    }) => dismissed = self.press_button(button, surfaces, &mut events),
                     Some(PointerChange::Button {
                         button,
                         state: ButtonState::Released,
@@ -189,7 +216,7 @@ impl<Id: Copy + Eq> Seat<Id> {
                 }
             }
         }
-        Routing { events, hidden }
+        Routing { events, dismissed }
     }
 
     /// A surface opened, moved, became visible or became hidden.
@@ -310,11 +337,17 @@ impl<Id: Copy + Eq> Seat<Id> {
         surfaces: &impl Surfaces<Id = Id>,
         windows: &mut impl WindowManagement<Id>,
         events: &mut Vec<(Id, SeatEvent)>,
-    ) -> Vec<Id> {
-        let pressed = self.pointer_surface();
-        let dismissed = surfaces.dismissed_by_press(pressed);
-        if !dismissed.is_empty() {
-            if self.held_buttons.is_empty() {
+    ) -> Dismissed<Id> {
+        let position = self.pointer.position();
+        let has_earlier_press = self
+            .pointer_focus
+            .as_ref()
+            .is_some_and(|focus| !focus.pressed_buttons.is_empty());
+        let dismissed = surfaces.dismissed_by_press(self.pointer_surface());
+        if !dismissed.is_empty()
+            || button == MouseButton::Left && !has_earlier_press && windows.try_start_drag(position)
+        {
+            if !has_earlier_press {
                 self.leave_pointer_focus(events);
             }
             return dismissed;
@@ -337,7 +370,7 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.held_buttons.clear();
     }
 
-    /// Returns the layer surface that this press hides. No surface gets such a press
+    /// Returns the surfaces that this press closes or hides. No surface gets such a press
     /// or its release. The pointer stays with the surface that has the press of an
     /// earlier button. Without an earlier button, no surface gets the pointer until
     /// the release.
@@ -346,16 +379,14 @@ impl<Id: Copy + Eq> Seat<Id> {
         button: MouseButton,
         surfaces: &impl Surfaces<Id = Id>,
         events: &mut Vec<(Id, SeatEvent)>,
-    ) -> Option<Id> {
+    ) -> Vec<Id> {
         let pressed = self.pointer_surface();
-        let hidden = surfaces
-            .hidden_by_press_outside()
-            .filter(|&layer| pressed != Some(layer));
-        if hidden.is_some() {
+        let dismissed = surfaces.dismissed_by_press(pressed);
+        if !dismissed.is_empty() {
             if self.held_buttons.is_empty() {
                 self.leave_pointer_focus(events);
             }
-            return hidden;
+            return dismissed;
         }
         // The window gets the keyboard before the press.
         if let Some(window) = pressed.filter(|&surface| surfaces.is_window(surface)) {
@@ -367,7 +398,7 @@ impl<Id: Copy + Eq> Seat<Id> {
             self.held_buttons.push(button);
         }
         self.send_button(button, ButtonState::Pressed, events);
-        None
+        Dismissed::NONE
     }
 
     fn release_button(
@@ -503,8 +534,8 @@ impl<Id: Copy + Eq> Seat<Id> {
             .copied()
             .rfind(|&layer| surfaces.is_visible_layer(layer));
         let surface = surfaces
-            .popup_keyboard()
-            .or_else(|| surfaces.exclusive_keyboard())
+            .popup_with_keyboard()
+            .or_else(|| surfaces.visible_layer_with_exclusive_keyboard())
             .or(last_activated_layer)
             .or(self.focused_window);
         if after == self.keyboard_focus {
@@ -569,6 +600,8 @@ mod tests {
         /// This layer surface also gets the keyboard only after an activation.
         Notification,
         Launcher,
+        /// This popup takes the keyboard. A press outside closes it.
+        Menu,
     }
 
     #[derive(Clone, Copy)]
@@ -658,7 +691,15 @@ mod tests {
         kind: Kind::Menu,
         left: 220,
         top: 220,
-        size: 60,
+        side: 60,
+    };
+    const SUBMENU: Surface = Surface {
+        name: "submenu",
+        ..MENU
+    };
+    const BAR_MENU: Surface = Surface {
+        name: "bar menu",
+        ..MENU
     };
     const BAR: Surface = Surface {
         name: "bar",
@@ -719,7 +760,7 @@ mod tests {
                 .map(|surface| surface.name)
         }
 
-        fn popup_keyboard(&self) -> Option<&'static str> {
+        fn popup_with_keyboard(&self) -> Option<&'static str> {
             self.iter()
                 .rfind(|surface| surface.kind == Kind::Menu)
                 .map(|surface| surface.name)
@@ -737,8 +778,10 @@ mod tests {
         ) -> Dismissed<&'static str> {
             let is_outside = |&surface: &&'static str| pressed_surface != Some(surface);
             Dismissed {
-                popup: self.popup_keyboard().filter(is_outside),
-                layer: self.exclusive_keyboard().filter(is_outside),
+                popup: self.popup_with_keyboard().filter(is_outside),
+                layer: self
+                    .visible_layer_with_exclusive_keyboard()
+                    .filter(is_outside),
             }
         }
     }
@@ -824,8 +867,12 @@ mod tests {
         }
 
         fn input(&mut self, event: Event) -> Events {
-            let Routing { events, hidden } = self.seat.route_input(event, &self.surfaces);
-            assert_eq!(hidden, None);
+            without_serials(self.input_with_serials(event))
+        }
+
+        fn input_with_serials(&mut self, event: Event) -> Events {
+            let Routing { events, dismissed } = self.route(event);
+            assert_eq!(dismissed, Dismissed::NONE);
             events
         }
 
@@ -1118,7 +1165,7 @@ mod tests {
             desk.seat.route_input(press, &desk.surfaces),
             Routing {
                 events: vec![("upper", LEAVE)],
-                hidden: Some("launcher"),
+                dismissed: LAUNCHER.dismissed(),
             }
         );
         assert_eq!(
@@ -1131,10 +1178,12 @@ mod tests {
     }
 
     #[test]
-    fn a_press_that_hides_the_launcher_does_not_end_an_earlier_press() {
-        for release_order in [
-            [MouseButton::Left, MouseButton::Right],
-            [MouseButton::Right, MouseButton::Left],
+    fn a_press_that_dismisses_a_surface_does_not_end_an_earlier_press() {
+        for (dismissed, release_order) in [
+            (LAUNCHER, [MouseButton::Left, MouseButton::Right]),
+            (LAUNCHER, [MouseButton::Right, MouseButton::Left]),
+            (MENU, [MouseButton::Left, MouseButton::Right]),
+            (MENU, [MouseButton::Right, MouseButton::Left]),
         ] {
             let mut desk = Desk::with_two_windows();
             desk.move_to((210, 210));
@@ -1148,18 +1197,87 @@ mod tests {
                 desk.seat.route_input(press, &desk.surfaces),
                 Routing {
                     events: Vec::new(),
-                    hidden: Some("launcher"),
+                    dismissed: dismissed.dismissed(),
                 }
             );
-            desk.hide("launcher");
+            desk.close(dismissed.name);
             assert_eq!(desk.move_to((211, 211)), [("upper", motion(11, 11))]);
             let events = release_order.map(|button| desk.button(button, ButtonState::Released));
             assert_eq!(
                 events.concat(),
                 [("upper", left_button(ButtonState::Released))],
-                "{release_order:?}"
+                "{} {release_order:?}",
+                dismissed.name
             );
         }
+    }
+
+    #[test]
+    fn a_popup_has_the_keyboard_before_each_other_surface() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(BAR);
+        desk.seat.activate("bar", &desk.surfaces);
+        assert_eq!(
+            desk.open(MENU),
+            [("bar", focus(false)), ("menu", focus(true))]
+        );
+        assert_eq!(desk.open(LAUNCHER), [], "the launcher opens below the menu");
+        assert_eq!(desk.type_key(KEY_A), [("menu", Some('a'))]);
+        assert_eq!(
+            desk.close("menu"),
+            [("menu", focus(false)), ("launcher", focus(true))]
+        );
+        desk.hide("launcher");
+        assert_eq!(desk.type_key(KEY_A), [("bar", Some('a'))]);
+    }
+
+    #[test]
+    fn a_press_outside_a_popup_has_no_other_effect() {
+        let mut desk = Desk::with_two_windows();
+        desk.move_to((210, 210));
+        desk.open(MENU);
+        assert_eq!(
+            desk.seat.route_input(press, &desk.surfaces),
+            Routing {
+                events: vec![("upper", LEAVE)],
+                dismissed: MENU.dismissed(),
+            }
+        );
+        assert_eq!(
+            desk.close("menu"),
+            [("menu", focus(false)), ("lower", focus(true))],
+            "the pressed window does not get the focus"
+        );
+        assert_eq!(desk.release(), [("upper", motion(10, 10))]);
+    }
+
+    #[test]
+    fn a_press_on_a_popup_keeps_the_focused_window() {
+        let mut desk = Desk::with_two_windows();
+        desk.move_to((230, 230));
+        assert_eq!(
+            desk.open(MENU),
+            [
+                ("upper", LEAVE),
+                ("menu", motion(10, 10)),
+                ("lower", focus(false)),
+                ("menu", focus(true)),
+            ]
+        );
+        assert_eq!(desk.press(), [("menu", left_button(ButtonState::Pressed))]);
+        assert_eq!(
+            desk.close("menu"),
+            [
+                ("menu", LEAVE),
+                ("menu", focus(false)),
+                ("lower", focus(true)),
+            ]
+        );
+        assert_eq!(
+            desk.release(),
+            [("upper", motion(30, 30))],
+            "the window did not get the press"
+        );
     }
 
     #[test]

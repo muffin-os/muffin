@@ -47,8 +47,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Response, unexpected_area};
-
 /// Identifies the surface of one connection. The id stays the same when the client replaces the
 /// surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

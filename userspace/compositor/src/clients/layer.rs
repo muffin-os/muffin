@@ -74,14 +74,7 @@ impl Clients {
         options: LayerOptions,
         screen: &mut Screen,
     ) -> io::Result<()> {
-        let old = self
-            .clients
-            .get_mut(&id)
-            .and_then(|client| client.top_level.take());
-        if let Some(old) = old {
-            old.close(screen, self.is_probing)?;
-            self.finish_close(id, screen)?;
-        }
+        self.close_surface(id, screen)?;
         self.layers.add(id, options);
         let surface = ClientSurface::new(
             self.layers.place(&options.placement),
@@ -135,19 +128,20 @@ impl Clients {
         }
     }
 
-    fn finish_layer_hide(&mut self, id: ClientId, screen: &mut Screen) {
+    fn finish_hide(&mut self, id: ClientId, screen: &mut Screen) {
         if let Some(options) = self.layers.options(id) {
             println!("compositor: layer {} hidden", options.role.name());
         }
         if let Some(surface) = self.surface_mut(id) {
             surface.hide(screen.scene_mut().surfaces_mut());
         }
+        self.close_popup_tree(id, screen);
         // The next `Show` must not take the keyboard again.
         self.update_seat(screen, |seat, surfaces| seat.end_activation(id, surfaces));
     }
 
     fn end_activation(&mut self, id: ClientId, screen: &Screen) {
-        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, screen);
+        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
         let events = self.seat.end_activation(id, &surfaces);
         self.send(events);
     }
@@ -168,8 +162,7 @@ impl Clients {
         }
         self.waiting_keys.end_wait_for(Awaited::NewWindow);
         self.push_event(id, Event::Layer(LayerEvent::Activate(activation)));
-        let options = self.layers.options(id);
-        if options.is_some_and(|options| options.keyboard_mode == KeyboardMode::OnActivation) {
+        if self.layers.options(id).keyboard_mode == KeyboardMode::OnActivation {
             self.update_seat(screen, |seat, surfaces| seat.activate(id, surfaces));
             // A hidden surface does this at its `Show`, because its client can decide not to
             // show it.

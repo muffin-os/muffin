@@ -1,5 +1,4 @@
-//! The messages of the `window` area. One connection has one surface at most: a
-//! window or a layer surface of the [`layer`](crate::layer) area.
+//! The messages of the `window` area.
 //!
 //! A client opens its window with these steps:
 //!
@@ -13,9 +12,8 @@
 //! `Finish` for the new buffer. Such a `Configure` comes when a layer surface
 //! changes the work area, because `OpenWindow` gives a place in the work area.
 //!
-//! `Configure`, `NewBuffer`, `Damage`, `Finish` and `Destroy` are also for a layer
-//! surface. They then apply to it in place of a window. The other messages with a
-//! window are only for a window.
+//! `Configure`, `NewBuffer`, `Damage`, `Finish` and `Destroy` are also for a layer surface and for
+//! a popup.
 //!
 //! A new client uses `OpenWindow`. The request `NewWindow` is for a client
 //! that decides the place of its window itself. It gives a window with its first
@@ -179,7 +177,9 @@ pub struct DamageResponse {}
 
 /// Ends a frame: every rectangle marked by `Damage` since the last `Finish`
 /// reaches the screen before the response. The part of the window outside
-/// the screen is not shown.
+/// the screen is not shown. The frame of a surface that the user cannot see, for example a hidden
+/// layer surface or a window on a different workspace, reaches the screen when the surface
+/// appears.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FinishRequest {
     /// `fence` is the GPU fence id of the last submit that wrote the window.

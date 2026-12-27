@@ -28,6 +28,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::layer::{LayerEvent, LayerRequest, LayerResponse};
+use crate::popup::{PopupEvent, PopupRequest, PopupResponse};
 use crate::seat::{SeatEvent, SeatRequest, SeatResponse};
 use crate::window::{ConfigureEvent, WindowEvent, WindowRequest, WindowResponse};
 
@@ -44,6 +45,7 @@ pub const MAX_MESSAGE_BYTES: u32 = 1024 * 1024;
 pub enum Request {
     Window(WindowRequest),
     Layer(LayerRequest),
+    Popup(PopupRequest),
     Seat(SeatRequest),
 }
 
@@ -51,6 +53,7 @@ pub enum Request {
 pub enum Response {
     Window(WindowResponse),
     Layer(LayerResponse),
+    Popup(PopupResponse),
     Seat(SeatResponse),
 }
 
@@ -62,6 +65,7 @@ fn unexpected_response(response: &impl fmt::Debug) -> io::Error {
 pub enum Event {
     Window(WindowEvent),
     Layer(LayerEvent),
+    Popup(PopupEvent),
     Seat(SeatEvent),
 }
 

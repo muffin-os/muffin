@@ -1,8 +1,5 @@
-//! The messages of the `layer` area. A layer surface is a part of the system
-//! that is not a window, for example the menu bar or the launcher.
-//!
-//! One connection has one surface at most: a window or a layer surface. A
-//! program with more surfaces opens one connection for each of them.
+//! The messages of the `layer` area. A layer surface is a part of the system that is not a
+//! window, for example the menu bar or the launcher.
 //!
 //! A client shows its layer surface with these steps:
 //!
@@ -43,10 +40,6 @@ pub const MAX_FADE_TIME: Duration = Duration::from_millis(100);
 pub enum LayerRole {
     Desktop,
     Bar,
-    /// The screen shows a maximum of one launcher or one shortcut sheet. A `Show`
-    /// of one of them hides the one that is visible at that time. A press outside
-    /// the launcher hides it, and no surface gets that press or its release. A press
-    /// is outside the launcher when the launcher does not have the pointer.
     Launcher,
     ShortcutSheet,
     Notification,
@@ -81,11 +74,12 @@ pub enum KeyboardMode {
     /// surface hides or closes, when the client sends [`ReleaseKeyboardRequest`],
     /// when a window gets a press, and when a different surface with this mode gets
     /// an [`ActivateEvent`]. The activated surface has the keyboard while it is
-    /// visible and no surface with [`KeyboardMode::Exclusive`] is visible.
+    /// visible, no surface with [`KeyboardMode::Exclusive`] is visible, and no popup
+    /// takes the keyboard.
     OnActivation,
-    /// The surface has the keyboard for the full time that it is visible. When more
-    /// surfaces with this mode are visible, only the last shown one has the
-    /// keyboard.
+    /// The surface has the keyboard for the full time that it is visible, with the
+    /// exception of the time in which a popup takes the keyboard. When more surfaces
+    /// with this mode are visible, only the last shown one has the keyboard.
     Exclusive,
 }
 
@@ -187,9 +181,9 @@ pub struct HideResponse {}
 /// Ends the activation of the surface, as [`KeyboardMode::OnActivation`] tells. It
 /// has no effect on a surface that is not activated.
 ///
-/// A client that got an [`ActivateEvent`] also sends this request when it does not
-/// show its hidden surface. Otherwise the surface can take the keyboard at a later
-/// `Show`.
+/// A client with the mode [`KeyboardMode::OnActivation`] that got an [`ActivateEvent`]
+/// also sends this request when it does not show its hidden surface. Otherwise the
+/// surface can take the keyboard at a later `Show`.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseKeyboardRequest {}
 

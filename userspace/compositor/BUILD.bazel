@@ -197,6 +197,7 @@ rust_binary(
         ":cursor",
         ":heartbeat",
         ":layers",
+        ":popups",
         ":scene",
         ":seat",
         "//kernel/abi",
