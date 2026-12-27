@@ -1,6 +1,7 @@
 mod action;
 mod catalogue;
 mod choice;
+mod file;
 mod settings;
 mod shortcut;
 mod shortcut_table;
@@ -9,6 +10,7 @@ mod value;
 pub use action::{Action, ActionGroup, Direction, WorkspaceNumber};
 pub use catalogue::{SelectOption, SettingKind, SliderStep};
 pub use choice::Choice;
+pub use file::{LoadError, LoadedSettings, RefusedValue, SETTINGS_PATH, ValueError};
 pub use settings::{Setting, SettingKey, Settings, UnknownSettingKey};
 pub use shortcut::{
     Key, KeyCharacter, Modifier, Modifiers, NamedKey, ParseShortcutError, Shortcut,

@@ -35,9 +35,9 @@ impl ShortcutTable {
         Ok(())
     }
 
-    /// Makes the table from all changes together, because the shortcut of one
-    /// change can be the default of an action that a different change moves
-    /// away. An action whose change is refused keeps its default.
+    // Two changes can exchange the defaults of two actions. If we checked each
+    // change alone, the first one would be a conflict. Thus the table gets all
+    // changes before we look for conflicts.
     pub(crate) fn from_changes(
         changes: BTreeMap<Action, Shortcut>,
     ) -> (Self, Vec<(Action, ShortcutError)>) {
@@ -49,22 +49,24 @@ impl ShortcutTable {
                 Err(error) => refused.push((action, error)),
             }
         }
-        // The removal of a change can give the action a default that a
-        // different change uses. Thus the search starts again after each one.
-        while let Some((action, error)) = table.find_conflicting_change() {
-            table.changed.remove(&action);
+        // An action that loses its change gets its default again, and a
+        // different change can use this default. Thus the search starts again.
+        while let Some((action, error)) = table.last_conflicting_override() {
+            table.overrides.remove(&action);
             refused.push((action, error));
         }
         (table, refused)
     }
 
-    /// Finds the last change that has the shortcut of a different action. The
-    /// defaults have no conflict, so each conflict includes a change.
-    fn find_conflicting_change(&self) -> Option<(Action, ShortcutError)> {
-        self.changed.iter().rev().find_map(|(&action, &shortcut)| {
-            let error = self.check_conflict(action, shortcut).err()?;
-            Some((action, error))
-        })
+    fn last_conflicting_override(&self) -> Option<(Action, ShortcutError)> {
+        // The defaults have no conflict, so each conflict includes an override.
+        self.overrides
+            .iter()
+            .rev()
+            .find_map(|(&action, &shortcut)| {
+                let error = self.check_conflict(action, shortcut).err()?;
+                Some((action, error))
+            })
     }
 
     fn check_conflict(&self, action: Action, shortcut: Shortcut) -> Result<(), ShortcutError> {
@@ -191,5 +193,51 @@ mod tests {
             Err(ShortcutError::ApplicationShortcutWithSuper)
         );
         assert_eq!(table, ShortcutTable::default());
+    }
+
+    #[test]
+    fn given_changes_that_exchange_two_defaults_when_made_then_both_apply() {
+        let (table, refused) = ShortcutTable::from_changes(BTreeMap::from([
+            (Action::CloseWindow, shortcut("Super+F")),
+            (Action::FillWorkspace, shortcut("Super+Q")),
+        ]));
+
+        assert_eq!(refused, []);
+        assert_eq!(table.action(shortcut("Super+F")), Some(Action::CloseWindow));
+        assert_eq!(
+            table.action(shortcut("Super+Q")),
+            Some(Action::FillWorkspace)
+        );
+    }
+
+    #[test]
+    fn given_refused_change_whose_default_is_taken_when_made_then_both_get_defaults() {
+        // `ResizeWindow` has the shortcut of `OpenLauncher`, so it goes back to
+        // `Super+R`. `CloseWindow` then has a conflict with it.
+        let (table, refused) = ShortcutTable::from_changes(BTreeMap::from([
+            (Action::CloseWindow, shortcut("Super+R")),
+            (Action::ResizeWindow, shortcut("Super+Space")),
+        ]));
+
+        assert_eq!(table, ShortcutTable::default());
+        assert_eq!(
+            refused,
+            [
+                (
+                    Action::ResizeWindow,
+                    ShortcutError::Conflict {
+                        shortcut: shortcut("Super+Space"),
+                        owner: Action::OpenLauncher,
+                    }
+                ),
+                (
+                    Action::CloseWindow,
+                    ShortcutError::Conflict {
+                        shortcut: shortcut("Super+R"),
+                        owner: Action::ResizeWindow,
+                    }
+                ),
+            ]
+        );
     }
 }
