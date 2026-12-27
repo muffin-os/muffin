@@ -117,10 +117,6 @@ impl FakeCompositor {
                     assert_ne!(self.drop_outline, *outline);
                     self.drop_outline = *outline;
                 }
-                Effect::DropOutline(outline) => {
-                    assert_ne!(self.drop_outline, *outline);
-                    self.drop_outline = *outline;
-                }
                 Effect::Snapshot(snapshot) => {
                     assert_ne!(self.snapshot, *snapshot);
                     self.snapshot = snapshot.clone();
@@ -627,6 +623,30 @@ fn split_between_two_windows_one_above_the_other_moves_with_the_pointer() {
         compositor.controller.cursor_override(),
         Some(CursorShape::ResizeVertical)
     );
+}
+
+#[test]
+fn drag_continues_until_the_release_or_until_its_target_goes_away() {
+    let mut compositor = FakeCompositor::with_windows_of_user(&[A, B]);
+    assert!(!compositor.controller.is_dragging());
+
+    compositor.press_gap(640, 100).unwrap();
+    assert!(compositor.controller.is_dragging());
+    compositor.release();
+    assert!(!compositor.controller.is_dragging());
+    compositor.press_gap(640, 100).unwrap();
+    compositor.open_by_application(C, "terminal");
+    assert!(!compositor.controller.is_dragging());
+
+    compositor.drag_window(A, 100, 40);
+    assert!(compositor.controller.is_dragging());
+    compositor.close(C);
+    assert!(compositor.controller.is_dragging());
+    compositor.close(A);
+    assert!(!compositor.controller.is_dragging());
+
+    compositor.run(Action::ResizeWindow);
+    assert!(!compositor.controller.is_dragging());
 }
 
 #[test]

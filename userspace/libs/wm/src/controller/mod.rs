@@ -351,13 +351,9 @@ impl Controller {
         Ok(self.update())
     }
 
-    /// Tells if the user drags a gap or a window. The drag ends at
-    /// [`Controller::release_pointer`]. It also ends before that in these cases:
-    ///
-    /// - The size change mode starts.
-    /// - The dragged window closes, or it is not on the active workspace.
-    /// - The dragged gap is no longer between the same two windows on the
-    ///   active workspace, or one window hides the others there.
+    /// The drag of a gap or a window can end before
+    /// [`Controller::release_pointer`], for example when the dragged window
+    /// closes.
     pub fn is_dragging(&self) -> bool {
         matches!(self.mode, Mode::DragGap { .. } | Mode::DragWindow { .. })
     }
@@ -414,6 +410,15 @@ impl Controller {
             self.interrupt_mode();
             self.mode = Mode::ChangeSize { focused };
         }
+    }
+
+    fn interrupt_mode(&mut self) {
+        if self.is_dragging() {
+            // The user still holds the button, and the next position of the pointer can come
+            // much later. The cursor must not keep the shape of a gap until then.
+            self.pointer = None;
+        }
+        self.mode = Mode::Idle;
     }
 
     fn can_continue_mode(&self) -> bool {

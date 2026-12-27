@@ -7,23 +7,12 @@ use compositor_seat::{FramePart, PressedKey, WindowManagement};
 use gfx::api::Rect;
 use muffin_settings::{Action, WorkspaceNumber};
 use muffin_wm::controller::{self, Controller, Effect, Screen};
-use muffin_wm::layout::{self, Point, WindowId};
+use muffin_wm::layout::{self, LayoutError, Point, WindowId};
 use muffin_wm::workspace::{DisplayId, NewWindow, Snapshot};
 
 use crate::{Config, keys};
 
 const DISPLAY: DisplayId = DisplayId(0);
-
-// egui finds a double press in a window with the same time and the same distance. The user must
-// not feel a difference between a title bar and the content of a window.
-const MAX_DOUBLE_PRESS_INTERVAL: Duration = Duration::from_millis(300);
-// A hand that is not calm moves the pointer a little during a press. This must not start a drag.
-const MAX_STILL_PRESS_DISTANCE_UNSCALED_PX: f32 = 6.0;
-
-/// The drag of a window starts when the pointer moved more than this distance after the
-/// press, at a scale of 1. Thus a hand that is not calm does not start a drag.
-/// The two presses of a double press have this distance at most. egui has the same distance.
-const MAX_PRESS_DISTANCE_PX: f32 = 6.0;
 
 // egui finds a double press in a window with the same time and the same distance. The user must
 // not feel a difference between a title bar and the content of a window.
@@ -338,12 +327,7 @@ impl WindowManager {
     }
 
     fn forget_press(&mut self, window: WindowId) {
-        self.hold.take_if(|hold| match *hold {
-            // `WindowManager::add` ends this hold when the controller ends the drag.
-            Hold::Drag => false,
-            Hold::TitleBar(TitleBarPress { window: held, .. })
-            | Hold::CloseButton { window: held } => held == window,
-        });
+        self.hold.take_if(|hold| hold.window() == window);
         self.last_title_bar_press
             .take_if(|press| press.window == window);
         self.pointer.take_if(
@@ -355,16 +339,10 @@ impl WindowManager {
         self.controller.end_size_change();
     }
 
-    fn add(&mut self, effects: Vec<Effect>) {
-        for effect in effects {
-            match effect {
-                Effect::Cursor(shape) => self.cursor_override = shape.map(protocol_shape),
-                effect => {
-                    if let Effect::Hide(window) = effect {
-                        self.forget_press(window);
-                    }
-                    self.effects.push(effect);
-                }
+    fn receive_effects(&mut self, effects: Vec<Effect>) {
+        for effect in &effects {
+            if let Effect::Hide(window) = *effect {
+                self.forget_press(window);
             }
         }
         self.effects.extend(effects);
@@ -884,6 +862,64 @@ mod tests {
                 desk.release();
                 assert_eq!(desk.windows.take_effects(), []);
             }
+        }
+    }
+
+    #[test]
+    fn the_hold_of_a_drag_ends_when_its_window_or_its_gap_goes_away() {
+        type Change = fn(&mut WindowManager);
+        let close: Change = |windows| windows.close_window(WindowId(1)).unwrap();
+        let cover: Change = |windows| windows.set_full_screen(WindowId(1), true).unwrap();
+        let leave: Change = |windows| windows.go_to_workspace(WorkspaceNumber::new(2).unwrap());
+        let gap_of_2_and_3 = (900, 400);
+        for (is_gap, change) in [
+            (false, close),
+            (false, leave),
+            (true, close),
+            (true, cover),
+            (true, leave),
+        ] {
+            for setting in ["", "window.focus: pointer\n"] {
+                let mut desk = Desk::with_windows(3, load("hold", setting, ""));
+                desk.windows.focus_window(WindowId(1)).unwrap();
+                if is_gap {
+                    desk.move_pointer((640, 300), PointerPlace::Desktop);
+                    assert!(desk.try_start_drag((640, 300)));
+                } else {
+                    desk.press_left_button_on_frame(1, FramePart::TitleBar, (100, 20));
+                    desk.move_pointer(gap_of_2_and_3, PointerPlace::Desktop);
+                }
+                assert!(desk.windows.holds_pointer());
+                assert!(desk.windows.cursor_override().is_some());
+
+                change(&mut desk.windows);
+                desk.apply_effects();
+                assert!(!desk.windows.holds_pointer());
+                assert_eq!(desk.windows.cursor_override(), None);
+                assert_eq!(desk.outline, None);
+
+                desk.release();
+                assert_eq!(desk.windows.take_effects(), []);
+            }
+        }
+    }
+
+    #[test]
+    fn the_hold_of_a_drag_stays_when_a_different_window_closes() {
+        for is_gap in [false, true] {
+            let mut desk = Desk::with_windows(3, Config::default());
+            if is_gap {
+                desk.move_pointer((640, 300), PointerPlace::Desktop);
+                assert!(desk.try_start_drag((640, 300)));
+            } else {
+                desk.press_left_button_on_frame(1, FramePart::TitleBar, (100, 20));
+                desk.move_pointer((900, 300), PointerPlace::WindowContent);
+            }
+            let shape = desk.windows.cursor_override();
+            assert!(shape.is_some());
+            desk.windows.close_window(WindowId(3)).unwrap();
+            assert!(desk.windows.holds_pointer());
+            assert_eq!(desk.windows.cursor_override(), shape);
         }
     }
 
