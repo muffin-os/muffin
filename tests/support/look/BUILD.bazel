@@ -1,0 +1,17 @@
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# This crate is not a part of `//tests/support`, because the tests without a screen must not
+# depend on the theme.
+rust_library(
+    name = "look",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "test_look",
+    edition = "2024",
+    deps = [
+        "//tests/support",
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+    ],
+)

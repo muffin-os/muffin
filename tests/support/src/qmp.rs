@@ -107,11 +107,17 @@ pub fn input_event(event: &str) -> String {
     format!("{{\"execute\":\"input-send-event\",\"arguments\":{{\"events\":[{event}]}}}}")
 }
 
+fn motion(axis: char, value: i32) -> String {
+    format!("{{\"type\":\"rel\",\"data\":{{\"axis\":\"{axis}\",\"value\":{value}}}}}")
+}
+
 /// Returns a relative mouse movement on `axis`, which is `x` or `y`.
 pub fn mouse_motion(axis: char, value: i32) -> String {
-    input_event(&format!(
-        "{{\"type\":\"rel\",\"data\":{{\"axis\":\"{axis}\",\"value\":{value}}}}}"
-    ))
+    input_event(&motion(axis, value))
+}
+
+pub fn mouse_move(dx: i32, dy: i32) -> String {
+    input_event(&format!("{},{}", motion('x', dx), motion('y', dy)))
 }
 
 /// Returns a press or a release of `button`, which is `left`, `right` or
@@ -137,7 +143,13 @@ pub fn key_event(qcode: &str, is_down: bool) -> String {
 /// `key_stroke` returns a press and a release of the key with the QEMU code
 /// `qcode` as one command.
 pub fn key_stroke(qcode: &str) -> String {
-    input_event(&format!("{},{}", key(qcode, true), key(qcode, false)))
+    key_chord(&[qcode])
+}
+
+pub fn key_chord(qcodes: &[&str]) -> String {
+    let presses = qcodes.iter().map(|qcode| key(qcode, true));
+    let releases = qcodes.iter().rev().map(|qcode| key(qcode, false));
+    input_event(&presses.chain(releases).collect::<Vec<_>>().join(","))
 }
 
 /// Sends `commands` in sequence again and again until QEMU closes the

@@ -2,13 +2,12 @@
 //! the screen, because QMP `screendump` has no surface with virgl.
 
 use std::collections::HashSet;
-use std::env;
-use std::fs;
 use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use std::{env, fs};
 
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -37,10 +36,8 @@ pub fn qemu_args(socket: &Path) -> [String; 2] {
     ["-vnc".to_owned(), format!("unix:{}", socket.display())]
 }
 
-fn output_path(file_name: &str) -> PathBuf {
-    env::var_os("TEST_UNDECLARED_OUTPUTS_DIR")
-        .map_or_else(env::temp_dir, PathBuf::from)
-        .join(file_name)
+pub(crate) fn test_outputs_dir() -> PathBuf {
+    env::var_os("TEST_UNDECLARED_OUTPUTS_DIR").map_or_else(env::temp_dir, PathBuf::from)
 }
 
 /// This is an RGB image. Its rows start at the top.
@@ -49,13 +46,13 @@ pub struct Image {
     pub height: u32,
     pub rgb: Vec<u8>,
 }
+
+impl Image {
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
-
-impl Image {
     /// This function returns `None` when (`x`, `y`) is outside the image.
     pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 3]> {
         if x >= self.width || y >= self.height {
@@ -77,9 +74,13 @@ impl Image {
     /// undeclared test outputs of Bazel, or into the temporary directory
     /// outside Bazel. It returns the path of the file.
     pub fn save(&self, file_name: &str) -> io::Result<PathBuf> {
-        let path = output_path(file_name);
-        fs::write(&path, self.png())?;
+        let path = test_outputs_dir().join(file_name);
+        self.save_as(&path)?;
         Ok(path)
+    }
+
+    pub fn save_as(&self, path: &Path) -> io::Result<()> {
+        fs::write(path, self.png())
     }
 
     /// This function encodes the image as a PNG with stored (uncompressed)

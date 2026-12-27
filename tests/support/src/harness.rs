@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 /// Overall wall-clock budget for a single boot. QEMU under TCG in CI is slow.
-const DEFAULT_DEADLINE: Duration = Duration::from_secs(180);
+pub(crate) const DEFAULT_DEADLINE: Duration = Duration::from_secs(180);
 
 /// Paths to the images and firmware a single test boots.
 ///
@@ -281,10 +281,7 @@ impl KernelTest {
         loop {
             let now = Instant::now();
             if now >= deadline {
-                fail(
-                    &mut child,
-                    "deadline expired before QEMU exited".to_owned(),
-                );
+                fail(&mut child, "deadline expired before QEMU exited".to_owned());
             }
             match rx.recv_timeout(deadline - now) {
                 Ok(Err(e)) => fail(&mut child, format!("serial read failed: {e}")),
@@ -302,10 +299,7 @@ impl KernelTest {
                     transcript.push(line);
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    fail(
-                        &mut child,
-                        "deadline expired before QEMU exited".to_owned(),
-                    );
+                    fail(&mut child, "deadline expired before QEMU exited".to_owned());
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
