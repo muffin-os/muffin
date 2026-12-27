@@ -1,0 +1,51 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_library(
+    name = "parts",
+    srcs = ["parts.rs"],
+    crate_name = "ui_style_parts",
+    edition = "2024",
+    deps = ["//userspace/libs/theme"],
+)
+
+rust_binary(
+    name = "ui-style",
+    srcs = ["demo/main.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":parts",
+        "//tests/support/guest",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+[
+    ui_test(
+        name = name,
+        srcs = ["ui_style.rs"],
+        contents = {
+            "etc/muffin/settings.yaml": "theme: {}\nscale: {}\n".format(theme, scale_percent),
+        },
+        files = {"bin/ui-style": ":ui-style"},
+        rustc_env = {
+            "UI_STYLE_SCALE_PERCENT": scale_percent,
+            "UI_STYLE_THEME": theme,
+        },
+        services = ["ui-style"],
+        deps = [
+            ":parts",
+            "//tests/support/look",
+            "//userspace/libs/settings",
+            "//userspace/libs/theme",
+        ],
+    )
+    for name, theme, scale_percent in [
+        ("light", "light", "100"),
+        ("dark", "dark", "100"),
+        ("scale2", "light", "200"),
+    ]
+]
