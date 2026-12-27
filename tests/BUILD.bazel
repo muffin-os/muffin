@@ -419,8 +419,8 @@ ext2_image(
         "bin/compositor": "//userspace/compositor",
         "bin/compositor-demo": "//userspace/compositor-demo",
     },
-    # Three std debug binaries do not fit into the 64M default.
-    image_size = "128M",
+    # The four std debug binaries do not fit into 128M.
+    image_size = "256M",
 )
 
 ext2_image(
