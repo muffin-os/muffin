@@ -21,6 +21,22 @@ rust_test(
     size = "small",
 )
 
+# The scene has no device code, so it builds and tests on the host.
+rust_library(
+    name = "scene",
+    srcs = glob(["src/scene/*.rs"]),
+    crate_name = "compositor_scene",
+    crate_root = "src/scene/lib.rs",
+    edition = "2024",
+    deps = ["//userspace/libs/gfx"],
+)
+
+rust_test(
+    name = "scene_test",
+    crate = ":scene",
+    size = "small",
+)
+
 rust_binary(
     name = "compositor",
     srcs = ["src/main.rs"] + glob(["src/clients/**/*.rs"]),
