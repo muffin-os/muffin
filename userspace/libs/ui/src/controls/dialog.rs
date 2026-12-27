@@ -204,25 +204,8 @@ impl<'a> Dialog<'a> {
     ///
     /// `title` is a statement or a question that says what occurs. It is also the
     /// identity of the dialog, so do not change it while the dialog is open.
-    ///
-    /// When the dialog opens, the first control of the contents that is visible and
-    /// enabled has the focus. If the dialog cuts off a part of that control, the
-    /// contents scroll to it. If the contents have no such control, the view with the
-    /// text has it if it is visible and scrolls, or else the primary button. If that
-    /// button is disabled, `Cancel` has the focus. If the contents request the focus for
-    /// a control, that control has it. Request it when the contents start with a list
-    /// or with a scroll view of their own. If the window has no space for the contents but
-    /// shows the buttons, a button has the focus.
-    ///
-    /// The contents also scroll when a new size of the window hides a part of the
-    /// control with the focus. They do not scroll below a mouse button that is down, or
-    /// after the user moved all of the control out of the view with the wheel. The next
-    /// press of a key that is not a modifier key then shows the control that has the
-    /// focus. If the user presses a control that is partly hidden and that gets the focus,
-    /// the contents scroll to it after the release. This paragraph does not apply to a
-    /// list, which scrolls to its current row itself after a key that it uses.
-    pub const fn primary(title: &'a str, action: &'a str) -> Self {
-        Self::new(Kind::Primary, title, action)
+    pub const fn primary(title: &'a str, action_label: &'a str) -> Self {
+        Self::new(Kind::Primary, title, action_label)
     }
 
     /// A dialog for a command that the user cannot undo. It has a warning icon and a
@@ -891,7 +874,11 @@ impl FixedPlaces {
 struct AddedBody<R> {
     shown: ShownBody<R>,
     bottom: f32,
-    first_control: Option<Id>,
+    focus: BodyFocus,
+}
+
+struct BodyFocus {
+    first_focusable: Option<Id>,
     focused_control: Option<FocusedControl>,
 }
 

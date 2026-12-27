@@ -114,10 +114,7 @@ impl Control {
         self
     }
 
-    /// The control has rows and scrolls to its current row itself. This is for a list.
-    /// Its place can be only a part of the rows, from the top of the view to the last
-    /// row.
-    pub(crate) const fn has_rows(mut self) -> Self {
+    pub(crate) const fn with_rows(mut self) -> Self {
         self.keys.has_rows = true;
         self
     }
@@ -164,14 +161,6 @@ impl Control {
                 button.activity_on(self.id),
                 button.is_up_or_held_on(ctx, self.id),
             )
-        };
-
-        // `Response::hovered` is not correct after a press and a move in one
-        // frame. egui keeps the hits for one frame after the cursor leaves the
-        // window.
-        let is_top_widget = ui.ctx().viewport(|viewport| {
-            let top = viewport.hits.click.or(viewport.hits.drag);
-            top.is_some_and(|widget| widget.id == self.id)
         });
 
         let is_hit = is_hit_by_cursor(ctx, self.id);
@@ -396,7 +385,6 @@ impl PrimaryMouseButton {
         self.held.as_ref().is_some_and(|held| held.is_on(control))
             || !ctx.input(|input| input.pointer.primary_down())
     }
-}
 
     fn begin_pass(&mut self, ctx: &Context) {
         self.pressed_in_pass.clear();

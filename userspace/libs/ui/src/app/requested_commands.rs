@@ -8,12 +8,11 @@ use crate::controls::menu::{CommandId, Menu};
 use crate::overlay::OverlayHost;
 
 #[derive(Clone, Default)]
-struct RequestedCommands {
-    /// The ids of the commands. The oldest one is the first one.
-    ids: VecDeque<String>,
-    /// The number of the oldest commands for which a pass already found an open menu or
-    /// dialog.
-    blocked_count: usize,
+struct WaitingCommands {
+    // An open menu or dialog blocked these commands in the last call of `take`. They are older
+    // than the commands of `unexamined`.
+    blocked: VecDeque<CommandId>,
+    unexamined: VecDeque<CommandId>,
 }
 
 /// Starts a command of the menus for a system client, for example for the launcher.
@@ -32,9 +31,6 @@ pub fn request_command(ctx: &Context, id: String) {
     });
 }
 
-/// Takes the oldest command that is possible in `menus`, and drops the commands before it.
-/// If a menu or a dialog has the keyboard, returns no command. It then drops the commands
-/// that an earlier pass also did not run for this reason.
 pub(super) fn take(ctx: &Context, menus: &[Menu]) -> Option<CommandId> {
     let mut waiting: WaitingCommands = ctx.data_mut(|data| data.remove_temp(Id::NULL))?;
     let command = if OverlayHost::keyboard_layer(ctx).is_some() {
