@@ -49,6 +49,8 @@ pub struct Seat<Id> {
     keyboard_focus: Option<Id>,
     /// The focused window has the press of these keys and not their release.
     held_keys: BTreeSet<KeyCode>,
+    /// The user typed text after the last movement of the mouse.
+    is_typing: bool,
 }
 
 impl<Id: Copy + Eq> Seat<Id> {
@@ -72,6 +74,17 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.pointer
     }
 
+    /// Returns the surface that gets the pointer events.
+    #[must_use]
+    pub fn pointer_surface(&self) -> Option<Id> {
+        self.pointer_focus.map(|focus| focus.surface)
+    }
+
+    #[must_use]
+    pub fn is_cursor_visible(&self) -> bool {
+        !self.has_typed_since_mouse_motion
+    }
+
     /// Selects the windows that get one event of an input device.
     pub fn route_input(
         &mut self,
@@ -79,6 +92,9 @@ impl<Id: Copy + Eq> Seat<Id> {
         windows: &impl Windows<Id = Id>,
     ) -> Vec<(Id, SeatEvent)> {
         let mut events = Vec::new();
+        if let Event::Motion { .. } = event {
+            self.has_typed_since_mouse_motion = false;
+        }
         match event {
             Event::Key { code, state } => self.change_key(code, state, &mut events),
             Event::Wheel { delta } => self.send_to_pointer_focus(
@@ -284,7 +300,8 @@ impl<Id: Copy + Eq> Seat<Id> {
                 .filter(|c| !c.is_control() && !modifiers.is_ctrl_down && !modifiers.is_alt_down),
             modifiers,
         };
-        events.push((window, SeatEvent::Key(key)));
+        self.is_typing |= key.change.typed().is_some();
+        events.push((surface, SeatEvent::Key(key)));
     }
 
     fn focus_window(&mut self, window: Option<Id>, events: &mut Vec<(Id, SeatEvent)>) {
@@ -822,6 +839,26 @@ mod tests {
         assert_eq!(desk.key(KEY_A, KeyState::Repeated), []);
         assert_eq!(desk.key(KEY_A, KeyState::Released), []);
         assert_eq!(desk.type_key(KEY_B), [("upper", Some('b'))]);
+    }
+
+    #[test]
+    fn typed_text_hides_the_cursor_until_the_mouse_moves() {
+        let mut desk = Desk::with_two_windows();
+        desk.move_to((0, 0));
+        desk.type_key(KeyCode::ENTER);
+        assert!(desk.seat.is_cursor_visible(), "Enter gives no text");
+        desk.type_key(KEY_A);
+        assert!(!desk.seat.is_cursor_visible());
+        desk.press();
+        desk.release();
+        assert!(!desk.seat.is_cursor_visible(), "the mouse did not move");
+        desk.input(Event::Motion { dx: -1, dy: 0 });
+        assert!(desk.seat.is_cursor_visible(), "also at the screen edge");
+
+        desk.close("lower");
+        desk.close("upper");
+        desk.type_key(KEY_A);
+        assert!(desk.seat.is_cursor_visible(), "no window gets the text");
     }
 
     #[test]

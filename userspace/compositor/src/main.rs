@@ -20,14 +20,17 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
 use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
-use compositor_cursor::arrow::{Fill, Outline};
-use compositor_cursor::pointer::Buttons;
+use compositor_cursor::Cursor;
+use compositor_cursor::pointer::{Buttons, Pointer};
+use compositor_cursor::sprite::CursorColors;
 use compositor_protocol::SOCKET_PATH;
+use compositor_protocol::seat::CursorShape;
 use compositor_scene::Screen;
 use compositor_seat::open_input;
 use gfx::error::GfxError;
 use libinput::DeviceEvent;
 use muffin_sys::Errno;
+use muffin_theme::{Base, Focus, Rgb, Role, Scale, Theme};
 
 use crate::clients::{ClientEvent, Clients, SocketReader};
 
@@ -84,52 +87,71 @@ fn start_input(events: &Sender<Event>) -> io::Result<()> {
     })
 }
 
-/// Prints the cursor after its first change and after each button change.
-/// Only `--probe` uses it.
+#[derive(PartialEq)]
+struct ReportedCursor {
+    buttons: Buttons,
+    shape: Option<CursorShape>,
+}
+
 struct CursorReporter {
-    reported_buttons: Option<Buttons>,
+    reported: Option<ReportedCursor>,
 }
 
 impl CursorReporter {
-    fn report(&mut self, screen: &Screen) -> io::Result<()> {
-        let buttons = Some(screen.pointer().buttons());
-        if self.reported_buttons != buttons {
-            self.reported_buttons = buttons;
-            print_cursor(screen)?;
+    fn report_change(&mut self, buttons: Buttons, screen: &Screen) -> io::Result<()> {
+        let current = Some(ReportedCursor {
+            buttons,
+            shape: screen.cursor().shape,
+        });
+        if self.reported != current {
+            self.reported = current;
+            print_cursor(buttons, screen)?;
         }
         Ok(())
     }
 }
 
-/// Prints the cursor state and whether the display shows its paints.
-fn print_cursor(screen: &Screen) -> io::Result<()> {
-    let hotspot = screen.pointer().position();
-    let buttons = screen.pointer().buttons();
-    let (fill, outline) = (Fill::of(buttons), Outline::of(buttons));
-    let arrow = screen.arrow();
-    let pixels = match (
-        screen.probe(arrow.fill_probe(hotspot)).map_err(gfx_error)?,
-        screen
-            .probe(arrow.outline_probe(hotspot))
-            .map_err(gfx_error)?,
-    ) {
-        (Some(fill_pixel), Some(outline_pixel))
-            if fill.rgb().matches(fill_pixel) && outline.rgb().matches(outline_pixel) =>
-        {
-            "ok".to_owned()
-        }
-        (Some(fill_pixel), Some(outline_pixel)) => {
-            format!("0x{fill_pixel:08x},0x{outline_pixel:08x}")
-        }
-        _ => "offscreen".to_owned(),
+fn print_cursor(buttons: Buttons, screen: &Screen) -> io::Result<()> {
+    let Cursor {
+        position: (x, y),
+        shape,
+    } = screen.cursor();
+    let Some(shape) = shape else {
+        println!("compositor: cursor ({x},{y}) {buttons} hidden");
+        return Ok(());
     };
-    let (x, y) = hotspot;
+    let CursorColors { fill, outline, .. } = cursor_colors();
+    let mut pixels = "ok".to_owned();
+    for color in [fill_argb, outline_argb] {
+        let shown = match screen.find_in_cursor(color) {
+            Some(point) => screen.probe(point).map_err(gfx_error)?,
+            None => None,
+        };
+        match shown {
+            Some(shown) if shown == color => {}
+            Some(shown) => pixels = format!("0x{shown:08x} and not 0x{color:08x}"),
+            None => pixels = "offscreen".to_owned(),
+        }
+    }
     println!(
-        "compositor: cursor ({x},{y}) {buttons} fill={} outline={} pixels={pixels}",
-        fill.name(),
-        outline.name(),
+        "compositor: cursor ({x},{y}) {buttons} shape={} pixels={pixels}",
+        shape.name(),
     );
     Ok(())
+}
+
+/// The cursor has the same colors in each built-in theme.
+fn cursor_colors() -> CursorColors {
+    let theme = Theme::built_in(Base::default());
+    let color = |role| {
+        let Rgb { red, green, blue } = theme.color(role, Focus::Focused);
+        u32::from_be_bytes([u8::MAX, red, green, blue])
+    };
+    CursorColors {
+        fill: color(Role::CursorFill),
+        outline: color(Role::CursorOutline),
+        accent: color(Role::Accent),
+    }
 }
 
 /// The main thread owns the display, the windows and the write side of each
@@ -143,6 +165,7 @@ struct Compositor {
 impl Compositor {
     fn run(mut self, events: &Receiver<Event>) -> io::Result<Infallible> {
         loop {
+            self.show_cursor()?;
             if let Some(event) = self.next_event(events)? {
                 self.handle(event)?;
             }
@@ -188,20 +211,18 @@ impl Compositor {
                 for input in batch {
                     self.clients.route_input(input.event, &self.screen);
                 }
-                self.show_pointer()
+                Ok(())
             }
             Event::Fatal(e) => Err(e),
         }
     }
 
-    fn show_pointer(&mut self) -> io::Result<()> {
-        let pointer = self.clients.pointer();
-        if pointer == self.screen.pointer() {
-            return Ok(());
-        }
-        self.screen.show_pointer(pointer).map_err(gfx_error)?;
+    fn show_cursor(&mut self) -> io::Result<()> {
+        self.screen
+            .show_cursor(self.clients.cursor())
+            .map_err(gfx_error)?;
         if let Some(reporter) = self.reporter.as_mut() {
-            reporter.report(&self.screen)?;
+            reporter.report_change(self.clients.pointer().buttons(), &self.screen)?;
         }
         Ok(())
     }
@@ -233,11 +254,9 @@ fn run() -> io::Result<Infallible> {
     })?;
 
     let compositor = Compositor {
-        clients: Clients::new(screen.pointer(), is_probing),
+        clients: Clients::new(Pointer::new(width, height), is_probing),
         screen,
-        reporter: is_probing.then_some(CursorReporter {
-            reported_buttons: None,
-        }),
+        reporter: is_probing.then_some(CursorReporter { reported: None }),
     };
     compositor.run(&received)
 }

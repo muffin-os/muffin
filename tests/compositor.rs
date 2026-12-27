@@ -66,14 +66,19 @@ fn compositor() {
     ]);
     // The demo dies without a request to the compositor. The place of its
     // window then shows the background again.
-    report.assert_line_contains("compositor: closed 256x128 first=0xff000000");
-    let (x, y) = CLICK_POSITION;
-    report.assert_line_contains(&format!("compositor: cursor ({x},{y}) left=1"));
-    // Each button paints the cursor, and the scanout shows the paint.
-    report.assert_line_contains("left=1 right=0 middle=0 fill=primary outline=idle pixels=ok");
-    report.assert_line_contains("left=0 right=1 middle=0 fill=secondary outline=idle pixels=ok");
-    report.assert_line_contains("left=0 right=0 middle=1 fill=idle outline=middle pixels=ok");
-    report.assert_line_contains("left=0 right=0 middle=0 fill=idle outline=idle pixels=ok");
+    let background = text_after(&report.transcript, "compositor: background ");
+    report.assert_line_contains(&format!(
+        "compositor: closed {window_size} first={background}"
+    ));
+    report.assert_line_contains(&format!("compositor: cursor ({click_x},{click_y}) left=1"));
+    for buttons in [
+        "left=1 right=0 middle=0",
+        "left=0 right=1 middle=0",
+        "left=0 right=0 middle=1",
+        "left=0 right=0 middle=0",
+    ] {
+        report.assert_line_contains(&format!("{buttons} shape=arrow pixels=ok"));
+    }
     let frames: u32 = report
         .transcript
         .iter()

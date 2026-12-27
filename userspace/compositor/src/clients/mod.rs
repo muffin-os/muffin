@@ -10,10 +10,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Instant;
 
+use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
 use compositor_protocol::seat::{
-    ConfigChangedEvent, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
-    SeatRequest, SeatResponse,
+    ConfigChangedEvent, CursorShape, NotifyConfigChangedRequest, NotifyConfigChangedResponse,
+    SeatEvent, SeatRequest, SeatResponse,
 };
 use compositor_protocol::window::{WindowEvent, WindowRequest};
 use compositor_protocol::{Event, Request, Response};
@@ -160,7 +161,6 @@ pub struct Clients {
 }
 
 impl Clients {
-    /// `pointer` is the pointer that the screen shows.
     pub fn new(pointer: Pointer, is_probing: bool) -> Self {
         Self {
             clients: BTreeMap::new(),
@@ -171,6 +171,16 @@ impl Clients {
 
     pub fn pointer(&self) -> Pointer {
         self.seat.pointer()
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        Cursor {
+            position: self.seat.pointer().position(),
+            shape: self
+                .seat
+                .is_cursor_visible()
+                .then_some(CursorShape::default()),
+        }
     }
 
     /// This function puts the seat events of one input event into the outboxes

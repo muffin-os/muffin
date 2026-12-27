@@ -83,26 +83,20 @@ pub fn call(stream: &UnixStream, request: SeatRequest) -> io::Result<SeatRespons
     crate::call(stream, &Request::Seat(request))?.try_into()
 }
 
-/// The shape of the cursor shows what a press does at its position.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum CursorShape {
-    /// The cursor has this shape above each element that has no other shape, for
-    /// example above a button.
+    /// Controls, for example buttons, also have the arrow.
     #[default]
     Arrow,
-    /// A link in text.
     Link,
-    /// Text that the user can edit or select.
     Text,
-    /// The gap between two parts that are side by side.
+    /// The pointer is on the gap between two parts that are side by side.
     ResizeHorizontal,
-    /// The gap between two parts when one part is above the other part.
+    /// The pointer is on the gap between two parts, one above the other.
     ResizeVertical,
-    /// The user drags the thing below the cursor.
     Move,
-    /// The user cannot put the dragged thing at this place.
     NotAllowed,
-    /// The window does a command of the user. The user can continue to work.
+    /// The program works, but the user can continue.
     Progress,
 }
 
@@ -118,7 +112,6 @@ impl CursorShape {
         Self::Progress,
     ];
 
-    /// Returns the name of the shape in the design.
     pub fn name(self) -> &'static str {
         match self {
             Self::Arrow => "arrow",
