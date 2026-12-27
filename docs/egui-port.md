@@ -57,7 +57,7 @@ The frame flow is as follows:
 | `//tests:shell` | QEMU | The egui shell runs commands that the test types, shows the output and powers off with `poweroff`. The test also takes a VNC screenshot. |
 | `//userspace/libs/gfx:test`, `//userspace/libs/gfx:doc_test` | host | It checks the dword layout of each virgl command. |
 | `//kernel/abi:test` | host | It checks the `IoctlRequest::ALL` round trip, which includes `GpuRelease`. |
-| `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends), the `progress` cursor, and the mesh conversions. |
+| `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends), the `progress` cursor, the keys that a closed menu gives to its parent, and the mesh conversions. |
 | `//userspace/shell:core_test` | host | It checks the shell command parser, the path resolution and `tree`. |
 | `//tests/support:test` | host | It checks the CRC-32 of the VNC PNG encoder. |
 | `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows that overlap. It checks each pixel of the screen after a client ends and after a client destroys its window. |
@@ -75,9 +75,16 @@ The frame flow is as follows:
 | `//tests/ui/layer_surfaces:overlay_hidden` | QEMU | The window has the focus again after Esc and after a press outside the overlay. The window does not get that press. |
 | `//tests/ui/layer_surfaces:overlays` | QEMU | The launcher takes the place of the shortcut sheet. The keyboard goes back to the bar and then to the window. |
 | `//tests/ui/layer_surfaces:fade` | QEMU | A notification appears with a fade of 80 ms. It takes the keyboard only after an activation, and the activation ends when it hides. |
+| `//tests/ui/compositor_popups:outside` | QEMU | A menu opens at a press and has the keyboard. It moves to a new place that its client asks for. A press outside closes it, and the window does not get that press. |
+| `//tests/ui/compositor_popups:edge` | QEMU | A menu of a control in the bottom-right corner is above the control and at the right screen edge. Its child menu is at the left. |
+| `//tests/ui/compositor_popups:child` | QEMU | Each Esc closes one level of a menu with a child menu. A press in the parent menu closes no menu, and a press outside closes the two. |
+| `//tests/ui/compositor_popups:tooltip` | QEMU | The window gets the keys, and it gets a press at the place of a tooltip. |
+| `//tests/ui/compositor_popups:on_bar` | QEMU | A menu extends out of a bar. It closes at Esc, when the bar hides, and when the client of the bar ends. Each time, the window has the keyboard again. A tooltip on a hidden bar closes immediately. |
+| `//tests/ui/compositor_popups:on_launcher` | QEMU | A menu has the keyboard before the launcher. A press in the menu does not hide the launcher, and a press outside the two closes the menu and hides the launcher. |
+| `//userspace/compositor:popups_test` | host | It checks the place of a popup, the popup that has the keyboard, and the popups that close together. |
 | `//userspace/compositor:layers_test` | host | It checks the place of a layer surface, the work area, the longest fade, and the surface that gets an activation. It also checks that the launcher and the shortcut sheet hide each other. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
-| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows and layer surfaces, the keys that are down, and the hidden cursor. |
+| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, and the hidden cursor. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
 | `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, the events that a client drops, and the longest clipboard text. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
@@ -202,19 +209,23 @@ The cursor gets the shape that agrees with the cursor icon of egui. `request_pro
 
 `LayerApp` runs the same event loop for a layer surface. Section 3.8 describes it.
 
+`Popup::show(ctx, contents)` shows a menu or a tooltip next to a rectangle of the surface. The UI code of `App` and of `LayerApp` calls it. Section 3.9 describes it.
+
 #### Files
 
 The files in `userspace/libs/egui_muffin/src` are as follows:
 
 - `window.rs` has `WindowOptions`, `screen_size_px()`, and `Window` with `open(options)`, the title, and the commands.
 - `layer.rs` has `LayerSurface` with `open(options)`, `show()`, `hide()`, `set_placement(placement)` and `release_keyboard()`.
-- `surface.rs` has `Surface`, the common part of `Window` and `LayerSurface`. It has `configure(event)`, `present(fence)` and `wait_events(deadline)`. `wait_events` answers each `Ping` itself. `Surface` also sends the cursor shape and the clipboard text. `present` sends `Damage` for the full surface and `Finish{fence}`. An event that arrives before the response stays in the `Connection` of `compositor_protocol` until the next `wait_events`. There is one exception: `LayerSurface::show()` drops a `Hidden` event that waits there.
-- `input.rs` has `InputMapper`. `InputMapper` maps the seat events of the compositor to `egui::Event`. The compositor gives the text of a key and the modifier keys. Ctrl+C/X/V give `Copy`, `Cut` and `Paste`. The loop in `frame_loop.rs` puts the clipboard text of the compositor into `Paste` immediately before its frame. Esc maps to `Key::Escape` and gives no text.
+- `surface.rs` has `Surface`, the common part of `Window`, `LayerSurface` and a popup. It has `configure(event)`, `present(fence)` and `receive_events_and_answer_pings(out)`. The last one reads the events that arrived and answers each `Ping` itself. `Surface` also sends the cursor shape and the clipboard text. `present` sends `Damage` for the full surface and `Finish{fence}`. An event that arrives before the response stays in the `Connection` of `compositor_protocol` until the next `receive_events_and_answer_pings`. There is one exception: `LayerSurface::show()` drops a `Hidden` event that waits there.
+- `input.rs` has `InputMapper`. `InputMapper` maps the seat events of the compositor to `egui::Event`. The compositor gives the text of a key, its character without Shift, and the modifier keys. The character without Shift selects the egui key. Thus Ctrl and the key that types `c` copy in each keyboard layout. Ctrl+C/X/V give `Copy`, `Cut` and `Paste`. `ViewportInput` puts the clipboard text of the compositor into `Paste` immediately before its frame. Esc maps to `Key::Escape` and gives no text.
 - `cursor.rs` selects the cursor shape for the icon of egui.
 - `mesh.rs` has the vertex layout, the RGBA to `0xAARRGGBB` conversion and the clip rectangle to scissor conversion.
 - `painter.rs` has `Painter` with `MAX_TEXTURE_SIDE = 2048`. For each frame, it uploads the texture deltas. It packs all meshes into one vertex buffer and one `u32` index buffer. It records one `submit` with one `draw_indexed` for each mesh. Then it drains `textures_delta.free`, and the drop releases the GPU resources. `set_target` selects a new window texture and keeps the egui textures.
 - `app.rs` has `App`, and `layer_app.rs` has `LayerApp`.
-- `frame_loop.rs` has the loop of the two. When no input of an earlier wait remains, `next_frame` waits until `repaint_at` or the next event and obeys the last `Configure`. Then it sets the focus state of egui from `Focus`, builds `RawInput`, runs the UI, tessellates, draws and presents.
+- `viewport.rs` has `ViewportInput`. It sets the focus state of egui from `Focus` and builds the `RawInput` of one surface.
+- `popup.rs` has `Popup` and the list of the open popups of an app. `type_ahead.rs` selects the keys that a closed menu gives to its parent.
+- `frame_loop.rs` has the loop of the two apps. When no input of an earlier wait remains, `next_frame` waits until `repaint_at` or the next event and obeys the last `Configure`. The wait includes the events of the popups. Then `next_frame` runs the UI. After that, it tessellates, draws and presents the surface and each popup.
 
 #### Frame end at Enter, at a copy, and at the loss of the focus
 
@@ -267,22 +278,44 @@ The `egui_demo` test does these steps in sequence:
 
 ### 3.8 Layer surfaces
 
-A layer surface is a part of the system that is not a window. The messages of the `layer` area are in `userspace/libs/compositor-protocol/src/layer.rs`, and the rules are in `userspace/compositor/src/layers/` and `userspace/compositor/src/seat/routing.rs`. One connection has one window or one layer surface at most.
+A layer surface is a part of the system that is not a window. The messages of the `layer` area are in `userspace/libs/compositor-protocol/src/layer.rs`, and the rules are in `userspace/compositor/src/layers/` and `userspace/compositor/src/seat/routing.rs`. One connection has one window, one layer surface, or one popup at most.
 
 - `LayerOptions` has the role, the layer, the placement, the keyboard mode, and the fade time. The layer is `Background`, `Bar`, `Notification`, or `Overlay`, in the order from the bottom to the top. The windows are between `Background` and `Bar`.
 - `Placement` has an anchor for each axis. The anchors are relative to the full screen or to the work area. The compositor selects a place inside them and sends it with `Configure`.
 - The work area is the screen without the exclusive zones of the visible surfaces. When the work area changes, the compositor sends `Configure` to each surface that gets a new position or a new size.
 - A new surface is hidden. After `LayerApp::show()` for a hidden surface, the next `next_frame()` draws one frame and then sends `Show`. A hidden surface keeps its texture.
-- The launcher and the shortcut sheet are never visible together. When a client shows one of them, the compositor hides the one that is visible at that time and sends `Hidden` to its client. It does the same with the launcher after a press outside. A press is outside the launcher when the launcher does not have the pointer. No surface gets that press or its release.
+- The launcher and the shortcut sheet are never visible together. When a client shows a hidden one of them, the compositor hides the one that is visible at that time and sends `Hidden` to its client. It does the same with the launcher after a press outside. A press is outside the launcher when neither the launcher nor a popup on it has the pointer. No surface gets that press or its release.
 - With a fade time, the opacity goes from 0 to the full value in that time. The compositor uses 100 ms for a longer time. The surface can get the pointer from the start of the fade.
 
-The keyboard goes to the first of these that is present:
+An open menu has the keyboard before all other surfaces, as section 3.9 tells. Without an open menu, the keyboard goes to the first of these that is present:
 
 1. The visible surface with the keyboard mode `Exclusive`. When there are more, the last shown one gets the keyboard.
 2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, and when a window gets a press.
 3. The focused window.
 
 `ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that. A client with the mode `OnActivation` that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the surface can take the keyboard at a later `Show`.
+
+### 3.9 Popups
+
+A popup is a surface next to a rectangle of its parent surface, for example a menu, the list of a select, or a tooltip. It can extend out of its parent. The messages of the `popup` area are in `userspace/libs/compositor-protocol/src/popup.rs`, and the rules are in `userspace/compositor/src/popups/` and `userspace/compositor/src/seat/routing.rs`.
+
+- The parent is a window, a visible layer surface, or an open menu. A popup has its own connection. It names its parent with the `SurfaceId` that `GetSurfaceId` gives on the connection of the parent.
+- A `PopupPlacement` has an anchor rectangle in the parent, a side, a gap, and a size. Above and below the anchor, the left edges align. At the left and at the right, the top edges align.
+- The popup is always fully on the screen. When it does not fit on its side, it goes to the opposite side. When it does not fit there, it stays on its side and moves the smallest distance that puts it on the screen. When its parent moves, it moves too.
+- A popup has the kind `Menu` or `Tooltip`. The tooltips are above the menus, and the menus are above all windows and layer surfaces.
+- The screen shows one menu with a maximum of one child menu. A new menu closes each open menu that is not its parent. A menu can also have a tooltip. A new tooltip closes the older tooltip of the same parent.
+- The menu that opened last has the keyboard, also before its first frame. When a child menu closes, its parent menu has the keyboard again. When the last menu closes, the keyboard goes to the surface that section 3.8 gives.
+- A press outside the menus closes all of them. A press is outside when no menu has the pointer. A press in the parent menu goes to that menu and does not close the child menu.
+- A tooltip takes no input. The surface below it gets the pointer.
+- When the parent closes or hides, its popups close too.
+
+The compositor sends `Closed` when it closes a popup. The popup does not appear again, but the client can still send requests about it. The compositor does not close a menu at Esc. The menu that has the keyboard gets the key, and its client closes the menu.
+
+In `egui_muffin`, the UI code calls `Popup::show` in each frame in which the popup is open. A popup that the UI code does not show in a frame closes. The function returns `None` when the compositor closed the popup. The popup is a viewport of the egui context of its app, and it has its own egui pass. The style, the fonts, and the memory are the same as in the app. The UI code of a menu shows its child menu in the same way. When the UI code closes a menu, keys can arrive for the menu until the compositor removes it. The app gives these keys to the parent.
+
+While a menu is open, the egui viewport of its parent keeps the focus that it had. Thus a window keeps its focused look below its own menu. The compositor sends `Focus` with `false` to the window, because the window gets no key.
+
+While a button is down, the pointer stays with the surface that got the press. Thus a menu that opens at a press gets no pointer events until the release of the button. A user cannot select an item with one press, a move, and a release.
 
 ## 4. Open problems and follow-up work
 
@@ -294,13 +327,13 @@ The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 1
 
 ### 4.2 Compositor input routing and keyboard focus
 
-The compositor selects a maximum of one surface for the pointer and a maximum of one surface for the keyboard. Section 3.8 gives the additional rules for a layer surface. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
+The compositor selects a maximum of one surface for the pointer and a maximum of one surface for the keyboard. Sections 3.8 and 3.9 give the additional rules for a layer surface and for a popup. The rules are in `userspace/compositor/src/seat/routing.rs`, and the messages are in `userspace/libs/compositor-protocol/src/seat.rs`:
 
-- While no button is down, the top visible surface below the cursor has the pointer. The surface with the pointer gets the pointer events, with the exception of a press that hides the launcher and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
-- While a button is down, the pointer stays with the surface that got the first press, also when that surface hides. When no surface got the first press, or when that surface closes, no surface gets the pointer until the release of all buttons.
-- A press that hides the launcher takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
-- A window that gets a press becomes the focused window. The same press also goes to the content. A press on a layer surface does not change the focused window.
-- A key event goes only to the surface that has the keyboard. This is the focused window when no layer surface takes the keyboard. A key together with `Super` goes to no surface.
+- While no button is down, the top visible surface below the cursor has the pointer. A tooltip does not count. The surface with the pointer gets the pointer events, with the exception of a press that closes a menu or hides the launcher, and the release of its button. The positions are relative to the surface. A surface that loses the pointer gets `PointerLeave`.
+- While a button is down, the pointer stays with the surface that got the first press, also when that layer surface hides. The next rule gives the one exception. When no surface got the first press, or when that surface closes, no surface gets the pointer until the release of all buttons.
+- A press that closes a menu or hides the launcher takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
+- A window that gets a press becomes the focused window. The same press also goes to the content. A press on a layer surface or on a popup does not change the focused window.
+- A key event goes only to the surface that has the keyboard. This is the focused window when no menu and no layer surface takes the keyboard. A key together with `Super` goes to no surface.
 - The first window becomes the focused window when it opens. When the focused window closes, the top window becomes the focused window.
 - The cursor has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
 - A client that does not read its events does not stop the compositor. The compositor ends the connection when more than 1024 messages wait.
@@ -320,7 +353,7 @@ The compositor decides the size and the position of each window that a client op
 - The compositor can send `Configure` at any time. `App` then draws its next frame in the new size.
 - With the older request `NewWindow`, the client decides the position and the size itself, and no `Configure` follows. Only clients of tests use this request.
 
-The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
+The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
 
 These parts are still open:
 
