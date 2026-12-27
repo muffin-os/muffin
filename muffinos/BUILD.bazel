@@ -47,6 +47,24 @@ DISK_FILES = (
     GALLERY_FILES
 )
 
+# On `disk_probe`, the programs find the file `/etc/muffin/ui-probe`. Thus they
+# print the places of their parts and the errors of the audit for the UI tests.
+[
+    ext2_image(
+        name = name,
+        base_dir = "disk",
+        base_files = glob(["disk/**"]),
+        contents = contents,
+        files = DISK_FILES,
+        image_size = "256M",
+        optimized = True,
+    )
+    for name, contents in {
+        "disk": {},
+        "disk_probe": {"etc/muffin/ui-probe": ""},
+    }.items()
+]
+
 limine_iso(
     name = "iso",
     kernel = "//kernel/boot",

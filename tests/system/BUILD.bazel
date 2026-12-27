@@ -1,37 +1,27 @@
-load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//tests/ui:defs.bzl", "system_ui_test")
 
-# This test boots the main disk of `//muffinos`, so it finds faults in the
-# system that `bazel run //muffinos` boots. The comment on the test list in
-# `//tests:BUILD.bazel` gives the reasons for the tags and the timeout.
-rust_test(
+DEPS = [
+    "//tests/support/look",
+    "//userspace/libs/settings",
+    "//userspace/libs/theme",
+]
+
+system_ui_test(
     name = "boot",
-    srcs = ["boot.rs"],
-    data = [
-        "//muffinos:disk",
-        "//muffinos:iso",
-        "@e2fsprogs//:debugfs",
-        "@e2fsprogs//:e2fsck",
-        "@ovmf//:x64_code",
-        "@ovmf//:x64_vars",
+    srcs = [
+        "boot.rs",
+        "service_lines.rs",
     ],
-    edition = "2024",
-    rustc_env = {
-        "MUFFIN_DEBUGFS": "$(rootpath @e2fsprogs//:debugfs)",
-        "MUFFIN_E2FSCK": "$(rootpath @e2fsprogs//:e2fsck)",
-        "MUFFIN_TEST_DISK": "$(rootpath //muffinos:disk)",
-        "MUFFIN_TEST_ISO": "$(rootpath //muffinos:iso)",
-        "OVMF_X86_64_CODE": "$(rootpath @ovmf//:x64_code)",
-        "OVMF_X86_64_VARS": "$(rootpath @ovmf//:x64_vars)",
-    },
-    size = "large",
-    tags = [
-        "no-sandbox",
-        "resources:cpu:4",
-        "resources:memory:4096",
+    deps = DEPS,
+)
+
+system_ui_test(
+    name = "session",
+    srcs = [
+        "service_lines.rs",
+        "session.rs",
+        "session_screen.rs",
     ],
-    timeout = "moderate",
-    deps = [
-        "//tests/support",
-        "//userspace/libs/theme",
-    ],
+    disk = "//muffinos:disk_probe",
+    deps = DEPS,
 )
