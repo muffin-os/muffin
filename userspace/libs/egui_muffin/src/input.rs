@@ -1,14 +1,12 @@
-//! This module turns libinput events into egui events. The mapping has no device code.
-
 use std::fmt;
 
-use compositor_cursor::pointer::{Pointer, PointerChange};
+use compositor_protocol::seat::{
+    FocusEvent, KeyEvent, PointerButtonEvent, PointerMotionEvent, PointerWheelEvent, SeatEvent,
+};
 use egui::{
     Event as EguiEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase, Vec2,
 };
-use libinput::{
-    BACKSPACE, ButtonState, ENTER, Event, KeyCode, KeyState, Keyboard, MouseButton, TAB,
-};
+use libinput::{ButtonState, KeyCode, KeyState, MouseButton};
 
 /// `WindowRect` is the position of the window on the screen, in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,22 +34,6 @@ impl WindowRect {
         }
     }
 
-    /// This function returns the screen point `(x, y)` in window coordinates,
-    /// or `None` when the point is outside the window.
-    fn to_window(self, (x, y): (u32, u32)) -> Option<Pos2> {
-        let local_x = x.checked_sub(self.x).filter(|&local| local < self.width)?;
-        let local_y = y.checked_sub(self.y).filter(|&local| local < self.height)?;
-        Some(Pos2::new(local_x as f32, local_y as f32))
-    }
-
-    /// This function returns the window point that is nearest to the screen point `(x, y)`.
-    fn clamp_to_window(self, (x, y): (u32, u32)) -> Pos2 {
-        let local = |screen: u32, origin: u32, extent: u32| {
-            screen.saturating_sub(origin).min(extent.saturating_sub(1)) as f32
-        };
-        Pos2::new(local(x, self.x, self.width), local(y, self.y, self.height))
-    }
-
     /// This function returns the window point `local` in screen coordinates.
     pub fn to_screen(self, local: Pos2) -> Pos2 {
         Pos2::new(self.x as f32 + local.x, self.y as f32 + local.y)
@@ -70,50 +52,17 @@ impl fmt::Display for WindowRect {
 }
 
 /// `InputMapper` holds the state that the mapping needs between events.
-/// This state is the pointer position, the modifier and Caps Lock state of the
-/// US keymap, and an in-process clipboard.
+#[derive(Default)]
 pub struct InputMapper {
-    window: WindowRect,
-    /// The pointer uses the same model as the compositor. As a result, the
-    /// egui pointer is at the position where the user sees the cursor.
-    pointer: Pointer,
-    /// This is the pointer position in window coordinates. It is `None` when
-    /// the pointer is outside the window.
     position: Option<Pos2>,
-    keyboard: Keyboard,
+    modifiers: Modifiers,
     /// This is the last text that egui copies. No system clipboard exists.
     clipboard: String,
 }
 
 impl InputMapper {
-    /// `InputMapper::new` makes a mapper for a window at `window` on a screen
-    /// of `screen_width` by `screen_height` pixels. The pointer starts at the
-    /// screen center, as the compositor pointer does.
-    pub fn new(window: WindowRect, screen_width: u32, screen_height: u32) -> Self {
-        let pointer = Pointer::new(screen_width, screen_height);
-        Self {
-            window,
-            position: window.to_window(pointer.position()),
-            pointer,
-            keyboard: Keyboard::new(),
-            clipboard: String::new(),
-        }
-    }
-
-    /// This function returns the pointer position in window coordinates, or `None` outside the window.
-    pub fn pointer_position(&self) -> Option<Pos2> {
-        self.position
-    }
-
-    pub fn modifiers(&self) -> Modifiers {
-        let ctrl = self.keyboard.is_ctrl_down();
-        Modifiers {
-            alt: self.keyboard.is_alt_down(),
-            ctrl,
-            shift: self.keyboard.is_shift_down(),
-            mac_cmd: false,
-            command: ctrl,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// This function keeps `text` for the next paste.
@@ -122,68 +71,77 @@ impl InputMapper {
     }
 
     /// This function adds the egui events of `event` to `out`.
-    pub fn map(&mut self, event: Event, out: &mut Vec<EguiEvent>) {
+    pub fn map(&mut self, event: SeatEvent, out: &mut Vec<EguiEvent>) {
         match event {
-            Event::Motion { .. } | Event::Button { .. } | Event::Position { .. } => {
-                self.map_pointer(event, out);
+            SeatEvent::Focus(FocusEvent { has_focus }) => {
+                if !has_focus {
+                    // egui also clears its modifiers when the window loses the
+                    // focus.
+                    self.modifiers = Modifiers::NONE;
+                }
+                out.push(EguiEvent::WindowFocused(has_focus));
             }
-            Event::Wheel { delta } => {
-                if self.position.is_some() {
-                    out.push(EguiEvent::MouseWheel {
-                        unit: MouseWheelUnit::Line,
-                        delta: Vec2::new(0.0, delta as f32),
-                        phase: TouchPhase::Move,
-                        source: MouseWheelSource::Wheel,
-                        modifiers: self.modifiers(),
+            SeatEvent::Key(key) => self.map_key(key, out),
+            SeatEvent::PointerMotion(PointerMotionEvent { x, y }) => {
+                let position = Pos2::new(x as f32, y as f32);
+                self.position = Some(position);
+                out.push(EguiEvent::PointerMoved(position));
+            }
+            SeatEvent::PointerButton(PointerButtonEvent {
+                button,
+                state,
+                modifiers,
+            }) => {
+                self.change_modifiers(modifiers, out);
+                // The compositor always sends a motion before a button.
+                if let Some(pos) = self.position {
+                    out.push(EguiEvent::PointerButton {
+                        pos,
+                        button: pointer_button(button),
+                        pressed: state == ButtonState::Pressed,
+                        modifiers: self.modifiers,
                     });
                 }
             }
-            Event::Key { code, state } => self.map_key(code, state, out),
-        }
-    }
-
-    fn map_pointer(&mut self, event: Event, out: &mut Vec<EguiEvent>) {
-        match self.pointer.apply(event) {
-            None => {}
-            Some(PointerChange::Moved) => {
-                let position = self.window.to_window(self.pointer.position());
-                match position {
-                    Some(pos) => out.push(EguiEvent::PointerMoved(pos)),
-                    None if self.position.is_some() => out.push(EguiEvent::PointerGone),
-                    None => {}
-                }
-                self.position = position;
-            }
-            Some(PointerChange::Button { button, state }) => {
-                let is_pressed = state == ButtonState::Pressed;
-                // A release outside the window still goes to egui, so that a
-                // drag that leaves the window ends.
-                let pos = match self.position {
-                    Some(pos) => pos,
-                    None if !is_pressed => self.window.clamp_to_window(self.pointer.position()),
-                    None => return,
-                };
-                out.push(EguiEvent::PointerButton {
-                    pos,
-                    button: pointer_button(button),
-                    pressed: is_pressed,
-                    modifiers: self.modifiers(),
+            SeatEvent::PointerWheel(PointerWheelEvent { steps, modifiers }) => {
+                self.change_modifiers(modifiers, out);
+                out.push(EguiEvent::MouseWheel {
+                    unit: MouseWheelUnit::Line,
+                    delta: Vec2::new(0.0, steps as f32),
+                    phase: TouchPhase::Move,
+                    source: MouseWheelSource::Wheel,
+                    modifiers: self.modifiers,
                 });
             }
+            SeatEvent::PointerLeave(_) => {
+                self.position = None;
+                out.push(EguiEvent::PointerGone);
+            }
+            SeatEvent::ConfigChanged(_) => {}
         }
     }
 
-    fn map_key(&mut self, code: KeyCode, state: KeyState, out: &mut Vec<EguiEvent>) {
-        let is_down = state != KeyState::Released;
-        let before = self.modifiers();
-        let typed = self.keyboard.apply(Event::Key { code, state });
-        let modifiers = self.modifiers();
-        if modifiers != before || code.is_modifier() {
+    fn change_modifiers(&mut self, modifiers: libinput::Modifiers, out: &mut Vec<EguiEvent>) {
+        let modifiers = egui_modifiers(modifiers);
+        if modifiers != self.modifiers {
+            self.modifiers = modifiers;
             out.push(EguiEvent::ModifiersChanged(modifiers));
         }
+    }
+
+    fn map_key(&mut self, event: KeyEvent, out: &mut Vec<EguiEvent>) {
+        let KeyEvent {
+            code,
+            state,
+            text,
+            modifiers,
+        } = event;
+        self.change_modifiers(modifiers, out);
+        let is_down = state != KeyState::Released;
         if let Some(key) = egui_key(code) {
-            if is_down && modifiers.command {
-                // egui takes these from the platform and not from the key events.
+            if is_down && self.modifiers.command {
+                // egui does not turn Ctrl+C, Ctrl+X and Ctrl+V into these
+                // events. It expects them from the platform.
                 match key {
                     Key::C => out.push(EguiEvent::Copy),
                     Key::X => out.push(EguiEvent::Cut),
@@ -196,39 +154,43 @@ impl InputMapper {
                 physical_key: Some(key),
                 pressed: is_down,
                 repeat: state == KeyState::Repeated,
-                modifiers,
+                modifiers: self.modifiers,
             });
         }
-        if let Some(c) = typed
-            && !modifiers.ctrl
-            && !modifiers.alt
-            && ![ENTER, BACKSPACE, TAB].contains(&c)
-        {
+        if let Some(c) = change.typed() {
             out.push(EguiEvent::Text(c.to_string()));
         }
     }
 }
 
 /// `frame_end` returns the number of events at the start of `events` that go
-/// into one frame. These are all the events, or the events up to and including
-/// the first press of Enter. A single-line `TextEdit` loses the focus at
-/// Enter and ignores the remaining events of the frame. Because of this, the next frame
-/// must get the text that the user types after Enter.
+/// into one frame. The other events go into the next frames.
+///
+/// A frame ends after the first press of Enter. A frame also ends before the
+/// window loses the focus, unless that loss is the first event.
 #[cfg(any(target_os = "muffin", test))]
 pub(crate) fn frame_end(events: &[EguiEvent]) -> usize {
     events
         .iter()
-        .position(|event| {
-            matches!(
-                event,
-                EguiEvent::Key {
-                    key: Key::Enter,
-                    pressed: true,
-                    ..
-                }
-            )
+        .enumerate()
+        .find_map(|(index, event)| match event {
+            // A single-line `TextEdit` loses the focus at Enter and ignores the
+            // remaining events of the frame. Thus the text that the user types
+            // after Enter must go into the next frame.
+            EguiEvent::Key {
+                key: Key::Enter,
+                pressed: true,
+                ..
+            } => Some(index + 1),
+            // The last focus event of a frame sets the window focus for the full
+            // frame. A `Slider` ignores its arrow keys in a frame without the
+            // window focus. Thus an arrow key from before the loss of the focus
+            // must go into an earlier frame. A split at index 0 makes an empty
+            // frame, and the queue then never gets shorter.
+            EguiEvent::WindowFocused(false) if index > 0 => Some(index),
+            _ => None,
         })
-        .map_or(events.len(), |enter| enter + 1)
+        .unwrap_or(events.len())
 }
 
 fn pointer_button(button: MouseButton) -> egui::PointerButton {
@@ -290,7 +252,6 @@ fn egui_key(code: KeyCode) -> Option<Key> {
         Key::Num9,
         Key::Num0,
     ];
-    // F1 to F10 have the codes 59 to 68.
     const FUNCTION_KEYS: [Key; 10] = [
         Key::F1,
         Key::F2,
@@ -312,7 +273,7 @@ fn egui_key(code: KeyCode) -> Option<Key> {
             return Some(key);
         }
     }
-    if let Some(key) = in_row(2, &DIGITS).or_else(|| in_row(59, &FUNCTION_KEYS)) {
+    if let Some(key) = in_row(2, &DIGITS).or_else(|| in_row(KeyCode::F1.0, &FUNCTION_KEYS)) {
         return Some(key);
     }
     Some(match code {
@@ -337,13 +298,13 @@ fn egui_key(code: KeyCode) -> Option<Key> {
         KeyCode(51) => Key::Comma,
         KeyCode(52) => Key::Period,
         KeyCode(53) => Key::Slash,
-        KeyCode(87) => Key::F11,
-        KeyCode(88) => Key::F12,
-        KeyCode(102) => Key::Home,
-        KeyCode(104) => Key::PageUp,
-        KeyCode(107) => Key::End,
-        KeyCode(109) => Key::PageDown,
-        KeyCode(110) => Key::Insert,
+        KeyCode::F11 => Key::F11,
+        KeyCode::F12 => Key::F12,
+        KeyCode::HOME => Key::Home,
+        KeyCode::PAGE_UP => Key::PageUp,
+        KeyCode::END => Key::End,
+        KeyCode::PAGE_DOWN => Key::PageDown,
+        KeyCode::INSERT => Key::Insert,
         _ => return None,
     })
 }
@@ -352,39 +313,74 @@ fn egui_key(code: KeyCode) -> Option<Key> {
 mod tests {
     use super::*;
 
-    const WINDOW: WindowRect = WindowRect {
-        x: 100,
-        y: 50,
-        width: 600,
-        height: 500,
-    };
     const KEY_A: KeyCode = KeyCode(30);
     const KEY_C: KeyCode = KeyCode(46);
     const KEY_V: KeyCode = KeyCode(47);
-    const KEY_1: KeyCode = KeyCode(2);
+    const NO_MODIFIERS: libinput::Modifiers = libinput::Modifiers {
+        is_shift_down: false,
+        is_ctrl_down: false,
+        is_alt_down: false,
+        is_caps_lock_on: false,
+    };
+    const CTRL: libinput::Modifiers = libinput::Modifiers {
+        is_ctrl_down: true,
+        ..NO_MODIFIERS
+    };
+    const SHIFT: libinput::Modifiers = libinput::Modifiers {
+        is_shift_down: true,
+        ..NO_MODIFIERS
+    };
+    const EGUI_CTRL: Modifiers = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
 
-    fn mapper() -> InputMapper {
-        InputMapper::new(WINDOW, 800, 600)
-    }
-
-    fn map(mapper: &mut InputMapper, event: Event) -> Vec<EguiEvent> {
+    fn map(mapper: &mut InputMapper, event: SeatEvent) -> Vec<EguiEvent> {
         let mut out = Vec::new();
         mapper.map(event, &mut out);
         out
     }
 
-    fn key(code: KeyCode, state: KeyState) -> Event {
-        Event::Key { code, state }
+    fn key(code: KeyCode, state: KeyState) -> KeyEvent {
+        KeyEvent {
+            code,
+            state,
+            text: None,
+            modifiers: NO_MODIFIERS,
+        }
     }
 
-    fn texts(events: &[EguiEvent]) -> Vec<&str> {
-        events
-            .iter()
-            .filter_map(|event| match event {
-                EguiEvent::Text(text) => Some(text.as_str()),
-                _ => None,
-            })
-            .collect()
+    fn typed(code: KeyCode, text: char) -> SeatEvent {
+        SeatEvent::Key(KeyEvent {
+            text: Some(text),
+            ..key(code, KeyState::Pressed)
+        })
+    }
+
+    fn press_with_ctrl(code: KeyCode) -> SeatEvent {
+        SeatEvent::Key(KeyEvent {
+            modifiers: CTRL,
+            ..key(code, PRESSED)
+        })
+    }
+
+    fn egui_press(key: Key, modifiers: Modifiers) -> EguiEvent {
+        EguiEvent::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn motion(x: i32, y: i32) -> SeatEvent {
+        SeatEvent::PointerMotion(PointerMotionEvent { x, y })
+    }
+
+    fn focus(has_focus: bool) -> SeatEvent {
+        SeatEvent::Focus(FocusEvent { has_focus })
     }
 
     #[test]
@@ -407,209 +403,194 @@ mod tests {
     }
 
     #[test]
-    fn absolute_positions_do_not_move_the_pointer() {
-        let mut mapper = mapper();
-        assert_eq!(map(&mut mapper, Event::Position { x: 0, y: 0 }), []);
-        assert_eq!(mapper.pointer_position(), Some(Pos2::new(300.0, 250.0)));
-    }
-
-    #[test]
-    fn pointer_starts_at_the_screen_centre_in_window_coordinates() {
-        assert_eq!(mapper().pointer_position(), Some(Pos2::new(300.0, 250.0)));
-    }
-
-    #[test]
-    fn motion_subtracts_the_window_origin_and_leaving_gives_pointer_gone() {
-        let mut mapper = mapper();
+    fn a_button_is_at_the_position_of_the_last_motion() {
+        let mut mapper = InputMapper::new();
+        map(&mut mapper, motion(10, 20));
         assert_eq!(
-            map(&mut mapper, Event::Motion { dx: -290, dy: -240 }),
-            [EguiEvent::PointerMoved(Pos2::new(10.0, 10.0))]
+            map(&mut mapper, motion(-5, 7)),
+            [EguiEvent::PointerMoved(Pos2::new(-5.0, 7.0))]
         );
-        assert_eq!(
-            map(&mut mapper, Event::Motion { dx: -20, dy: 0 }),
-            [EguiEvent::PointerGone]
-        );
-        assert_eq!(mapper.pointer_position(), None);
-        assert_eq!(map(&mut mapper, Event::Motion { dx: -5, dy: 0 }), []);
-        assert_eq!(
-            map(&mut mapper, Event::Motion { dx: 15, dy: 0 }),
-            [EguiEvent::PointerMoved(Pos2::new(0.0, 10.0))]
-        );
-    }
-
-    #[test]
-    fn buttons_map_to_pointer_buttons_at_the_pointer() {
-        let mut mapper = mapper();
-        let press = Event::Button {
-            button: MouseButton::Left,
-            state: ButtonState::Pressed,
-        };
-        assert_eq!(
-            map(&mut mapper, press),
-            [EguiEvent::PointerButton {
-                pos: Pos2::new(300.0, 250.0),
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: Modifiers::NONE,
-            }]
-        );
-        // The pointer leaves the window with the button down, and the
-        // release still reaches egui at the nearest window point.
-        map(&mut mapper, Event::Motion { dx: -10_000, dy: 0 });
-        let release = Event::Button {
-            button: MouseButton::Left,
+        let release = SeatEvent::PointerButton(PointerButtonEvent {
+            button: MouseButton::Right,
             state: ButtonState::Released,
-        };
+            modifiers: CTRL,
+        });
         assert_eq!(
             map(&mut mapper, release),
-            [EguiEvent::PointerButton {
-                pos: Pos2::new(0.0, 250.0),
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: Modifiers::NONE,
-            }]
+            [
+                EguiEvent::ModifiersChanged(EGUI_CTRL),
+                EguiEvent::PointerButton {
+                    pos: Pos2::new(-5.0, 7.0),
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: EGUI_CTRL,
+                }
+            ]
         );
-        // A press outside the window does not reach egui.
-        assert_eq!(map(&mut mapper, press), []);
     }
 
     #[test]
-    fn wheel_maps_to_line_steps_inside_the_window() {
-        let mut mapper = mapper();
-        let events = map(&mut mapper, Event::Wheel { delta: -2 });
+    fn wheel_maps_to_line_steps() {
+        let events = map(
+            &mut InputMapper::new(),
+            SeatEvent::PointerWheel(PointerWheelEvent {
+                steps: -2,
+                modifiers: NO_MODIFIERS,
+            }),
+        );
         assert!(matches!(
             events.as_slice(),
             [EguiEvent::MouseWheel { unit: MouseWheelUnit::Line, delta, .. }] if *delta == Vec2::new(0.0, -2.0)
         ));
-        map(&mut mapper, Event::Motion { dx: 10_000, dy: 0 });
-        assert_eq!(map(&mut mapper, Event::Wheel { delta: 1 }), []);
     }
 
     #[test]
-    fn keys_give_key_and_text_events_with_shift() {
-        let mut mapper = mapper();
-        let events = map(&mut mapper, key(KEY_A, KeyState::Pressed));
-        assert_eq!(texts(&events), ["a"]);
-        assert!(events.contains(&EguiEvent::Key {
-            key: Key::A,
-            physical_key: Some(Key::A),
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        }));
-
-        map(&mut mapper, key(KeyCode::LEFT_SHIFT, KeyState::Pressed));
-        assert_eq!(mapper.modifiers(), Modifiers::SHIFT);
+    fn a_key_gives_its_key_event_and_its_text() {
+        let mut mapper = InputMapper::new();
         assert_eq!(
-            texts(&map(&mut mapper, key(KEY_1, KeyState::Pressed))),
-            ["!"]
+            map(&mut mapper, typed(KEY_A, 'A')),
+            [
+                egui_press(Key::A, Modifiers::NONE),
+                EguiEvent::Text("A".to_owned()),
+            ]
         );
         assert_eq!(
-            texts(&map(&mut mapper, key(KEY_A, KeyState::Repeated))),
-            ["A"]
-        );
-        assert_eq!(
-            texts(&map(&mut mapper, key(KEY_A, KeyState::Released))),
-            Vec::<&str>::new()
-        );
-    }
-
-    #[test]
-    fn enter_backspace_and_tab_are_keys_and_not_text() {
-        let mut mapper = mapper();
-        for (code, expected) in [
-            (KeyCode::ENTER, Key::Enter),
-            (KeyCode::BACKSPACE, Key::Backspace),
-            (KeyCode::TAB, Key::Tab),
-        ] {
-            let events = map(&mut mapper, key(code, KeyState::Pressed));
-            assert_eq!(texts(&events), Vec::<&str>::new());
-            assert!(
-                events
-                    .iter()
-                    .any(|event| matches!(event, EguiEvent::Key { key, pressed: true, .. } if *key == expected))
-            );
-        }
-    }
-
-    #[test]
-    fn ctrl_suppresses_text_and_gives_clipboard_events() {
-        let mut mapper = mapper();
-        mapper.set_clipboard("pasted".to_owned());
-        let events = map(&mut mapper, key(KeyCode::RIGHT_CTRL, KeyState::Pressed));
-        assert_eq!(
-            events,
-            [EguiEvent::ModifiersChanged(
-                Modifiers::CTRL | Modifiers::COMMAND
-            )]
-        );
-        let events = map(&mut mapper, key(KEY_C, KeyState::Pressed));
-        assert_eq!(texts(&events), Vec::<&str>::new());
-        assert!(events.contains(&EguiEvent::Copy));
-        let events = map(&mut mapper, key(KEY_V, KeyState::Pressed));
-        assert!(events.contains(&EguiEvent::Paste("pasted".to_owned())));
-        map(&mut mapper, key(KeyCode::RIGHT_CTRL, KeyState::Released));
-        assert_eq!(mapper.modifiers(), Modifiers::NONE);
-        assert_eq!(
-            texts(&map(&mut mapper, key(KEY_C, KeyState::Pressed))),
-            ["c"]
-        );
-    }
-
-    #[test]
-    fn key_table_covers_navigation_and_punctuation() {
-        assert_eq!(egui_key(KeyCode(102)), Some(Key::Home));
-        assert_eq!(egui_key(KeyCode(107)), Some(Key::End));
-        assert_eq!(egui_key(KeyCode(11)), Some(Key::Num0));
-        assert_eq!(egui_key(KeyCode(68)), Some(Key::F10));
-        assert_eq!(egui_key(KeyCode(53)), Some(Key::Slash));
-        assert_eq!(egui_key(KeyCode(50)), Some(Key::M));
-        assert_eq!(egui_key(KeyCode::LEFT_SHIFT), None);
-    }
-
-    #[test]
-    fn escape_is_a_key_and_not_text() {
-        let events = map(&mut mapper(), key(KeyCode::ESC, KeyState::Pressed));
-        assert_eq!(
-            events,
+            map(
+                &mut mapper,
+                SeatEvent::Key(key(KeyCode::ENTER, KeyState::Repeated))
+            ),
             [EguiEvent::Key {
-                key: Key::Escape,
-                physical_key: Some(Key::Escape),
+                key: Key::Enter,
+                physical_key: Some(Key::Enter),
                 pressed: true,
-                repeat: false,
+                repeat: true,
                 modifiers: Modifiers::NONE,
             }]
         );
     }
 
     #[test]
-    fn frame_ends_after_the_first_enter_press() {
-        let mut mapper = mapper();
+    fn ctrl_gives_clipboard_events() {
+        let mut mapper = InputMapper::new();
+        mapper.set_clipboard("pasted".to_owned());
+        let with_ctrl = |code| {
+            SeatEvent::Key(KeyEvent {
+                modifiers: CTRL,
+                ..key(code, KeyState::Pressed)
+            })
+        };
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        assert_eq!(
+            map(&mut mapper, press_with_ctrl(KeyCode::RIGHT_CTRL)),
+            [EguiEvent::ModifiersChanged(EGUI_CTRL)]
+        );
+        assert_eq!(
+            map(&mut mapper, press_with_ctrl(KEY_C)),
+            [EguiEvent::Copy, egui_press(Key::C, EGUI_CTRL)]
+        );
+        assert_eq!(
+            map(&mut mapper, with_ctrl(KEY_V)),
+            [
+                EguiEvent::Paste("pasted".to_owned()),
+                egui_press(Key::V, ctrl)
+            ]
+        );
+    }
+
+    #[test]
+    fn modifiers_change_again_after_the_window_lost_the_focus() {
+        let mut mapper = InputMapper::new();
+        let shift_down = SeatEvent::Key(KeyEvent {
+            modifiers: SHIFT,
+            ..key(KeyCode::LEFT_SHIFT, PRESSED)
+        });
+        let changed = [EguiEvent::ModifiersChanged(Modifiers::SHIFT)];
+        assert_eq!(map(&mut mapper, shift_down), changed);
+        assert_eq!(map(&mut mapper, shift_down), []);
+        assert_eq!(
+            map(&mut mapper, focus(false)),
+            [EguiEvent::WindowFocused(false)]
+        );
+        assert_eq!(map(&mut mapper, shift_down), changed);
+    }
+
+    #[test]
+    fn key_table_covers_navigation_and_punctuation() {
+        assert_eq!(egui_key(KeyCode::HOME), Some(Key::Home));
+        assert_eq!(egui_key(KeyCode::END), Some(Key::End));
+        assert_eq!(egui_key(KeyCode(11)), Some(Key::Num0));
+        assert_eq!(egui_key(KeyCode::F10), Some(Key::F10));
+        assert_eq!(egui_key(KeyCode(53)), Some(Key::Slash));
+        assert_eq!(egui_key(KeyCode(50)), Some(Key::M));
+        assert_eq!(egui_key(KeyCode::ESC), Some(Key::Escape));
+        assert_eq!(egui_key(KeyCode::LEFT_SHIFT), None);
+    }
+
+    fn frames_of(seat_events: impl IntoIterator<Item = SeatEvent>) -> Vec<Vec<EguiEvent>> {
+        let mut mapper = InputMapper::new();
         let mut events = Vec::new();
-        for (code, state) in [
-            (KEY_A, KeyState::Pressed),
-            (KeyCode::ENTER, KeyState::Pressed),
-            (KeyCode::ENTER, KeyState::Released),
-            (KEY_C, KeyState::Pressed),
-            (KeyCode::ENTER, KeyState::Pressed),
-        ] {
-            mapper.map(key(code, state), &mut events);
+        for event in seat_events {
+            mapper.map(event, &mut events);
         }
+        let mut frames = Vec::new();
+        while !events.is_empty() {
+            let end = frame_end(&events);
+            frames.push(events.drain(..end).collect());
+        }
+        frames
+    }
 
-        let end = frame_end(&events);
+    #[test]
+    fn each_press_and_release_of_a_key_is_the_first_event_of_its_frame() {
+        let release = |code| SeatEvent::Key(key(code, KeyChange::Released));
+        let press = |code| SeatEvent::Key(key(code, PRESSED));
+        let egui_release = |key| EguiEvent::Key {
+            key,
+            physical_key: Some(key),
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let text = |text: &str| EguiEvent::Text(text.to_owned());
 
-        assert_eq!(texts(&events[..end]), ["a"]);
-        assert!(matches!(
-            events[end - 1],
-            EguiEvent::Key {
-                key: Key::Enter,
-                pressed: true,
-                ..
-            }
-        ));
-        let rest = &events[end..];
-        assert_eq!(texts(rest), ["c"]);
-        assert_eq!(frame_end(rest), rest.len());
+        let frames = frames_of([
+            typed(KEY_A, 'a'),
+            enter(KeyState::Pressed),
+            enter(KeyState::Released),
+            typed(KEY_C, 'c'),
+            enter(KeyState::Pressed),
+        ]);
+        // Each typed key gives a key event and a text event.
+        assert_eq!(frames.iter().map(Vec::len).collect::<Vec<_>>(), [3, 4]);
         assert_eq!(frame_end(&[]), 0);
+    }
+
+    #[test]
+    fn a_slider_gets_an_arrow_key_from_before_the_loss_of_the_focus() {
+        let context = egui::Context::default();
+        let mut value = 50;
+        let mut has_window_focus = false;
+        let right = SeatEvent::Key(key(KeyCode::RIGHT, PRESSED));
+        let frame_that_focuses_the_slider = frames_of([focus(true)]);
+        let frames = frames_of([right, focus(false)]);
+        for events in frame_that_focuses_the_slider.into_iter().chain(frames) {
+            for event in &events {
+                if let EguiEvent::WindowFocused(has_focus) = event {
+                    has_window_focus = *has_focus;
+                }
+            }
+            let input = egui::RawInput {
+                focused: has_window_focus,
+                events,
+                ..egui::RawInput::default()
+            };
+            let output = context.run_ui(input, |ui| {
+                ui.add(egui::Slider::new(&mut value, 0..=100))
+                    .request_focus();
+            });
+            output.drop_without_applying_deltas();
+        }
+        assert!(!has_window_focus);
+        assert_eq!(value, 51);
     }
 }

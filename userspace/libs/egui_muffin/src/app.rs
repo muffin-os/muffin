@@ -1,13 +1,15 @@
 //! This module holds the event loop of one egui window.
 
 use std::time::{Duration, Instant};
-use std::{fmt, io};
+use std::{fmt, io, mem};
 
+use compositor_protocol::Event;
+use compositor_protocol::seat::{ConfigChangedEvent, SeatEvent};
+use compositor_protocol::window::{CloseRequestedEvent, WindowEvent};
 use egui::{Context, OutputCommand, Pos2, RawInput, Ui, Vec2, ViewportId};
-use libinput::DeviceEvent;
 
 use crate::input::frame_end;
-use crate::{InputMapper, InputSource, MAX_TEXTURE_SIDE, Painter, Window, WindowRect};
+use crate::{InputMapper, MAX_TEXTURE_SIDE, Painter, Window, WindowRect};
 
 /// `FrameTimes` holds the time of each step of one frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -48,46 +50,45 @@ pub struct App {
     ctx: Context,
     window: Window,
     painter: Painter,
-    input: InputSource,
     mapper: InputMapper,
     start: Instant,
-    /// This is the time of the next frame without input. With `None`, the app
-    /// waits for input without a limit.
+    /// This is the time of the next frame without an event. With `None`, the app
+    /// waits for an event without a limit.
     repaint_at: Option<Instant>,
-    events: Vec<DeviceEvent>,
+    events: Vec<Event>,
     /// These are the mapped events that the next frames get before the next wait.
     pending: Vec<egui::Event>,
+    /// This is the window focus after the events of the last frame.
+    has_focus: bool,
+    is_close_requested: bool,
+    is_config_changed: bool,
 }
 
 impl App {
     /// `App::open` opens a window of `width` by `height` pixels in the center
-    /// of the screen, and it opens the input devices. The first frame does not
-    /// wait. The function starts the two input threads of
-    /// [`InputSource::open`]. The drop of the `App` does not stop them.
+    /// of the screen. The first frame does not wait.
     pub fn open(width: u32, height: u32) -> io::Result<Self> {
         Self::open_for_screen(|_, _| (width, height))
     }
 
-    /// `App::open_for_screen` opens the window and the input devices as
-    /// [`App::open`] does. `size` gets the screen width and height and returns
-    /// the window width and height. The function starts the two input threads
-    /// of [`InputSource::open`]. The drop of the `App` does not stop them.
+    /// `App::open_for_screen` opens the window as [`App::open`] does. `size`
+    /// gets the screen width and height and returns the window width and
+    /// height.
     pub fn open_for_screen(size: impl FnOnce(u32, u32) -> (u32, u32)) -> io::Result<Self> {
         let window = Window::open(size)?;
         let painter = Painter::new(window.device().clone(), window.texture())?;
-        let input = InputSource::open()?;
-        let (screen_width, screen_height) = window.screen_size();
-        let mapper = InputMapper::new(window.rect(), screen_width, screen_height);
         Ok(Self {
             ctx: Context::default(),
             window,
             painter,
-            input,
-            mapper,
+            mapper: InputMapper::new(),
             start: Instant::now(),
             repaint_at: Some(Instant::now()),
             events: Vec::new(),
             pending: Vec::new(),
+            has_focus: false,
+            is_close_requested: false,
+            is_config_changed: false,
         })
     }
 
@@ -99,24 +100,66 @@ impl App {
         self.window.rect()
     }
 
-    /// `App::next_frame` waits for input or for the repaint time of the last
-    /// frame. Then it runs `ui`, draws and shows one frame. The wait does not
-    /// use the CPU. When input of an earlier wait remains, the frame does
-    /// not wait.
+    /// Returns `true` when the user asked to close the window during the wait of the last frame.
+    /// The window stays open until the app drops the `App`, so an app can ignore the request.
+    pub fn close_requested(&self) -> bool {
+        self.is_close_requested
+    }
+
+    /// `App::take_requested_command` returns the [`WindowCommand::id`] of the oldest command
+    /// that the user started in a system client, for example in the launcher. It returns each
+    /// command one time. The app does the command as if the user started it in the window.
+    /// The next frame then does not wait, so that it can show the result.
+    pub fn take_requested_command(&mut self) -> Option<String> {
+        let command = self.requested_commands.pop_front()?;
+        self.frames.skip_wait();
+        Some(command)
+    }
+
+    /// Returns `true` one time after the settings or the theme changed. The next frame then does
+    /// not wait, so that it can show the change.
+    pub fn take_config_changed(&mut self) -> bool {
+        let is_changed = mem::take(&mut self.is_config_changed);
+        if is_changed {
+            self.repaint_at = Some(Instant::now());
+        }
+        is_changed
+    }
+
+    /// `App::next_frame` waits for an event of the compositor or for the repaint
+    /// time of the last frame. Then it runs `ui`, draws and shows one frame. The
+    /// wait does not use the CPU. When input of an earlier wait remains, the
+    /// frame does not wait.
     pub fn next_frame(&mut self, ui: impl FnMut(&mut Ui)) -> io::Result<FrameTimes> {
+        self.is_close_requested = false;
         if self.pending.is_empty() {
-            let timeout = self
-                .repaint_at
-                .map(|at| at.saturating_duration_since(Instant::now()));
-            self.input.wait(timeout, &mut self.events)?;
-            for event in self.events.drain(..) {
-                self.mapper.map(event.event, &mut self.pending);
+            self.receive_events()?;
+        }
+        let end = frame_end(&self.pending);
+        for event in &self.pending[..end] {
+            if let egui::Event::WindowFocused(has_focus) = event {
+                self.has_focus = *has_focus;
             }
         }
         let mut raw_input = self.raw_input();
-        let end = frame_end(&self.pending);
         raw_input.events.extend(self.pending.drain(..end));
         self.frame(raw_input, ui)
+    }
+
+    fn receive_events(&mut self) -> io::Result<()> {
+        self.window.wait_events(self.repaint_at, &mut self.events)?;
+        for event in self.events.drain(..) {
+            match event {
+                Event::Window(WindowEvent::CloseRequested(CloseRequestedEvent {})) => {
+                    self.is_close_requested = true;
+                }
+                Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})) => {
+                    self.is_config_changed = true;
+                }
+                Event::Seat(event) => self.mapper.map(event, &mut self.pending),
+            }
+        }
+        Ok(())
     }
 
     fn raw_input(&self) -> RawInput {
@@ -126,13 +169,13 @@ impl App {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
             max_texture_side: Some(MAX_TEXTURE_SIDE),
             time: Some(self.start.elapsed().as_secs_f64()),
-            focused: true,
+            focused: self.has_focus,
             ..RawInput::default()
         };
         if let Some(viewport) = raw_input.viewports.get_mut(&ViewportId::ROOT) {
             // No DPI value reaches userspace.
             viewport.native_pixels_per_point = Some(1.0);
-            viewport.focused = Some(true);
+            viewport.focused = Some(self.has_focus);
         }
         raw_input
     }
@@ -156,7 +199,7 @@ impl App {
 
         let started = Instant::now();
         let ppp = output.pixels_per_point;
-        let primitives = self.ctx.tessellate(std::mem::take(&mut output.shapes), ppp);
+        let primitives = self.ctx.tessellate(mem::take(&mut output.shapes), ppp);
         times.tessellate = started.elapsed();
 
         let started = Instant::now();

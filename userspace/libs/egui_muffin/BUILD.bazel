@@ -8,17 +8,14 @@ rust_library(
     edition = "2024",
     deps = [
         "//kernel/abi",
-        "//userspace/compositor:cursor",
+        "//userspace/libs/compositor-protocol",
         "//userspace/libs/gfx",
         "//userspace/libs/input",
         "@user_crates//egui",
     ] + select({
-        # The window, the device reader and the painter build only for the
-        # muffin platform. The host test compiles the pure mappings.
-        "@platforms//os:none": [
-            "//userspace/libs/compositor-protocol",
-            "//userspace/libs/sys",
-        ],
+        # The window and the painter build only for the muffin platform. The
+        # host test compiles the pure mappings.
+        "@platforms//os:none": ["//userspace/libs/sys"],
         "//conditions:default": [],
     }),
 )

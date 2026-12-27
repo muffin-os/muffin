@@ -1,7 +1,8 @@
 //! This program is a text shell in an egui window. The window covers 60% of
 //! the screen in each direction, in the center. The output area shows the
 //! earlier command lines and their output, and the mouse wheel scrolls it.
-//! The text field below it has the focus, and Enter runs its line.
+//! The text field below it always has the focus in the window. The shell gets
+//! the keys while its window has the focus. Enter runs the line.
 //!
 //! The commands are `echo`, `cd`, `ls`, `tree` and `poweroff`. The shell
 //! prints each command line and each output line also to stdout, with the

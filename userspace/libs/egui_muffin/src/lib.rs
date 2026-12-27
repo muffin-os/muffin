@@ -1,12 +1,11 @@
 //! This crate runs egui in a window of the Muffin OS compositor.
 //!
-//! - [`Window`] connects to the compositor, gets a window texture and shows
-//!   frames with `Damage` and `Finish`.
-//! - [`InputMapper`] turns libinput events into egui events. The compositor
-//!   does not forward input, so the app reads `/dev/input` through
-//!   [`InputSource`] and follows the compositor pointer model.
+//! - [`Window`] connects to the compositor, gets a window texture, shows
+//!   frames with `Damage` and `Finish`, and receives the events of the
+//!   compositor.
+//! - [`InputMapper`] turns the seat events of the compositor into egui events.
 //! - [`Painter`] draws the egui meshes with virgl.
-//! - [`App`] runs the event loop: it waits for input or for the repaint
+//! - [`App`] runs the event loop of a window: it waits for an event or for the repaint
 //!   time that egui asks for, then runs, draws and shows one frame.
 //!
 //! ```ignore
@@ -26,8 +25,6 @@ mod mesh;
 #[cfg(target_os = "muffin")]
 mod painter;
 #[cfg(target_os = "muffin")]
-mod source;
-#[cfg(target_os = "muffin")]
 mod window;
 
 #[cfg(target_os = "muffin")]
@@ -35,8 +32,6 @@ pub use app::{App, FrameTimes};
 pub use input::{InputMapper, WindowRect};
 #[cfg(target_os = "muffin")]
 pub use painter::{MAX_TEXTURE_SIDE, Painter};
-#[cfg(target_os = "muffin")]
-pub use source::InputSource;
 #[cfg(target_os = "muffin")]
 pub use window::Window;
 

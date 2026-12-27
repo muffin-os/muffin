@@ -47,20 +47,6 @@ impl KeyCode {
     pub const DELETE: Self = Self(111);
     pub const LEFT_SUPER: Self = Self(125);
     pub const RIGHT_SUPER: Self = Self(126);
-
-    /// This function returns `true` for the left and right Shift, Ctrl and Alt keys.
-    #[must_use]
-    pub fn is_modifier(self) -> bool {
-        [
-            Self::LEFT_SHIFT,
-            Self::RIGHT_SHIFT,
-            Self::LEFT_CTRL,
-            Self::RIGHT_CTRL,
-            Self::LEFT_ALT,
-            Self::RIGHT_ALT,
-        ]
-        .contains(&self)
-    }
 }
 
 /// The change that a key event reports.
