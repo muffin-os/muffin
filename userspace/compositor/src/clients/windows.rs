@@ -88,7 +88,13 @@ impl Clients {
         }
     }
 
-    pub(super) fn apply_effect(&mut self, effect: Effect, screen: &mut Screen) {
+    pub(super) fn apply_effects(&mut self, screen: &mut Screen) {
+        for effect in self.windows.take_effects() {
+            self.apply_effect(effect, screen);
+        }
+    }
+
+    fn apply_effect(&mut self, effect: Effect, screen: &mut Screen) {
         match effect {
             Effect::RequestClose(window) => {
                 if let Some(client) = self.clients.get_mut(&client_of(window)) {

@@ -114,9 +114,8 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// Reads a settings file and the theme file `mine.yaml` from a new directory.
-    fn load(name: &str, settings: &str, theme: &str) -> Config {
-        let directory = PathBuf::from(env::var_os("TEST_TMPDIR").unwrap()).join(name);
+    pub(crate) fn load(test_name: &str, settings_yaml: &str, mine_yaml: &str) -> Config {
+        let directory = PathBuf::from(env::var_os("TEST_TMPDIR").unwrap()).join(test_name);
         fs::create_dir_all(&directory).unwrap();
         fs::write(directory.join("settings.yaml"), settings_yaml).unwrap();
         fs::write(directory.join("mine.yaml"), mine_yaml).unwrap();

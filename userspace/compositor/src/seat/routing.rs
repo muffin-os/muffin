@@ -45,20 +45,37 @@ pub trait Surfaces {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Dismissed<Id> {
-    pub popup: Option<Id>,
-    pub layer: Option<Id>,
+pub struct PressedKey {
+    pub code: KeyCode,
+    /// This is `None` for a key without a character and for a control character such as Enter.
+    pub unmodified_character: Option<char>,
+    pub modifiers: Modifiers,
 }
 
 pub trait WindowManagement<Id> {
-    /// The user pressed `key` while `Super` is down. No surface gets the key. A key that
-    /// repeats comes only one time.
+    /// The repeats of the key give no call.
     fn press_with_super(&mut self, key: PressedKey);
 
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.popup.is_none() && self.layer.is_none()
-    }
+    /// Takes a press or a repeat of a key for the focused window. When the result is `true`, no
+    /// surface gets the key.
+    fn try_use_key(&mut self, key: PressedKey) -> bool;
+
+    /// The user pressed a button in `window` or on its frame. The seat gives the focus to
+    /// the window before the press, so the window management must select the same window.
+    fn press_window(&mut self, window: Id);
+
+    /// The user pressed the left button at `position` on this part of the frame of `window`.
+    /// The call comes after [`WindowManagement::press_window`]. No surface gets the press,
+    /// and no surface has the pointer until the release.
+    fn press_frame(&mut self, window: Id, part: FramePart, position: (u32, u32));
+
+    /// The user pressed the left button at `position` while no surface has the press of a
+    /// different button. The result is `true` when a drag starts. Then no surface gets the
+    /// press, and no surface has the pointer until the release.
+    fn start_drag(&mut self, position: (u32, u32)) -> bool;
+
+    /// The user released the left button. This ends a drag and a press on a frame.
+    fn release_left_button(&mut self);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -168,11 +185,9 @@ impl<Id: Copy + Eq> Seat<Id> {
         self.keyboard_focus
     }
 
-    /// Returns `true` when the focused window has the keyboard, so no menu and no layer
-    /// surface takes it.
     #[must_use]
-    pub fn has_window_keyboard(&self) -> bool {
-        self.keyboard_focus.is_some() && self.keyboard_focus == self.focused_window
+    pub fn focused_window_has_keyboard(&self) -> bool {
+        self.focused_window.is_some() && self.focused_window == self.keyboard_surface()
     }
 
     /// Returns the serial of the last key event or button event that has one. A key together
@@ -201,7 +216,7 @@ impl<Id: Copy + Eq> Seat<Id> {
             self.has_typed_since_mouse_motion = false;
         }
         match event {
-            Event::Key { code, state } => self.change_key(code, state, &mut events),
+            Event::Key { code, state } => self.change_key(code, state, windows, &mut events),
             Event::Wheel { delta } => self.send_to_pointer_focus(
                 SeatEvent::PointerWheel(PointerWheelEvent {
                     steps: delta,
@@ -475,21 +490,30 @@ impl<Id: Copy + Eq> Seat<Id> {
         serial
     }
 
-    fn change_key(&mut self, code: KeyCode, state: KeyState, events: &mut Vec<(Id, SeatEvent)>) {
+    fn change_key(
+        &mut self,
+        code: KeyCode,
+        state: KeyState,
+        windows: &mut impl WindowManagement<Id>,
+        events: &mut Vec<(Id, SeatEvent)>,
+    ) {
         let typed = self.keyboard.apply(Event::Key { code, state });
-        let pressed = PressedKey {
+        let key = PressedKey {
             code,
-            unshifted: self.unshifted(code),
+            unmodified_character: self.unmodified_character(code),
             modifiers: self.keyboard.modifiers(),
         };
         if self.keyboard.is_super_down() {
             self.cancel_pressed_keys(events);
             if state == KeyState::Pressed {
-                windows.press_with_super(pressed);
+                windows.press_with_super(key);
             }
             return;
         }
-        if state != KeyState::Released && self.has_window_keyboard() && windows.press_key(pressed) {
+        if state != KeyState::Released
+            && self.focused_window_has_keyboard()
+            && windows.try_use_key(key)
+        {
             return;
         }
         if state == KeyState::Pressed && matches!(code, KeyCode::UP | KeyCode::DOWN) {
@@ -536,21 +560,7 @@ impl<Id: Copy + Eq> Seat<Id> {
             }
             KeyState::Released => focus.pressed_keys.remove(&code),
         };
-        if !is_for_surface {
-            return;
-        }
-        let modifiers = self.keyboard.modifiers();
-        let key = KeyEvent {
-            code,
-            change: state.into(),
-            unshifted: self.unshifted(code),
-            text: typed
-                .filter(|c| !c.is_control() && !modifiers.is_ctrl_down && !modifiers.is_alt_down),
-            modifiers,
-            serial: self.next_serial(),
-        };
-        self.is_typing |= key.change.typed().is_some();
-        events.push((surface, SeatEvent::Key(key)));
+        is_for_focus.then_some(focus.surface)
     }
 
     fn unmodified_character(&self, code: KeyCode) -> Option<char> {
@@ -869,7 +879,7 @@ mod tests {
     struct Desk {
         seat: Seat<&'static str>,
         surfaces: Vec<Surface>,
-        windows: PressedWindows,
+        windows: TestWindows,
     }
 
     type Events = Vec<(&'static str, SeatEvent)>;
@@ -879,7 +889,7 @@ mod tests {
             Self {
                 seat: Seat::new(Pointer::new(800, 600)),
                 surfaces: Vec::new(),
-                windows: PressedWindows::default(),
+                windows: TestWindows::default(),
             }
         }
 
@@ -1232,6 +1242,43 @@ mod tests {
             ]
         );
         assert_eq!(desk.key(KEY_A, KeyState::Released), []);
+    }
+
+    #[test]
+    fn the_window_management_gets_each_press_with_super_one_time() {
+        let mut desk = Desk::with_two_windows();
+        for modifier in [KeyCode::LEFT_SUPER, KeyCode::LEFT_SHIFT] {
+            desk.key(modifier, KeyState::Pressed);
+        }
+        desk.windows.keys_with_super.clear();
+        for state in [KeyState::Pressed, KeyState::Repeated, KeyState::Released] {
+            assert_eq!(desk.key(KEY_A, state), []);
+        }
+        let pressed = PressedKey {
+            code: KEY_A,
+            unmodified_character: Some('a'),
+            modifiers: Modifiers {
+                is_shift_down: true,
+                ..Modifiers::default()
+            },
+        };
+        assert_eq!(desk.windows.keys_with_super, [pressed]);
+    }
+
+    #[test]
+    fn a_window_does_not_get_a_key_that_the_window_management_uses() {
+        let mut desk = Desk::with_two_windows();
+        desk.windows.used_key = Some(KEY_A);
+        for state in [KeyState::Pressed, KeyState::Repeated, KeyState::Released] {
+            assert_eq!(desk.key(KEY_A, state), []);
+        }
+        assert_eq!(desk.type_key(KEY_B), [("lower", Some('b'))]);
+        desk.open(MENU);
+        assert_eq!(
+            desk.type_key(KEY_A),
+            [("menu", Some('a'))],
+            "the key is not for a window"
+        );
     }
 
     #[test]

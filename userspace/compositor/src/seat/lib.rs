@@ -12,4 +12,4 @@ mod routing;
 
 #[cfg(target_os = "muffin")]
 pub use devices::{InputForwarder, InputReader, open_input};
-pub use routing::{Routing, Seat, Surfaces, WindowManagement};
+pub use routing::{PressedKey, Routing, Seat, Surfaces, WindowManagement};

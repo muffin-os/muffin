@@ -85,7 +85,7 @@ The frame flow is as follows:
 | `//userspace/compositor:layers_test` | host | It checks the place of a layer surface, the work area, the longest fade, and the surface that gets an activation. It also checks that the launcher and the shortcut sheet hide each other. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
 | `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, and the hidden cursor. |
-| `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. |
+| `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. It also checks the key of each system shortcut and the size change mode. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
 | `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, the events that a client drops, and the longest clipboard text. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
@@ -208,7 +208,7 @@ The API is `App::open()`, `App::open_with(options)` and `App::next_frame(ui)`. `
 
 The cursor gets the shape that agrees with the cursor icon of egui. `request_progress_cursor(ctx)` asks for the shape `progress` for one frame.
 
-`App::close_requested()` tells that the user wants to close the window. No part of the compositor sends this event yet. `App::take_config_changed()` tells that a program sent `NotifyConfigChanged` after it stored settings or a theme. `App::activate_role(role, activation)` calls a layer surface, for example the shortcut sheet.
+`App::close_requested()` tells that the user wants to close the window, for example with `Super`+`Q`. The window stays open until the app ends or drops its `App`. `App::take_config_changed()` tells that a program sent `NotifyConfigChanged` after it stored settings or a theme. `App::activate_role(role, activation)` calls a layer surface, for example the shortcut sheet.
 
 `LayerApp` runs the same event loop for a layer surface. Section 3.8 describes it.
 
@@ -288,13 +288,13 @@ A layer surface is a part of the system that is not a window. The messages of th
 - `Placement` has an anchor for each axis. The anchors are relative to the full screen or to the work area. The compositor selects a place inside them and sends it with `Configure`.
 - The work area is the screen without the exclusive zones of the visible surfaces. When the work area changes, the compositor sends `Configure` to each surface that gets a new position or a new size.
 - A new surface is hidden. After `LayerApp::show()` for a hidden surface, the next `next_frame()` draws one frame and then sends `Show`. A hidden surface keeps its texture.
-- The launcher and the shortcut sheet are never visible together. When a client shows a hidden one of them, the compositor hides the one that is visible at that time and sends `Hidden` to its client. It does the same with the launcher after a press outside. A press is outside the launcher when neither the launcher nor a popup on it has the pointer. No surface gets that press or its release.
+- The launcher and the shortcut sheet are never visible together. When a client shows a hidden one of them, the compositor hides the one that is visible at that time and sends `Hidden` to its client. It does the same with the launcher after a press outside. A shortcut for the windows or the workspaces hides each visible surface with the keyboard mode `Exclusive` in the same way. A press is outside the launcher when neither the launcher nor a popup on it has the pointer. No surface gets that press or its release.
 - With a fade time, the opacity goes from 0 to the full value in that time. The compositor uses 100 ms for a longer time. The surface can get the pointer from the start of the fade.
 
 An open menu has the keyboard before all other surfaces, as section 3.9 tells. Without an open menu, the keyboard goes to the first of these that is present:
 
 1. The visible surface with the keyboard mode `Exclusive`. When there are more, the last shown one gets the keyboard.
-2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, when a window gets a press, and when the user opens a window.
+2. The activated surface, while it is visible. An `Activate` for a surface with the keyboard mode `OnActivation` makes it the activated surface in place of an earlier one. The activation ends when the surface hides or closes, when its client sends `ReleaseKeyboard`, when a window gets a press, when the user opens a window, and when the user does a shortcut for the windows or the workspaces.
 3. The focused window.
 
 `ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that. A client with the mode `OnActivation` that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the surface can take the keyboard at a later `Show`.
@@ -339,6 +339,8 @@ The compositor selects a maximum of one surface for the pointer and a maximum of
 - A press that closes a menu or hides the launcher takes the pointer from a surface that waits for no release. A surface that waits for the release of an earlier button keeps the pointer.
 - A window that gets a press becomes the focused window. The same press also goes to the content. A press on a layer surface or on a popup does not change the focused window.
 - A key event goes only to the surface that has the keyboard. This is the focused window when no menu and no layer surface takes the keyboard. A key together with `Super` goes to no surface.
+- A press of a key together with `Super` can be a shortcut of the settings table. `WindowManager` does the actions for the windows and the workspaces. Such an action also closes the open menus, hides a visible surface with the keyboard mode `Exclusive`, and ends the activation of a layer surface, so the keyboard goes back to the windows. The shortcuts for the launcher, the shortcut sheet, the bar, and the notifications have no effect yet.
+- After `Super`+`R`, the arrow keys change the size of the focused window, and no surface gets a key. `Enter` and `Esc` end this mode. It also ends when a menu or a layer surface gets the keyboard, when the focused window changes, and when one window hides the others.
 - A window that the user opens becomes the focused window. The first window of a workspace also becomes the focused window. When the focused window closes, the window that takes its space becomes the focused window.
 - A window that the user opens also ends the activation of a layer surface, and it closes a menu of a different surface. It does not hide the launcher.
 - The cursor has the shape that the client of the surface with the pointer asks for with `SetCursor`. It disappears when the user types text into a surface, and it appears again when the mouse moves. Each shape has its own picture, and the active point of the picture is at the position of the pointer.
@@ -347,7 +349,7 @@ The compositor selects a maximum of one surface for the pointer and a maximum of
 These parts are still open:
 
 - The compositor does not show which window has the focus.
-- The main disk starts `compositor-demo` and the shell at the same time. The window that opens last gets the focus. When this is the window of the demo, the shell gets keys only after a press in its window.
+- The main disk starts `compositor-demo` and the shell at the same time. The window that opens last gets the focus. When this is the window of the demo, the shell gets keys only after a press in its window or a shortcut that gives it the focus.
 
 ### 4.3 Window size and position
 
@@ -374,7 +376,7 @@ The connection of a client ends when the client drops its `Connection`, for exam
 
 These parts are still open:
 
-- The user cannot move a window or change its size.
+- The user can move a window and change its size only with the keyboard.
 - The compositor prints the title, the commands, and the flag `no answer`, but the screen does not show them.
 
 ### 4.4 Pointer drift

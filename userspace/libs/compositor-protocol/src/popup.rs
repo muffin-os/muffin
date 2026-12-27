@@ -26,6 +26,8 @@
 //! - The parent closes or hides.
 //! - The focused window changes, also when no window has the focus after that. This closes
 //!   each popup with [`PopupKind::Menu`] that is not on the new focused window.
+//! - The user does a shortcut for the windows or the workspaces. This closes each popup
+//!   with [`PopupKind::Menu`].
 //! - A different popup takes its place, as [`PopupKind`] tells.
 //! - The parent cannot have the popup when `OpenPopup` arrives, because the parent
 //!   closed or is hidden.

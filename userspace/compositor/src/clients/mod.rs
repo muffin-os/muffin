@@ -342,7 +342,7 @@ impl Clients {
             return;
         }
         if let Some(popup) = dismissed.popup {
-            self.close_popups(popup, screen);
+            self.close_popup_tree(popup, screen);
         }
         if let Some(layer) = dismissed.layer {
             self.dismiss_layer(layer, screen);
@@ -362,7 +362,7 @@ impl Clients {
 
     fn dismiss_layer(&mut self, id: ClientId, screen: &mut Screen) {
         self.hide_layer(id, screen);
-        self.push_layer_event(id, LayerEvent::Hidden(HiddenEvent {}));
+        self.push_event(id, Event::Layer(LayerEvent::Hidden(HiddenEvent {})));
     }
 
     /// The user did an action with the windows. This function closes the overlays and ends
@@ -380,7 +380,7 @@ impl Clients {
     /// keyboard.
     fn close_overlays(&mut self, screen: &mut Screen) {
         self.close_menus(screen);
-        while let Some(id) = self.layers.surface_with_exclusive_keyboard() {
+        while let Some(id) = self.layers.exclusive_keyboard() {
             self.dismiss_layer(id, screen);
         }
     }
@@ -522,10 +522,10 @@ impl Clients {
                 break;
             }
         }
-        let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
-        let events = self.seat.surfaces_changed(&surfaces);
-        self.send(events);
-        self.keyboard_changed();
+        self.update_seat(screen, |seat, surfaces| seat.surfaces_changed(surfaces));
+        if !self.seat.focused_window_has_keyboard() {
+            self.windows.end_size_change();
+        }
         self.track_pointer(false, screen);
     }
 
@@ -585,9 +585,7 @@ impl Clients {
     /// screen after the next [`Clients::advance_fades`].
     fn update_screen(&mut self, screen: &mut Screen) {
         loop {
-            for effect in self.windows.take_effects() {
-                self.apply_effect(effect, screen);
-            }
+            self.apply_effects(screen);
             self.arrange(screen);
             // A new work area gives the windows new places.
             if !self.windows.has_effects() {
@@ -597,9 +595,9 @@ impl Clients {
         let surfaces = ClientSurfaces::new(&self.clients, &self.layers, &self.popups, screen);
         let events = self.seat.surfaces_changed(&surfaces);
         self.send(events);
+        self.keyboard_changed();
     }
 
-    /// This function closes the surface that the client `id` has.
     fn close_surface(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
         let opened = self
             .clients

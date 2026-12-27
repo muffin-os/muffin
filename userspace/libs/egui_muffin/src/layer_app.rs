@@ -129,9 +129,8 @@ impl LayerApp {
         Ok(())
     }
 
-    /// `LayerApp::is_visible` returns `false` after [`LayerApp::hide`], and also after
-    /// the compositor hid the surface. [`LayerRole`] tells when the compositor does
-    /// this.
+    /// The compositor can also hide the surface. [`LayerRole`] and
+    /// [`KeyboardMode`](crate::KeyboardMode) tell when it does this.
     pub fn is_visible(&self) -> bool {
         self.state.visibility == Visibility::Visible
     }

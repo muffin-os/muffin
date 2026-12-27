@@ -72,14 +72,16 @@ pub enum KeyboardMode {
     Never,
     /// An [`ActivateEvent`] activates the surface. The activation ends when the
     /// surface hides or closes, when the client sends [`ReleaseKeyboardRequest`],
-    /// when a window gets a press, when the user opens a window, and when a different
-    /// surface with this mode gets an [`ActivateEvent`]. The activated surface has the
-    /// keyboard while it is visible, no surface with [`KeyboardMode::Exclusive`] is
-    /// visible, and no popup takes the keyboard.
+    /// when a window gets a press, when the user opens a window, when the user does a
+    /// shortcut for the windows or the workspaces, and when a different surface with
+    /// this mode gets an [`ActivateEvent`]. The activated surface has the keyboard while
+    /// it is visible, no surface with [`KeyboardMode::Exclusive`] is visible, and no popup
+    /// takes the keyboard.
     OnActivation,
     /// The surface has the keyboard for the full time that it is visible, with the
     /// exception of the time in which a popup takes the keyboard. When more surfaces
-    /// with this mode are visible, only the last shown one has the keyboard.
+    /// with this mode are visible, only the last shown one has the keyboard. A shortcut
+    /// for the windows or the workspaces hides the surface.
     Exclusive,
 }
 
@@ -235,8 +237,18 @@ pub struct ActivateEvent {
     pub anchor: Option<ScreenRect>,
 }
 
-/// The compositor hid the layer surface without a `Hide` of the client. The role
-/// tells when this occurs.
+/// The compositor hid the surface. This occurs in these cases:
+///
+/// - The user presses outside the launcher and the popups on it.
+/// - A different launcher or shortcut sheet appears, because only one of them can be visible.
+///
+/// A surface with [`KeyboardMode::Exclusive`] also hides in these cases, if no window in the full
+/// screen covers it:
+///
+/// - An activated surface takes the keyboard.
+/// - The user uses a shortcut for the windows or the workspaces.
+/// - A client sends [`FocusWindowRequest`](crate::shell::FocusWindowRequest) or
+///   [`GoToWorkspaceRequest`](crate::shell::GoToWorkspaceRequest).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HiddenEvent {}
 
