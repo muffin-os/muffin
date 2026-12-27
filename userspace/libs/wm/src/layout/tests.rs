@@ -21,36 +21,31 @@ fn bounds(layout: &Layout) -> Vec<Rect> {
     layout.tiles().iter().map(|tile| tile.bounds).collect()
 }
 
-/// Asserts that windows and gaps cover the work area and that no two windows
-/// overlap. For this, each window gets the gap at its right edge and its bottom
-/// edge. Then each pixel must be in exactly one window, except the gap at the
-/// left edge and the top edge of the work area.
 #[track_caller]
 fn assert_covers_work_area_one_time(layout: &Layout) {
     let work_area = layout.geometry.work_area;
     let (width, height) = (work_area.width as usize, work_area.height as usize);
-    let mut owners = vec![0u8; width * height];
-    for Tile { window, bounds } in layout.tiles() {
-        let left = (bounds.x - work_area.x) as usize;
-        let top = (bounds.y - work_area.y) as usize;
-        let right = left + (bounds.width + gap) as usize;
-        let bottom = top + (bounds.height + gap) as usize;
-        assert!(right <= width && bottom <= height, "{window:?} is outside");
+    let splits = layout.splits_outermost_first();
+    let gaps = splits.iter().map(PlacedSplit::gap);
+    let mut owner_counts = vec![0u8; width * height];
+    for area in bounds(layout).into_iter().chain(gaps) {
+        let left = (area.x - work_area.x) as usize;
+        let top = (area.y - work_area.y) as usize;
+        let (right, bottom) = (left + area.width as usize, top + area.height as usize);
+        assert!(right <= width && bottom <= height, "{area:?} is outside");
         for row in top..bottom {
             for count in &mut owner_counts[row * width + left..row * width + right] {
                 *count += 1;
             }
         }
     }
-    for (index, &count) in owners.iter().enumerate() {
-        let (column, row) = (index % width, index / width);
-        let is_edge = column < gap as usize || row < gap as usize;
-        assert_eq!(
-            count,
-            u8::from(!is_edge),
-            "pixel {column}, {row} of {:?}",
-            layout.tiles()
-        );
+    for (index, &count) in owner_counts.iter().enumerate() {
+        let pixel = Point {
+            x: work_area.x + (index % width) as u32,
+            y: work_area.y + (index / width) as u32,
+        };
+        let is_covered = layout.work_area_inside_edge_gap().contains(pixel);
+        assert_eq!(count, u8::from(is_covered), "{pixel:?} of {layout:?}");
     }
 }
 
@@ -671,29 +666,136 @@ fn work_area_can_end_after_the_last_coordinate() {
 
 #[test]
 fn split_never_fails_in_a_small_work_area() {
-    for width in 0..24 {
-        for height in 0..24 {
-            let work_area = rect(3, 5, width, height);
-            let geometry = Geometry {
-                work_area,
-                ..GEOMETRY
-            };
-            let windows: Vec<_> = (0..12).map(WindowId).collect();
-            let tiles = open(LayoutKind::Dwindle, geometry, &windows).tiles();
+    let windows: Vec<_> = (0..12).map(WindowId).collect();
+    for tiling in [TilingLayout::Dwindle, TilingLayout::Column] {
+        for width in 0..24 {
+            for height in 0..24 {
+                let geometry = Geometry {
+                    work_area: rect(3, 5, width, height),
+                    ..GEOMETRY
+                };
+                let layout = layout_with(tiling, geometry, &windows);
 
-            assert_eq!(tiles.len(), 12);
-            let mut owners = [[0; 24]; 24];
-            for Tile { bounds, .. } in tiles {
-                assert!(bounds.x >= work_area.x && bounds.y >= work_area.y);
-                let (left, top) = (bounds.x - work_area.x, bounds.y - work_area.y);
-                assert!(left + bounds.width <= width && top + bounds.height <= height);
-                for row in top..top + bounds.height {
-                    for column in left..left + bounds.width {
-                        owners[row as usize][column as usize] += 1;
+                assert_eq!(layout.windows(), windows);
+                assert_covers_work_area_one_time(&layout);
+            }
+        }
+    }
+}
+
+struct LinearCongruentialGenerator {
+    state: u64,
+}
+
+impl LinearCongruentialGenerator {
+    fn below(&mut self, end: u32) -> u32 {
+        self.state = self
+            .state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.state >> 32) % u64::from(end)) as u32
+    }
+
+    fn point(&mut self, area: Rect) -> Point {
+        Point {
+            x: area.x + self.below(area.width),
+            y: area.y + self.below(area.height),
+        }
+    }
+}
+
+#[test]
+fn each_operation_keeps_the_work_area_covered() {
+    const WINDOW_ID_COUNT: u32 = 8;
+    let mut random = LinearCongruentialGenerator { state: 8 };
+    let geometry = Geometry {
+        work_area: rect(0, 0, 90, 70),
+        ..GEOMETRY
+    };
+    let mut open_windows = vec![WindowId(0)];
+    let mut layout = Layout::new(TilingLayout::Dwindle, geometry, WindowId(0));
+
+    for _ in 0..5_000 {
+        let work_area = layout.geometry.work_area;
+        let window = WindowId(u64::from(random.below(WINDOW_ID_COUNT)));
+        let other = WindowId(u64::from(random.below(WINDOW_ID_COUNT)));
+        let delta = random.below(61) as i32 - 30;
+        let is_open = open_windows.contains(&window);
+        let unknown_window = LayoutError::UnknownWindow(window);
+        match random.below(8) {
+            0 | 1 if !is_open => {
+                let target = if open_windows.contains(&other) {
+                    other
+                } else {
+                    layout.largest_window()
+                };
+                layout.insert(window, target).unwrap();
+                open_windows.push(window);
+            }
+            2 if open_windows == [window] => {
+                assert_eq!(layout.remove(window), Err(LayoutError::OnlyWindow(window)));
+            }
+            2 if is_open => {
+                let successor = layout.remove(window).unwrap();
+                open_windows.retain(|&open| open != window);
+                assert!(open_windows.contains(&successor));
+            }
+            3 if is_open && open_windows.contains(&other) => {
+                let before = bounds(&layout);
+                layout.exchange(window, other).unwrap();
+                assert_eq!(bounds(&layout), before);
+            }
+            4 => {
+                let axis = [Axis::Horizontal, Axis::Vertical][random.below(2) as usize];
+                match layout.move_edge(window, axis, delta) {
+                    Ok(moved) => assert!(moved.abs() <= delta.abs() && moved * delta >= 0),
+                    Err(error) => assert_eq!((error, is_open), (unknown_window, false)),
+                }
+            }
+            5 => {
+                if let Some(split) = layout.split_at(random.point(work_area)) {
+                    let moved = layout.move_split(split, delta).unwrap();
+                    assert_eq!(layout.move_split(split, -moved), Some(-moved));
+                    assert_eq!(layout.move_split(split, delta), Some(moved));
+                }
+            }
+            6 => {
+                let point = random.point(work_area);
+                let outline = layout.drop_outline(window, point);
+                match layout.drop_window(window, point) {
+                    Ok(Some(_)) => {
+                        assert_eq!(outline, Ok(Some(layout.tile(window).unwrap().bounds)));
+                    }
+                    Ok(None) => assert_eq!(outline, Ok(None)),
+                    Err(error) => {
+                        assert_eq!((error, is_open), (unknown_window, false));
+                        assert_eq!(outline, Err(error));
                     }
                 }
             }
-            assert!(owners.iter().flatten().all(|&count| count <= 1));
+            7 => match random.below(20) {
+                0 => layout.set_tiling(TilingLayout::Dwindle),
+                1 => layout.set_tiling(TilingLayout::Column),
+                _ => layout.set_geometry(Geometry {
+                    work_area: rect(
+                        random.below(9),
+                        random.below(9),
+                        1 + random.below(90),
+                        1 + random.below(70),
+                    ),
+                    spacing: Spacing {
+                        gap: random.below(6),
+                        border: random.below(4),
+                    },
+                }),
+            },
+            _ => {}
         }
+
+        assert_covers_work_area_one_time(&layout);
+        let mut windows = layout.windows();
+        windows.sort_by_key(|window| window.0);
+        open_windows.sort_by_key(|window| window.0);
+        assert_eq!(windows, open_windows);
     }
 }
