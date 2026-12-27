@@ -142,7 +142,10 @@ impl LayerApp {
         self.state.activation.take()
     }
 
-    /// `LayerApp::release_keyboard` gives the keyboard back after an activation.
+    /// `LayerApp::release_keyboard` gives the keyboard back after an activation. A visible
+    /// surface gives it to the focused window. [`LayerApp::hide`] gives it to the surface that
+    /// was activated before, if there is one. Without this call, the keys of the user wait for
+    /// a surface that the app does not show.
     pub fn release_keyboard(&mut self) -> io::Result<()> {
         self.frames.surface_owner_mut().release_keyboard()
     }

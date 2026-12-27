@@ -19,7 +19,7 @@ use compositor_cursor::Cursor;
 use compositor_cursor::pointer::Pointer;
 use compositor_layers::Layers;
 use compositor_popups::Popups;
-use compositor_protocol::layer::{HiddenEvent, Layer, LayerEvent};
+use compositor_protocol::layer::{HiddenEvent, KeyboardMode, Layer, LayerEvent};
 use compositor_protocol::seat::{
     ConfigChangedEvent, CursorShape, GetClipboardRequest, GetClipboardResponse,
     MAX_CLIPBOARD_BYTES, NotifyConfigChangedRequest, NotifyConfigChangedResponse, SeatEvent,
@@ -247,6 +247,7 @@ impl Clients {
             layers,
             popups: Popups::new(width, height),
             seat,
+            waiting_keys: WaitingKeys::new(),
             clipboard: String::new(),
             is_probing,
         }
@@ -272,9 +273,6 @@ impl Clients {
         }
     }
 
-    /// This function puts the seat events of one input event into the outboxes
-    /// of their clients. [`Clients::flush`] writes them. A press can close a popup and
-    /// hide a layer surface. A key can wait for [`Clients::route_waiting_keys`].
     pub fn route_input(&mut self, event: libinput::Event, screen: &mut Screen) {
         if let libinput::Event::Key {
             state: KeyState::Pressed,
@@ -323,9 +321,7 @@ impl Clients {
         }
     }
 
-    /// This function returns `true` when the layer surface `id` is hidden and gets the
-    /// keyboard at its next `Show`.
-    fn can_take_keyboard_later(&self, id: ClientId, screen: &Screen) -> bool {
+    fn takes_keyboard_at_next_show(&self, id: ClientId, screen: &Screen) -> bool {
         let Some(options) = self.layers.options(id) else {
             return false;
         };
@@ -755,8 +751,8 @@ impl Clients {
         }
     }
 
-    /// This function returns the time at which [`Clients::beat`] or
-    /// [`Clients::advance_fades`] has work.
+    /// This function returns the time at which [`Clients::beat`],
+    /// [`Clients::route_waiting_keys`], or [`Clients::advance_fades`] has work.
     pub fn next_deadline(&self) -> Option<Instant> {
         let clients = || self.clients.values();
         let beats = clients().filter_map(|client| client.window()?.next_beat());

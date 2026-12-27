@@ -88,7 +88,7 @@ The frame flow is as follows:
 | `//userspace/compositor:popups_test` | host | It checks the place of a popup, the popup that has the keyboard, and the popups that close together. |
 | `//userspace/compositor:layers_test` | host | It checks the place of a layer surface, the work area, the longest fade, and the surface that gets an activation. It also checks that the launcher and the shortcut sheet hide each other. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
-| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, and the hidden cursor. |
+| `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, the keys that wait for a surface, and the hidden cursor. |
 | `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. It also checks the key of each system shortcut, the size change mode, the drag of a gap, and the focus below the pointer. |
 | `//userspace/compositor:shell_test` | host | It checks the snapshot of the windows and the workspaces, and which change of the snapshot and of a status value a subscriber gets. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
@@ -307,7 +307,9 @@ An open menu has the keyboard before all other surfaces, as section 3.9 tells. W
 
 The open menus close when a surface with the keyboard mode `Exclusive` appears, and when an activated surface takes the keyboard. Otherwise a menu would keep the keyboard. With the setting `pointer` for the focus, a motion above a window selects the focused window but does not end the activation. Thus a small movement of the mouse does not take the keyboard from the bar.
 
-`ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role, or when a window in the full screen covers the surface. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that. A client with the mode `OnActivation` that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the surface can take the keyboard at a later `Show`.
+`ActivateRole` sends `Activate` to one surface with the given role. It has no effect when no surface has the role, or when a window in the full screen covers the surface. The event has an optional action text and an optional rectangle on the screen. The compositor does not show the surface. The client decides that.
+
+The user can type immediately after the shortcut of the launcher, and the client needs some time for its `Show`. Thus the keys after an `Activate` for a hidden surface wait in the compositor (`WaitingKeys` in `userspace/compositor/src/seat/waiting_keys.rs`). The surface gets them after its `Show`. The keys go to the surface with the keyboard when the client sends `ReleaseKeyboard`, when the surface closes, when a different event ends its activation, or after 2 seconds. A client that does not show its hidden surface must send `ReleaseKeyboard`. Otherwise the user waits for the 2 seconds, and a surface with the mode `OnActivation` can take the keyboard at a later `Show`.
 
 ### 3.9 Popups
 

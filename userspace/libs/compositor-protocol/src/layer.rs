@@ -189,12 +189,17 @@ pub struct HideRequest {}
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HideResponse {}
 
-/// Ends the activation of the surface, as [`KeyboardMode::OnActivation`] tells. It
-/// has no effect on a surface that is not activated.
+/// Ends the activation of the surface, as [`KeyboardMode::OnActivation`] tells. When the
+/// activated surface is visible and no visible surface was activated after it, this ends each
+/// activation. The keyboard then goes to the focused window. In all other cases, the
+/// activations of the other surfaces stay.
 ///
-/// A client with the mode [`KeyboardMode::OnActivation`] that got an [`ActivateEvent`]
-/// also sends this request when it does not show its hidden surface. Otherwise the
-/// surface can take the keyboard at a later `Show`.
+/// The request also ends the wait of the keys for the surface, as [`ActivateEvent`] tells.
+///
+/// A client that got an [`ActivateEvent`] also sends this request when it does not show its
+/// hidden surface. Otherwise the keys of the user wait for the surface, as [`ActivateEvent`]
+/// tells, and a surface with the mode [`KeyboardMode::OnActivation`] can take the keyboard at
+/// a later `Show`.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseKeyboardRequest {}
 
@@ -223,10 +228,8 @@ pub const NOTIFICATION_LIST_ACTION: &str = "list";
 /// The user wants to use the surface. The compositor does not show a hidden surface. Its client
 /// must send [`ShowRequest`] or [`ReleaseKeyboardRequest`].
 ///
-/// The user can type immediately after the activation. Thus the compositor keeps the keys
-/// for a hidden surface that can take the keyboard, and the surface gets them after its
-/// `Show`. When the client sends [`ReleaseKeyboardRequest`] or does not answer for 2 seconds,
-/// the keys go to the surface that has the keyboard.
+/// The user can type before the client answers. The compositor keeps these keys for a surface
+/// that takes the keyboard at its `Show`, but only for a short time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActivateEvent {
     /// The role defines the actions, for example `list`. `None` is the main function of the

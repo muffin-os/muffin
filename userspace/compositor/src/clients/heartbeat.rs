@@ -1,10 +1,7 @@
 use std::time::{Duration, Instant};
 
-/// A client gets the next `Ping` this long after its last answer.
-const PING_INTERVAL: Duration = Duration::from_secs(1);
-/// A client that does not answer a `Ping` for this time gets the flag `no
-/// answer`.
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+const PONG_TO_PING_DELAY: Duration = Duration::from_secs(1);
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub enum Beat {
     SendPing { serial: u32 },

@@ -1,4 +1,5 @@
 use std::io;
+use std::time::Instant;
 
 use compositor_protocol::layer::{
     ActivateEvent, ActivateRoleRequest, ActivateRoleResponse, HiddenEvent, HideRequest,
@@ -196,6 +197,10 @@ impl Clients {
                 self.close_overlays(screen);
             }
             self.update_screen_and_seat(screen);
+        }
+        if self.takes_keyboard_at_next_show(id, screen) {
+            self.waiting_keys
+                .start(Awaited::HiddenLayer(id), Instant::now());
         }
         if self.takes_keyboard_at_next_show(id, screen) {
             self.waiting_keys.start(Awaited::Layer(id), Instant::now());

@@ -156,6 +156,7 @@ rust_library(
     edition = "2024",
     deps = [
         ":cursor",
+        ":heartbeat",
         "//userspace/libs/compositor-protocol",
         "//userspace/libs/input",
     ],

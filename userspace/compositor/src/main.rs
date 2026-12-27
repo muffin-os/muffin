@@ -171,8 +171,8 @@ impl Compositor {
     }
 
     /// This function returns `None` when it is time to write the unsent
-    /// messages again, to examine the answers of the clients, or to draw the next
-    /// step of a fade.
+    /// messages again, to examine the answers of the clients, to route the keys that wait
+    /// for a surface, or to draw the next step of a fade.
     fn next_event(&self, events: &Receiver<Event>) -> io::Result<Option<Event>> {
         let until_write_retry = self
             .clients
