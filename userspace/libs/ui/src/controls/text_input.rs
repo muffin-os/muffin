@@ -2116,6 +2116,17 @@ mod tests {
     }
 
     #[test]
+    fn given_disabled_input_before_an_enabled_one_when_tab_pressed_then_not_a_stop() {
+        let mut form = Form::new("Muffin", |input| {
+            input.disabled_reason(Some(DISABLED_REASON))
+        });
+        form.run(vec![]);
+        form.press_and_release(Key::Tab);
+        form.type_text("b");
+        assert_eq!([&form.name, &form.folder], ["Muffin", "b"]);
+    }
+
+    #[test]
     fn given_disabled_password_when_eye_pressed_then_dots_stay() {
         let mut form = Form::new("Muffin", |input| {
             input
