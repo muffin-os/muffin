@@ -1,0 +1,7 @@
+load("//tests/ui:defs.bzl", "ui_test")
+
+ui_test(
+    name = "selftest",
+    files = {"bin/egui-demo": "//userspace/egui-demo"},
+    services = ["egui-demo"],
+)

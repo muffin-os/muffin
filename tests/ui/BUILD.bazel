@@ -1,0 +1,9 @@
+load("//bazel/rules:image.bzl", "limine_iso")
+
+package(default_visibility = ["//visibility:public"])
+
+# We cannot use the same image of `//tests`, because it is private to its package.
+limine_iso(
+    name = "test_iso",
+    kernel = "//tests/kernel:test-kernel",
+)
