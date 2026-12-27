@@ -408,72 +408,14 @@ impl<'a> ScrollView<'a> {
             .unwrap_or_default();
         let AfterInput { offset, held_bars } = self.apply_input(ui, id, &previous);
 
-        let available = ui.available_rect_before_wrap();
-        let size = available.size().min(self.max_size).max(Vec2::ZERO);
-        let space = appearance
-            .scale()
-            .round_rect(Rect::from_min_size(available.min, size));
-        let bar_width = appearance.length(Length::SizeScrollbar);
-        let shown_bars = previous.bars.map(|bar| bar.is_some());
-        let contents = Contents::show(
-            self.scrolls,
-            view_in(space, shown_bars, bar_width),
-            shown_bars,
-            offset,
-            ui,
-            add_contents,
-        );
-
-        let bars = needed_bars(
-            self.scrolls,
-            contents.size,
-            space.size(),
-            shown_bars,
-            bar_width,
-            appearance.scale(),
-        );
-        let mut view = view_in(space, bars, bar_width);
-        if self.shrinks_to_contents {
-            for axis in [0, 1].into_iter().filter(|axis| self.scrolls[*axis]) {
-                view.max[axis] = view.max[axis].min(view.min[axis] + contents.size[axis]);
-            }
-        }
-        let used = Rect::from_min_size(view.min, view.size() + bar_space(bars, bar_width));
-        let bars = Axis::ALL.map(|axis| {
-            bars[axis.index()].then(|| Scrollbar {
-                id: id.with(("scrollbar", axis.index())),
-                axis,
-                track: match axis {
-                    Axis::Horizontal => {
-                        Rect::from_x_y_ranges(view.x_range(), view.bottom()..=used.bottom())
-                    }
-                    Axis::Vertical => {
-                        Rect::from_x_y_ranges(view.right()..=used.right(), view.y_range())
-                    }
-                },
-                view_length: view.size()[axis.index()],
-                content_length: contents.size[axis.index()],
-            })
-        });
-        let mut views = Views::take(&ctx);
-        // egui moved the contents only to a place that is directly in them, and it adds
-        // the space between two controls to the distance. In a low view, a part of the
-        // place is then hidden. Thus we move the contents by the rest of the distance.
-        let wanted_offset = contents.wanted.map_or(contents.offset, |place| {
-            let place = place.translate(offset - contents.offset);
-            contents.offset + distance_into(place, view)
-        });
-        let shown = Shown {
-            offset: wanted_offset.clamp(Vec2::ZERO, largest_offset(&bars)),
-            bars,
-        };
-        let is_stale = contents.is_invisible
-            || shown.offset != offset
-            || bars.map(|bar| bar.is_some()) != shown_bars;
-        ctx.data_mut(|data| data.insert_temp(id, shown));
-        if is_stale {
-            // The contents are invisible or at the old place, or they have the old
-            // width.
+        let space = self.space_in(ui);
+        let previous_bars = previous.visible_bars();
+        let contents = Contents::add(ui, self.axes, &space, previous_bars, offset, add_contents);
+        let layout = self.lay_out(id, &space, previous_bars, contents.size);
+        let state = ViewState::new(contents.next_offset(layout.view), layout.bars);
+        ctx.data_mut(|data| data.insert_temp(id, state));
+        if contents.is_invisible || state.offset != offset || state.visible_bars() != previous_bars
+        {
             ctx.request_discard("the contents of a scroll view moved");
             if !ctx.will_discard() {
                 ctx.request_repaint();
@@ -736,6 +678,7 @@ impl ViewState {
 
 struct Contents<R> {
     inner: R,
+    painted_min: Pos2,
     size: Vec2,
     offset: Vec2,
     offset_after_egui_requests: Vec2,
@@ -767,40 +710,54 @@ impl<R> Contents<R> {
             view_ui.set_clip_rect(view);
             view_ui.set_opacity(0.0);
         }
-        // Contents that do not scroll on an axis can be longer than the view. They
-        // must not cover the scrollbar.
-        let end = |axis: Axis| {
-            if shown_bars[axis.other().index()] {
-                axis.range(view).max
-            } else {
-                f32::INFINITY
-            }
-        };
-        view_ui.shrink_clip_rect(Rect::from_min_max(
-            Pos2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
-            Pos2::new(end(Axis::Horizontal), end(Axis::Vertical)),
-        ));
-        let output = ScrollArea::new(scrolls)
-            .id_salt("contents")
-            .max_width(view.width())
-            .max_height(view.height())
-            .min_scrolled_width(0.0)
-            .min_scrolled_height(0.0)
-            .auto_shrink(false)
-            .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
-            .scroll_source(ScrollSource::NONE)
-            .animated(false)
-            .scroll_offset(offset)
-            .show(&mut view_ui, |ui| with_wanted_place(ui, add_contents));
-        let (inner, wanted) = output.inner;
+        view_ui.shrink_clip_rect(area_before_bars(view, bars_beside_contents));
+        let output = ScrollArea::new([
+            axes.contains(Axis::Horizontal),
+            axes.contains(Axis::Vertical),
+        ])
+        .id_salt("contents")
+        .max_width(view.width())
+        .max_height(view.height())
+        .min_scrolled_width(0.0)
+        .min_scrolled_height(0.0)
+        .auto_shrink(false)
+        .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource::NONE)
+        .animated(false)
+        .scroll_offset(offset)
+        .show(&mut view_ui, |ui| {
+            let painted_min = ui.max_rect().min;
+            let (inner, scroll_target) = add_and_find_scroll_target(ui, add_contents);
+            (painted_min, inner, scroll_target)
+        });
+        let (painted_min, inner, scroll_target) = output.inner;
         Self {
             inner,
+            painted_min,
             size: output.content_size,
             offset,
             offset_after_egui_requests: output.state.clamped_offset(),
             scroll_target,
             is_invisible,
         }
+    }
+
+    fn next_offset(&self, view: Rect) -> Vec2 {
+        let Some(target) = self.scroll_target else {
+            return self.offset_after_egui_requests;
+        };
+        // egui moved the contents only to a place that is directly in them, and it adds
+        // the space between two controls to the distance. In a low view, a part of the
+        // target is then hidden. Thus we move the contents by the rest of the distance.
+        let egui_distance = self.offset_after_egui_requests - self.offset;
+        let distance =
+            egui_distance + scroll_distance_to_show(target.translate(-egui_distance), view);
+        if distance == Vec2::ZERO {
+            return self.offset;
+        }
+        // The offset can be between two display pixels, but egui puts the contents on full
+        // ones.
+        view.min - self.painted_min + distance
     }
 }
 
@@ -1723,6 +1680,64 @@ pub(super) mod tests {
             let fills = show(vec![key(Key::Tab)]);
             assert!(fills.iter().any(|(_, fill)| *fill == color), "{fills:?}");
         }
+    }
+
+    #[test]
+    fn given_offset_between_two_pixels_when_view_scrolls_to_a_row_then_full_row_visible() {
+        for &scale in Scale::ALL {
+            let mut appearance = appearance_with("");
+            appearance.settings.scale = scale;
+            let ctx = context(appearance);
+            let show = |events, target_index: Option<usize>| {
+                run(&ctx, events, |ui| {
+                    let mut ui = part_of_window(ui, VIEW.translate(vec2(0.0, 40.0)));
+                    let view_of_one_row = ScrollView::vertical("rows").max_height(32.0);
+                    view_of_one_row
+                        .show(&mut ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let height = style::appearance(ui.ctx()).length(Length::SizeRow);
+                            let rows = [(); 10].map(|()| ui.allocate_space(vec2(50.0, height)).1);
+                            let target = target_index.map(|index| rows[index]);
+                            if let Some(target) = target {
+                                scroll_to(ui, target);
+                            }
+                            (ui.clip_rect(), target)
+                        })
+                        .inner
+                })
+            };
+            show(vec![moved(pos2(50.0, 70.0) * scale.factor())], None);
+            for (full_pixels, target_index) in
+                (0..220).flat_map(|pixels| [0, 1, 2, 4, 9].map(|index| (pixels, index)))
+            {
+                show(vec![], Some(0));
+                let points = (full_pixels as f32 + 0.5) / scale.factor();
+                show(vec![wheel_down(points / POINTS_PER_WHEEL_STEP)], None);
+                let (view, target) = show(vec![], Some(target_index));
+                let target = target.unwrap();
+                assert!(
+                    view.expand(0.05).contains_rect(target),
+                    "{scale:?}, {full_pixels}, {target_index}: {target:?} is not in {view:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn given_small_movements_of_the_wheel_when_scale_is_not_1_then_their_sum_is_exact() {
+        let window = Window {
+            ctx: context(appearance_with("scale: 1.5")),
+            ..Window::new(ScrollView::vertical("view"), vec2(50.0, 400.0))
+        };
+        window.run(vec![moved(pos2(75.0, 75.0))]);
+        let steps_below_one_pixel = 0.005;
+        let offsets =
+            window.vertical_offsets_after_each([(); 8].map(|()| wheel_down(steps_below_one_pixel)));
+        let sum = 8.0 * steps_below_one_pixel * POINTS_PER_WHEEL_STEP;
+        assert!(
+            (offsets[7] - sum).abs() < 0.05,
+            "{offsets:?} does not end at {sum}"
+        );
     }
 
     #[test]
