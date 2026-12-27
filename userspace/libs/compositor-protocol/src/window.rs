@@ -141,6 +141,25 @@ pub enum WindowResponse {
     Destroy(DestroyResponse),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowEvent {
+    Configure(ConfigureEvent),
+    Ping(PingEvent),
+    CloseRequested(CloseRequestedEvent),
+    CommandRequested(CommandRequestedEvent),
+}
+
+impl TryFrom<Response> for WindowResponse {
+    type Error = io::Error;
+
+    fn try_from(response: Response) -> io::Result<Self> {
+        match response {
+            Response::Window(response) => Ok(response),
+            other => Err(unexpected_area(&other)),
+        }
+    }
+}
+
 /// Drops the events that arrive before the response, as [`crate::call`] does.
 pub fn call(stream: &UnixStream, request: WindowRequest) -> io::Result<WindowResponse> {
     let Response::Window(response) = crate::call(stream, &Request::Window(request))?;

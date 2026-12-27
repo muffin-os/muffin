@@ -9,7 +9,7 @@ use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-use compositor_protocol::{Request, Response, write_message};
+use compositor_protocol::{Request, Response, ServerMessage, write_message};
 use compositor_scene::Screen;
 
 pub use self::socket::SocketReader;
@@ -43,7 +43,7 @@ impl Client {
                 window::answer(&mut self.window, request, screen, is_probing)?
             }
         };
-        write_message(&mut &*self.stream, &response)?;
+        write_message(&mut &*self.stream, &ServerMessage::Response(response))?;
         if let Some(fd) = fd {
             muffin_sys::send_fd(self.stream.as_raw_fd(), fd)
                 .map_err(|e| errno_error("send_fd", e))?;

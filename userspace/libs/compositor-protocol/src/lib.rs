@@ -1,11 +1,21 @@
 //! Messages between the compositor and its clients. Each message is one frame on an
 //! AF_UNIX stream socket: a `u32` little-endian byte length, then a JSON body.
 //!
-//! The messages of each area are in one module. [`Request`] and [`Response`]
-//! have one variant for each area.
+//! A client sends a [`Request`] and gets one [`Response`] of the same area. The compositor
+//! can send an [`Event`] at any time, also between a request and its response. Each frame of
+//! the compositor has one [`ServerMessage`]. The compositor ends the connection of a client that
+//! does not read its messages.
+//!
+//! One connection has one surface at most: a window, a layer surface, or a popup. A request that
+//! opens a surface replaces the surface that the client has. The compositor ends the connection
+//! when a client sends a request about a surface that it does not have.
+//!
+//! The positions and the sizes of surfaces are in pixels.
 
+pub mod seat;
 pub mod window;
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::thread::sleep;
@@ -14,7 +24,8 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::window::{WindowRequest, WindowResponse};
+use crate::seat::SeatEvent;
+use crate::window::{WindowEvent, WindowRequest, WindowResponse};
 
 pub const SOCKET_PATH: &str = "/var/run/compositor.sock";
 
@@ -35,6 +46,18 @@ pub enum Response {
     Window(WindowResponse),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Event {
+    Window(WindowEvent),
+    Seat(SeatEvent),
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ServerMessage {
+    Response(Response),
+    Event(Event),
+}
+
 /// Connects to `SOCKET_PATH`. Tries again for about five seconds, because
 /// `services` starts the compositor first but does not wait for its socket.
 pub fn connect() -> io::Result<UnixStream> {
@@ -52,11 +75,87 @@ pub fn connect() -> io::Result<UnixStream> {
 }
 
 /// Sends `request` and reads the response. The end of the stream before the
-/// response is an error.
+/// response is an error. The events that arrive before the response are lost, but
+/// [`Connection::call`] keeps them.
 pub fn call(stream: &UnixStream, request: &Request) -> io::Result<Response> {
+    call_with_events(stream, request, drop)
+}
+
+fn call_with_events(
+    stream: &UnixStream,
+    request: &Request,
+    mut on_event: impl FnMut(Event),
+) -> io::Result<Response> {
     write_message(&mut &*stream, request)?;
-    read_message::<Response>(&mut &*stream)?
-        .ok_or_else(|| io::Error::other("compositor closed the connection"))
+    loop {
+        match read_server_message(stream)? {
+            ServerMessage::Response(response) => return Ok(response),
+            ServerMessage::Event(event) => on_event(event),
+        }
+    }
+}
+
+fn read_server_message(stream: &UnixStream) -> io::Result<ServerMessage> {
+    read_message(&mut &*stream)?.ok_or_else(|| io::Error::other("compositor closed the connection"))
+}
+
+/// `Connection` is the side of a client that reads its events. It returns the
+/// events in the sequence in which the compositor sent them.
+pub struct Connection {
+    stream: UnixStream,
+    queued_events: VecDeque<Event>,
+}
+
+impl Connection {
+    /// Waits for the compositor as [`connect`] does.
+    pub fn open() -> io::Result<Self> {
+        connect().map(Self::new)
+    }
+
+    fn new(stream: UnixStream) -> Self {
+        Self {
+            stream,
+            queued_events: VecDeque::new(),
+        }
+    }
+
+    /// The stream does not become readable for an event that is already in the queue. Before you
+    /// wait for the stream, empty the queue with [`Connection::take_queued_event`].
+    pub fn stream(&self) -> &UnixStream {
+        &self.stream
+    }
+
+    /// Queues each event that arrives before the response.
+    pub fn call(&mut self, request: &Request) -> io::Result<Response> {
+        call_with_events(&self.stream, request, |event| {
+            self.queued_events.push_back(event);
+        })
+    }
+
+    /// Returns the oldest event that [`Connection::call`] kept. This function
+    /// does not read the stream, so it does not block.
+    pub fn take_early_event(&mut self) -> Option<Event> {
+        self.early_events.pop_front()
+    }
+
+    /// Drops each kept event for which `is_old` returns `true`. This function does
+    /// not read the stream.
+    pub fn drop_early_events(&mut self, is_old: impl Fn(&Event) -> bool) {
+        self.early_events.retain(|event| !is_old(event));
+    }
+
+    /// Blocks until an event arrives, if the queue is empty.
+    pub fn next_event(&mut self) -> io::Result<Event> {
+        if let Some(event) = self.take_early_event() {
+            return Ok(event);
+        }
+        match read_server_message(&self.stream)? {
+            ServerMessage::Event(event) => Ok(event),
+            ServerMessage::Response(response) => Err(io::Error::other(format!(
+                "response without a request {response:?}"
+            ))),
+        }
+    }
 }
 
 /// Writes one frame: a `u32` little-endian byte length, then the JSON body.
@@ -98,9 +197,13 @@ pub fn read_message<T: DeserializeOwned>(reader: &mut impl Read) -> io::Result<O
 mod tests {
     use std::io::Cursor;
 
+    use libinput::{KeyCode, KeyState, Modifiers};
+
     use super::*;
+    use crate::seat::{FocusEvent, KeyEvent};
     use crate::window::{
-        DisplayInfoRequest, DisplayInfoResponse, FinishRequest, NewWindowRequest, NewWindowResponse,
+        DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest,
+        NewWindowResponse,
     };
 
     fn frame(len: u32, body: &[u8]) -> Cursor<Vec<u8>> {
@@ -200,5 +303,67 @@ mod tests {
         let err = read_message::<Request>(&mut frame(body.len() as u32, body)).unwrap_err();
 
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    fn focus(has_focus: bool) -> Event {
+        Event::Seat(SeatEvent::Focus(FocusEvent { has_focus }))
+    }
+
+    #[test]
+    fn given_key_event_when_written_and_read_then_equal() {
+        let message = ServerMessage::Event(Event::Seat(SeatEvent::Key(KeyEvent {
+            code: KeyCode(30),
+            state: KeyState::Repeated,
+            text: Some('A'),
+            modifiers: Modifiers {
+                is_shift_down: true,
+                ..Modifiers::default()
+            },
+        })));
+        let mut bytes = Vec::new();
+        write_message(&mut bytes, &message).unwrap();
+
+        let read = read_message::<ServerMessage>(&mut Cursor::new(bytes)).unwrap();
+
+        assert_eq!(read, Some(message));
+    }
+
+    #[test]
+    fn given_events_around_response_when_called_then_events_stay_in_sequence() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let finished = || Response::Window(WindowResponse::Finish(FinishResponse {}));
+        for message in [
+            ServerMessage::Event(focus(true)),
+            ServerMessage::Event(focus(false)),
+            ServerMessage::Response(finished()),
+            ServerMessage::Event(focus(true)),
+        ] {
+            write_message(&mut &server, &message).unwrap();
+        }
+        let mut connection = Connection::new(client);
+        let request = Request::Window(WindowRequest::Finish(FinishRequest { fence: 0 }));
+
+        let response = connection.call(&request).unwrap();
+
+        assert_eq!(response, finished());
+        assert_eq!(connection.next_event().unwrap(), focus(true));
+        assert_eq!(connection.next_event().unwrap(), focus(false));
+        assert_eq!(connection.take_queued_event(), None);
+        assert_eq!(connection.next_event().unwrap(), focus(true));
+    }
+
+    #[test]
+    fn given_event_before_response_when_called_on_stream_then_response() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let finished = || Response::Window(WindowResponse::Finish(FinishResponse {}));
+        for message in [
+            ServerMessage::Event(focus(true)),
+            ServerMessage::Response(finished()),
+        ] {
+            write_message(&mut &server, &message).unwrap();
+        }
+        let request = Request::Window(WindowRequest::Finish(FinishRequest { fence: 0 }));
+
+        assert_eq!(call(&client, &request).unwrap(), finished());
     }
 }
