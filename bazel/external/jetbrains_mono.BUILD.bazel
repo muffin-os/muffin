@@ -1,0 +1,6 @@
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "OFL.txt",
+    "fonts/ttf/JetBrainsMono-Regular.ttf",
+])

@@ -343,6 +343,20 @@ http_archive(
 )
 
 http_archive(
+    name = "inter",
+    build_file = "//bazel/external:inter.BUILD.bazel",
+    sha256 = "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+    urls = ["https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip"],
+)
+
+http_archive(
+    name = "jetbrains_mono",
+    build_file = "//bazel/external:jetbrains_mono.BUILD.bazel",
+    sha256 = "6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf",
+    urls = ["https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"],
+)
+
+http_archive(
     name = "limine",
     build_file = "//bazel/external:limine.BUILD.bazel",
     sha256 = "4c760c09c53560d859b362319a3dc63b79cca3d47f35d69ab0106a13b8057055",
