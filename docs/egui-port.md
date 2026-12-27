@@ -233,7 +233,7 @@ The files in `userspace/libs/egui_muffin/src` are as follows:
 
 #### Frame end before a key, a mouse button, and the loss of the focus
 
-A frame ends before each press or release of a key or of a mouse button, before a copy, a cut, or a paste, and before the window loses the focus. A frame with a mouse button also ends before the next motion of the pointer. The other events go into the next frame without a wait. The comments in `starts_frame` in `input.rs` give the reasons.
+A frame ends before each press or release of a key or of a mouse button, before a copy, a cut, or a paste, and before the window loses the focus. A frame with a mouse button also ends before the next motion of the pointer and before the next change of the modifier keys. The other events go into the next frame without a wait. The comments in `must_follow_frame` in `input.rs` give the reasons.
 
 #### egui 0.37 API facts
 

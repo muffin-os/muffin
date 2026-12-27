@@ -174,13 +174,7 @@ impl InputMapper {
 }
 
 /// `frame_end` returns the number of events at the start of `events` that go
-/// into one frame. The other events go into the next frames.
-///
-/// Each press or release of a key or of a mouse button is the first event of its
-/// frame. Each copy, each cut, each paste, and each loss of the window focus also
-/// is the first event of its frame. A motion of the pointer starts a new frame if
-/// the event before it is in the frame of a mouse button. All other events, for
-/// example text, go into the frame of the event before them.
+/// into one frame.
 #[cfg(any(target_os = "muffin", test))]
 pub(crate) fn frame_end(events: &[EguiEvent]) -> usize {
     // The first event is always in this frame. If the frame is empty, the queue never gets
@@ -197,15 +191,12 @@ fn must_follow_frame(event: &EguiEvent, frame: &[EguiEvent]) -> bool {
         // the change is complete only at the end of the frame. A control also does its action
         // at most one time in a frame, so two clicks need two frames.
         EguiEvent::Key { .. } | EguiEvent::PointerButton { .. } => true,
-        // For a press and for a release, egui uses the last position of the pointer
-        // in the frame. With a later motion in the same frame, a press could reach
-        // a neighbor, and a `Slider` could change its value after the release. A
-        // mouse button is always the first event of its frame, so the first event
-        // tells if the frame has a mouse button.
-        EguiEvent::PointerMoved(_) => matches!(frame, [EguiEvent::PointerButton { .. }, ..]),
-        // The mapper puts these events before the press of their key. A paste
-        // reads the clipboard before its frame, and egui gives the copied text at
-        // the end of a frame. Thus a paste must be in a later frame than a copy.
+        // For a press, egui uses the pointer position and the modifier keys at the end of the
+        // frame. With a later motion in the same frame, the press reaches a neighbor. With the
+        // release of Shift in the same frame, Shift+click is a plain click.
+        EguiEvent::PointerMoved(_) | EguiEvent::ModifiersChanged(_) => has_pointer_button(frame),
+        // A paste reads the clipboard before its frame, and egui gives the copied text at the
+        // end of a frame. Thus a paste must be in a later frame than a copy.
         EguiEvent::Copy | EguiEvent::Cut | EguiEvent::Paste(_) => true,
         // The last focus event of a frame sets the window focus for the full frame, and a
         // `Slider` ignores its arrow keys without the window focus. Thus an arrow key from
@@ -734,18 +725,53 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_the_modifier_keys_is_in_a_later_frame_than_the_mouse_button_before_it() {
+        let shift_key = |change, modifiers| {
+            SeatEvent::Key(KeyEvent {
+                modifiers,
+                ..key(KeyCode::LEFT_SHIFT, change)
+            })
+        };
+        let press = SeatEvent::PointerButton(PointerButtonEvent {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            modifiers: SHIFT,
+            serial: InputSerial(1),
+        });
+        let frames = frames_of([
+            motion(1, 1),
+            shift_key(PRESSED, SHIFT),
+            press,
+            shift_key(KeyChange::Released, NO_MODIFIERS),
+        ]);
+
+        let shift_changes: Vec<Vec<Option<bool>>> = frames
+            .iter()
+            .map(|events| {
+                let is_shift_down = |event: &EguiEvent| match event {
+                    EguiEvent::ModifiersChanged(modifiers) => Some(modifiers.shift),
+                    _ => None,
+                };
+                events.iter().map(is_shift_down).collect()
+            })
+            .collect();
+        assert_eq!(
+            shift_changes,
+            [vec![None, Some(true)], vec![None], vec![Some(false)]]
+        );
+    }
+
+    #[test]
     fn a_motion_is_in_a_later_frame_than_the_mouse_button_before_it() {
-        // The wheel gives an event that does not start a frame.
-        let wheel = SeatEvent::PointerWheel(PointerWheelEvent {
+        let event_that_stays_in_the_frame = SeatEvent::PointerWheel(PointerWheelEvent {
             steps: 1,
             modifiers: NO_MODIFIERS,
         });
         let frames = frames_of([
             motion(1, 0),
             button(ButtonState::Pressed),
-            shift(KeyChange::Pressed, true),
+            event_that_stays_in_the_frame,
             motion(2, 0),
-            shift(KeyChange::Released, false),
             motion(3, 0),
             button(ButtonState::Released),
             motion(4, 0),
