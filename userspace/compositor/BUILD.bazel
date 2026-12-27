@@ -97,8 +97,6 @@ rust_test(
     deps = ["//userspace/libs/settings"],
 )
 
-# `FramePainter` exists only for the muffin platform. The picture of a frame and the
-# division of a tile have no device code, so they build and test on the host.
 rust_library(
     name = "frame",
     srcs = glob(["src/frame/*.rs"]),

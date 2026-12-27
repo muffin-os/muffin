@@ -6,5 +6,7 @@ mod waiting_keys;
 
 #[cfg(target_os = "muffin")]
 pub use devices::{InputForwarder, InputReader, open_input};
-pub use routing::{PressedKey, Routing, Seat, Surfaces, WindowManagement};
-pub use waiting_keys::WaitingKeys;
+pub use routing::{
+    Dismissed, FramePart, PointerTarget, PressedKey, Routing, Seat, Surfaces, WindowManagement,
+};
+pub use waiting_keys::{Awaited, WaitingKeys};

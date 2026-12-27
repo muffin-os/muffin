@@ -11,6 +11,16 @@ use libinput::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FramePart {
+    Border,
+    TitleBar,
+    CloseButton,
+    /// The compositor fills the content area itself, because the buffer of the client can be
+    /// absent or too small.
+    EmptyContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerTarget<Id> {
     Surface(Id),
     /// The compositor draws the frame, so no surface gets the pointer there.
