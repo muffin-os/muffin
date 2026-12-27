@@ -303,6 +303,31 @@ fn attention_mark_stays_until_each_marked_window_closes_or_gets_the_focus() {
 }
 
 #[test]
+fn hidden_window_keeps_its_attention_mark_when_a_different_window_closes() {
+    let mut workspaces = with_windows_of_user(&[A]);
+    open_by_application(&mut workspaces, B, "gallery");
+    workspaces.go_to(number(2));
+
+    workspaces.close_window(A).unwrap();
+    assert_eq!(numbers_with_attention(&workspaces), [1]);
+
+    workspaces.go_to(number(1));
+    assert_eq!(workspaces.focused_window(), Some(B));
+    assert_eq!(numbers_with_attention(&workspaces), []);
+}
+
+#[test]
+fn visible_window_loses_its_attention_mark_when_it_takes_the_space_and_the_focus() {
+    let mut workspaces = with_windows_of_user(&[A]);
+    open_by_application(&mut workspaces, B, "gallery");
+
+    workspaces.close_window(A).unwrap();
+
+    assert_eq!(workspaces.focused_window(), Some(B));
+    assert_eq!(numbers_with_attention(&workspaces), []);
+}
+
+#[test]
 fn moved_window_loses_its_attention_mark() {
     let mut workspaces = without_windows();
     open_by_application(&mut workspaces, A, "gallery");

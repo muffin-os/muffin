@@ -253,18 +253,25 @@ impl Workspace {
             .unwrap_or_else(|| self.layout.largest_window())
     }
 
-    /// Removes `window`. If it had the focus, the window that takes its space
-    /// gets the focus.
-    fn remove(&mut self, window: WindowId) -> Result<(), LayoutError> {
+    fn insert(&mut self, window: WindowId, target: WindowId) -> Result<(), LayoutError> {
+        self.layout.insert(window, target)?;
+        self.focus.fills_workspace = false;
+        Ok(())
+    }
+
+    fn remove(&mut self, window: WindowId, is_active: bool) -> Result<(), LayoutError> {
         let successor = self.layout.remove(window)?;
-        self.attention.remove(&window);
-        if self.focused == Some(window) {
-            self.focused = None;
-            if let Some(successor) = successor {
-                self.focus(successor);
+        self.windows_with_attention.remove(&window);
+        if self.focus.window == window {
+            self.focus = Focus::on(successor);
+            // On a hidden workspace, the user does not see the window that gets the focus,
+            // so its mark stays.
+            if is_active {
+                self.windows_with_attention.remove(&successor);
             }
         }
-        Ok(())
+        self.focused = successor;
+        Ok(successor)
     }
 
     /// Gives the focus to `window`, a window of this workspace.
@@ -276,10 +283,10 @@ impl Workspace {
 
 /// All workspaces of one display.
 ///
-/// An attention mark tells the user about a window that an application opened
-/// by itself. The mark goes away when the workspace appears on the screen. It
-/// also goes away when the window closes, or when the window gets the focus
-/// after it opened.
+/// A method that takes the id of an open window returns
+/// [`LayoutError::UnknownWindow`] if no workspace has that window. A method that
+/// acts on the focused window does nothing while the active workspace has no
+/// window.
 #[derive(Debug, Clone)]
 pub struct Workspaces {
     display: DisplayId,
@@ -423,13 +430,14 @@ impl Workspaces {
     /// If the window had the focus of its workspace, the window that gets its
     /// place gets the focus.
     pub fn close_window(&mut self, window: WindowId) -> Result<(), LayoutError> {
-        iter::once(&mut self.active)
-            .chain(self.hidden.values_mut())
-            .find(|workspace| workspace.contains(window))
-            .ok_or(LayoutError::UnknownWindow(window))?
-            .remove(window)?;
-        self.hidden.retain(|_, workspace| workspace.has_windows());
-        self.applications.remove(&window);
+        self.remove(window)?;
+        self.descriptions.remove(&window);
+        Ok(())
+    }
+
+    pub fn set_title(&mut self, window: WindowId, title: String) -> Result<(), LayoutError> {
+        let description = self.descriptions.get_mut(&window);
+        description.ok_or(LayoutError::UnknownWindow(window))?.title = title;
         Ok(())
     }
 
@@ -522,7 +530,7 @@ impl Workspaces {
         let Some(window) = self.focused_window() else {
             return;
         };
-        self.remove(self.active_number, window)
+        self.remove(window)
             .expect("the focused window is on the active workspace");
         self.insert_and_focus(number, window)
             .expect("a window is on one workspace only");
@@ -539,6 +547,41 @@ impl Workspaces {
                 entry.insert(Workspace::new(self.tiling, self.geometry, window));
                 Ok(())
             }
+        }
+    }
+
+    fn insert_with_attention(
+        &mut self,
+        window: WindowId,
+        application: &ApplicationId,
+    ) -> Result<(), LayoutError> {
+        let workspace = match self.workspaces_with_windows.entry(self.active_number) {
+            Entry::Occupied(entry) => {
+                let workspace = entry.into_mut();
+                let descriptions = &self.descriptions;
+                let target = workspace.window_of_same_application_or_largest(|other| {
+                    descriptions[other].application == *application
+                });
+                workspace.insert(window, target)?;
+                workspace
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(Workspace::new(self.tiling, self.geometry, window))
+            }
+        };
+        workspace.windows_with_attention.insert(window);
+        Ok(())
+    }
+
+    fn remove(&mut self, window: WindowId) -> Result<(), LayoutError> {
+        let active_number = self.active_number;
+        let (number, workspace) = self.workspace_of(window)?;
+        match workspace.remove(window, number == active_number) {
+            Err(LayoutError::OnlyWindow(_)) => {
+                self.workspaces_with_windows.remove(&number);
+                Ok(())
+            }
+            result => result,
         }
     }
 
