@@ -51,8 +51,10 @@ The design does not use full-color application icons. On a calm screen, a row of
 
 ## Rules
 
-- Use an icon without a label only for an action that all users know. These actions are close, search, and add.
-- Give an icon without a label a tooltip. The tooltip shows the name and the shortcut of the action.
+- Use an icon without a label for an action only when all users know the action. These actions are close, search, add, more, and show the password.
+- An icon that shows a state and starts no action can also be without a label. Such an icon is an application icon or a status icon, for example in the menu bar.
+- In a window that is narrower than 480 px, toolbar buttons also show icons only. See [application layout](guidelines/app-layout.md).
+- Give each icon without a label a tooltip. The tooltip shows the name of the icon. For an action, it also shows the shortcut.
 - Use one icon for one meaning in all applications.
 - Do not use an icon as decoration. An icon is a label or a control.
 - Put the icon before its label. Make the gap 8 px.
