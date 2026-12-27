@@ -41,7 +41,7 @@ The cell of the other workspace shows the icon of the window immediately.
 | The number | The number is the key that goes to the workspace. The key for workspace 10 is `0`. |
 | Application icons | The cell shows one icon for each window. The icons are in the order of the windows. |
 | The cell has the `accent` fill. The number has weight 600. The cell has a 2 px line in `on-accent`. | This is the active workspace. It is the workspace on the display that has the focus. |
-| The cell shows the `dot` icon in `info-text`. | A window on that workspace needs attention. |
+| The cell shows the `dot` icon. The icon is in `on-accent` on the active workspace and in `info-text` on each other workspace. | A window on that workspace needs attention. |
 
 The page [menu bar](../components/menu-bar.md) gives the states of a cell.
 

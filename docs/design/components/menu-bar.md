@@ -37,7 +37,8 @@ It shows where the user is, which window has the focus, and the state of the sys
 | Line at the bottom | `border` | `slate-300` | `slate-700` |
 | Text and icons | `text` | `slate-900` | `slate-100` |
 | Number of a workspace | `text` | `slate-900` | `slate-100` |
-| The `dot` icon of a workspace that needs attention | `info-text` | `sky-700` | `sky-300` |
+| The `dot` icon of a workspace that needs attention and is not active | `info-text` | `sky-700` | `sky-300` |
+| The `dot` icon of the active workspace when it needs attention | `on-accent` | `slate-900` | `slate-900` |
 | Fill of the active workspace | `accent` | `peach-300` | `peach-300` |
 | Text and icons of the active workspace | `on-accent` | `slate-900` | `slate-900` |
 | Line below the active workspace | `on-accent` | `slate-900` | `slate-900` |
@@ -60,7 +61,7 @@ It shows where the user is, which window has the focus, and the state of the sys
 - `Super`+`B` moves the focus to the menu bar. There, the arrow keys move the focus between the cells.
 - `Space` activates the cell. The cell goes to the workspace, or it opens the menu of a status item. `Esc` returns the focus to the window.
 - A cell shows a maximum of 4 application icons. If the workspace has more icons, the cell also shows a count, for example `+2`.
-- A workspace that needs attention shows the `dot` icon after its number. The icon is in `info-text`.
+- A workspace that needs attention shows the `dot` icon after its number. The icon is in `on-accent` on the active workspace and in `info-text` on each other workspace.
 - A press on a status item opens its menu. The menu has the full controls, for example the volume [slider](slider.md).
 - When the center title is too long for its space, the menu bar cuts the end of the title and shows `…`.
 - The user can move, add, and remove the items of each zone. See [customization](../guidelines/customization.md).
