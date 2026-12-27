@@ -10,7 +10,7 @@ use egui::{
     Color32, Context, CursorIcon, FontId, Galley, Painter, PointerButton, Pos2, Rect, Response,
     Sense, Ui, WidgetInfo, pos2, vec2,
 };
-use muffin_theme::{Length, Role, TextStyle, Theme, Typeface};
+use muffin_theme::{Length, Role, TextStyle, Theme, Weight};
 
 use crate::states::Control;
 use crate::style::Appearance;
@@ -27,7 +27,7 @@ pub fn format(ctx: &Context, style: TextStyle, role: Role) -> TextFormat {
     TextFormat {
         line_height: Some(appearance.line_height(style)),
         ..TextFormat::simple(
-            font_id(&appearance.theme, style, weight),
+            font_id(&appearance.theme, style),
             appearance.color(role, style::window_focus(ctx)),
         )
     }
@@ -256,18 +256,8 @@ pub(crate) fn egui_text_styles(theme: &Theme) -> BTreeMap<egui::TextStyle, FontI
 }
 
 fn font_id(theme: &Theme, style: TextStyle) -> FontId {
-    // The design does not round text sizes. egui multiplies the size by the
-    // scale and also does not round it.
     let metrics = theme.text_metrics(style);
-    fonts::font_id(typeface_of(style), metrics.weight, f32::from(metrics.size))
-}
-
-const fn typeface_of(style: TextStyle) -> Typeface {
-    match style {
-        TextStyle::Code => Typeface::Code,
-        _ => Typeface::Ui,
-    };
-    fonts::font_id(typeface, metrics.weight, f32::from(metrics.size))
+    fonts::font_id(style.typeface(), metrics.weight, f32::from(metrics.size))
 }
 
 #[cfg(test)]
@@ -333,6 +323,27 @@ mod tests {
         });
 
         assert!(strong > regular, "{strong} and {regular}");
+    }
+
+    #[test]
+    fn given_each_scale_when_strong_code_laid_out_then_semibold_typeface_in_the_same_cells() {
+        for scale in Scale::ALL.iter().copied() {
+            with_scale(scale, |ctx| {
+                let regular = format(ctx, TextStyle::Code, Role::Text);
+                let strong = strong(ctx, TextStyle::Code, Role::Text);
+                let metrics = style::appearance(ctx).theme.text_metrics(TextStyle::Code);
+                let size = f32::from(metrics.size);
+
+                let semibold = fonts::font_id(Typeface::Code, Weight::SemiBold, size);
+                assert_eq!(strong.font_id, semibold);
+                assert_ne!(strong.font_id, regular.font_id);
+                assert_eq!(strong.line_height, regular.line_height);
+                assert_eq!(strong.color, regular.color);
+                let [regular, strong] = [regular, strong]
+                    .map(|format| layout(ctx, LayoutJob::simple_format("/bin> ".into(), format)));
+                assert_eq!(strong.size(), regular.size(), "at {scale:?}");
+            });
+        }
     }
 
     #[test]

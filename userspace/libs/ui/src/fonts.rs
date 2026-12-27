@@ -1,7 +1,3 @@
-//! The typefaces of the interface. The crate has Inter in the weights 400 and
-//! 600 and JetBrains Mono in the weight 400. A theme can name a different
-//! typeface, which comes from [`FONTS_DIR`].
-
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
@@ -12,9 +8,13 @@ use muffin_theme::{Theme, Typeface, Weight};
 
 /// The directory for the typefaces that a theme names. The name of a file is
 /// the name of the typeface without spaces, then `-Regular.ttf` for the weight
-/// 400 or `-SemiBold.ttf` for the weight 600. An example is
-/// `JetBrainsMono-Regular.ttf`. The interface typeface needs the two files. The
-/// code typeface needs only the file for the weight 400.
+/// 400 or `-SemiBold.ttf` for the weight 600, for example
+/// `JetBrainsMono-Regular.ttf`.
+///
+/// The interface typeface needs the two files. The code typeface needs only the
+/// file for the weight 400. Without a file for the weight 600, that file also draws
+/// the texts of the weight 600. If a necessary file is absent or damaged, an
+/// [embedded](EMBEDDED_TYPEFACES) typeface replaces the typeface of the theme.
 pub const FONTS_DIR: &str = "/usr/share/fonts";
 
 pub struct EmbeddedTypeface {
@@ -25,11 +25,29 @@ pub struct EmbeddedTypeface {
     files: PerWeight<&'static [u8]>,
 }
 
-const INTER_REGULAR: &[u8] = include_bytes!(env!("INTER_REGULAR"));
-const INTER_SEMIBOLD: &[u8] = include_bytes!(env!("INTER_SEMIBOLD"));
-const JETBRAINS_MONO_REGULAR: &[u8] = include_bytes!(env!("JETBRAINS_MONO_REGULAR"));
+pub static EMBEDDED_TYPEFACES: [EmbeddedTypeface; 2] = [INTER, JETBRAINS_MONO];
+
+pub(crate) const INTER: EmbeddedTypeface = EmbeddedTypeface {
+    family: "Inter",
+    license: include_str!(env!("INTER_LICENSE")),
+    files: PerWeight {
+        regular: include_bytes!(env!("INTER_REGULAR")),
+        semibold: include_bytes!(env!("INTER_SEMIBOLD")),
+    },
+};
+
+pub(crate) const JETBRAINS_MONO: EmbeddedTypeface = EmbeddedTypeface {
+    family: "JetBrains Mono",
+    license: include_str!(env!("JETBRAINS_MONO_LICENSE")),
+    files: PerWeight {
+        regular: include_bytes!(env!("JETBRAINS_MONO_REGULAR")),
+        semibold: include_bytes!(env!("JETBRAINS_MONO_SEMIBOLD")),
+    },
+};
 
 static UI_SEMIBOLD: LazyLock<FontFamily> = LazyLock::new(|| FontFamily::Name("ui-semibold".into()));
+static CODE_SEMIBOLD: LazyLock<FontFamily> =
+    LazyLock::new(|| FontFamily::Name("code-semibold".into()));
 
 pub(crate) fn font_id(typeface: Typeface, weight: Weight, size_points: f32) -> FontId {
     FontId::new(size_points, egui_family(typeface, weight))
@@ -46,51 +64,50 @@ fn egui_family(typeface: Typeface, weight: Weight) -> FontFamily {
 
 pub(crate) fn definitions(theme: &Theme, fonts_dir: &Path) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
-    let inter = add_font(&mut fonts, "Inter-Regular", INTER_REGULAR);
-    let inter_semibold = add_font(&mut fonts, "Inter-SemiBold", INTER_SEMIBOLD);
-    let jetbrains_mono = add_font(&mut fonts, "JetBrainsMono-Regular", JETBRAINS_MONO_REGULAR);
+    let inter = INTER.faces().add_to(&mut fonts, "inter");
+    let mono = JETBRAINS_MONO.faces().add_to(&mut fonts, "jetbrains-mono");
+    let theme_ui = load_replacement_faces(theme, Typeface::Ui, fonts_dir)
+        .map(|faces| faces.add_to(&mut fonts, "theme-ui"));
+    let theme_code = load_replacement_faces(theme, Typeface::Code, fonts_dir)
+        .map(|faces| faces.add_to(&mut fonts, "theme-code"));
+
     // Each family ends with the other typeface, because it can have a character
     // that the first typeface does not have.
     let families = [
         (
-            FontFamily::Proportional,
-            ("theme-ui-regular", ui_regular),
-            [&inter, &jetbrains_mono],
+            egui_family(Typeface::Ui, Weight::Regular),
+            theme_ui.as_ref().map(|names| &names.regular),
+            [&inter.regular, &mono.regular],
         ),
         (
-            UI_SEMIBOLD.clone(),
-            ("theme-ui-semibold", ui_semibold),
-            [&inter_semibold, &jetbrains_mono],
+            egui_family(Typeface::Ui, Weight::SemiBold),
+            theme_ui.as_ref().map(|names| &names.semibold),
+            [&inter.semibold, &mono.regular],
         ),
         (
-            FontFamily::Monospace,
-            ("theme-code-regular", code_regular),
-            [&jetbrains_mono, &inter],
+            egui_family(Typeface::Code, Weight::Regular),
+            theme_code.as_ref().map(|names| &names.regular),
+            [&mono.regular, &inter.regular],
+        ),
+        (
+            egui_family(Typeface::Code, Weight::SemiBold),
+            theme_code.as_ref().map(|names| &names.semibold),
+            [&mono.semibold, &inter.semibold],
         ),
     ];
-    for (family, (name, theme_face), embedded) in families {
-        let mut chain = Vec::new();
-        if let Some(face) = theme_face {
-            fonts.font_data.insert(name.to_owned(), Arc::new(face));
-            chain.push(name.to_owned());
-        }
-        chain.extend(embedded.into_iter().cloned());
-        fonts.families.insert(family, chain);
+    for (family, theme_face, embedded_faces) in families {
+        let chain = theme_face.into_iter().chain(embedded_faces);
+        fonts.families.insert(family, chain.cloned().collect());
     }
     fonts
 }
 
-fn add_font(fonts: &mut FontDefinitions, name: &str, file: &'static [u8]) -> String {
-    let data = Arc::new(FontData::from_static(file));
-    fonts.font_data.insert(name.to_owned(), data);
-    name.to_owned()
-}
-
-/// The name of the typeface whose files this crate has.
-const fn embedded_family(typeface: Typeface) -> &'static str {
-    match typeface {
-        Typeface::Ui => "Inter",
-        Typeface::Code => "JetBrains Mono",
+impl EmbeddedTypeface {
+    const fn of(typeface: Typeface) -> &'static Self {
+        match typeface {
+            Typeface::Ui => &INTER,
+            Typeface::Code => &JETBRAINS_MONO,
+        }
     }
 
     fn faces(&self) -> PerWeight<FontData> {
@@ -208,9 +225,16 @@ mod tests {
     fn given_built_in_theme_when_fonts_made_then_embedded_typefaces() {
         let fonts = definitions(&Theme::default(), Path::new("/nonexistent"));
 
-        assert!(first_font(&fonts, Typeface::Ui, Weight::Regular) == INTER_REGULAR);
-        assert!(first_font(&fonts, Typeface::Ui, Weight::SemiBold) == INTER_SEMIBOLD);
-        assert!(first_font(&fonts, Typeface::Code, Weight::Regular) == JETBRAINS_MONO_REGULAR);
+        assert!(file_of_first_font(&fonts, Typeface::Ui, Weight::Regular) == INTER.files.regular);
+        assert!(file_of_first_font(&fonts, Typeface::Ui, Weight::SemiBold) == INTER.files.semibold);
+        assert!(
+            file_of_first_font(&fonts, Typeface::Code, Weight::Regular)
+                == JETBRAINS_MONO.files.regular
+        );
+        assert!(
+            file_of_first_font(&fonts, Typeface::Code, Weight::SemiBold)
+                == JETBRAINS_MONO.files.semibold
+        );
     }
 
     #[test]
@@ -233,12 +257,34 @@ mod tests {
     }
 
     #[test]
-    fn given_code_typeface_with_one_file_when_fonts_made_then_first_in_the_family() {
-        let directory = directory_with("code", &[("TestFace-Regular.ttf", INTER_REGULAR)]);
+    fn given_code_typeface_without_semibold_file_when_fonts_made_then_regular_file_for_the_two_weights()
+     {
+        let fonts_dir = fonts_dir_with("code", &[("TestFace-Regular.ttf", INTER.files.regular)]);
 
         let fonts = definitions(&theme_with("font.code: Test Face"), &fonts_dir);
 
-        assert!(first_font(&fonts, Typeface::Code, Weight::Regular) == INTER_REGULAR);
+        assert!(file_of_first_font(&fonts, Typeface::Code, Weight::Regular) == INTER.files.regular);
+        assert!(
+            file_of_first_font(&fonts, Typeface::Code, Weight::SemiBold) == INTER.files.regular
+        );
+    }
+
+    #[test]
+    fn given_code_typeface_with_two_files_when_fonts_made_then_one_file_for_each_weight() {
+        let fonts_dir = fonts_dir_with(
+            "code-two-weights",
+            &[
+                ("TestFace-Regular.ttf", INTER.files.regular),
+                ("TestFace-SemiBold.ttf", INTER.files.semibold),
+            ],
+        );
+
+        let fonts = definitions(&theme_with("font.code: Test Face"), &fonts_dir);
+
+        assert!(file_of_first_font(&fonts, Typeface::Code, Weight::Regular) == INTER.files.regular);
+        assert!(
+            file_of_first_font(&fonts, Typeface::Code, Weight::SemiBold) == INTER.files.semibold
+        );
     }
 
     #[test]

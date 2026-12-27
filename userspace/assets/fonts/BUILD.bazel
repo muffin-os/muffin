@@ -15,12 +15,7 @@ filegroup(
     srcs = ["@jetbrains_mono//:fonts/ttf/JetBrainsMono-Regular.ttf"],
 )
 
-# The SIL Open Font License requires its text with each copy of the fonts, also
-# when a program embeds them.
 filegroup(
-    name = "licenses",
-    srcs = [
-        "@inter//:LICENSE.txt",
-        "@jetbrains_mono//:OFL.txt",
-    ],
+    name = "jetbrains_mono_semibold",
+    srcs = ["@jetbrains_mono//:fonts/ttf/JetBrainsMono-SemiBold.ttf"],
 )

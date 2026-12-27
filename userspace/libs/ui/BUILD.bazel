@@ -9,6 +9,7 @@ rust_library(
         "//userspace/assets/fonts:inter_regular",
         "//userspace/assets/fonts:inter_semibold",
         "//userspace/assets/fonts:jetbrains_mono_regular",
+        "//userspace/assets/fonts:jetbrains_mono_semibold",
         "@inter//:LICENSE.txt",
         "@jetbrains_mono//:OFL.txt",
     ],
@@ -20,6 +21,7 @@ rust_library(
         "INTER_SEMIBOLD": "$(execpath //userspace/assets/fonts:inter_semibold)",
         "JETBRAINS_MONO_LICENSE": "$(execpath @jetbrains_mono//:OFL.txt)",
         "JETBRAINS_MONO_REGULAR": "$(execpath //userspace/assets/fonts:jetbrains_mono_regular)",
+        "JETBRAINS_MONO_SEMIBOLD": "$(execpath //userspace/assets/fonts:jetbrains_mono_semibold)",
     },
     deps = [
         "//userspace/libs/egui_muffin",
