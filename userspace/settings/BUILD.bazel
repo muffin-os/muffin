@@ -1,0 +1,25 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# The pages of the application have no device code, so they build and test on
+# the host.
+rust_library(
+    name = "app",
+    srcs = glob(["src/app/*.rs"]),
+    crate_name = "settings_app",
+    crate_root = "src/app/lib.rs",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+rust_test(
+    name = "app_test",
+    crate = ":app",
+    size = "small",
+)
