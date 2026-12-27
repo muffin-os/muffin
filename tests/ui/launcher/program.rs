@@ -9,7 +9,8 @@
 //!   makes the file of a new application.
 //! - `bar` shows a layer surface at the top of the screen, which gets the keyboard after
 //!   `Super`+`B`. The program prints `bar: ready` after its first frame, and the same lines
-//!   for the focus, the texts, and the presses as a window.
+//!   for the focus, the texts, and the presses as a window. Its next frames ask for the
+//!   places of [`PLACES`], and the program prints the width of the bar after each of them.
 
 use std::path::Path;
 use std::process::exit;
@@ -122,30 +123,61 @@ fn store_settings(yaml: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// After the first frame of the bar, each pass asks for the next of these places, and the later
+/// passes ask for the last one again. The first place is a different [`Placement`] for the full
+/// width, so the compositor sends no `Configure`, and its frame has one pass. The first pass of
+/// the next frame asks for the narrow bar, and its second pass asks for the full width.
+const PLACES: [Anchor; 3] = [
+    Anchor::Start {
+        margin: 0,
+        length: u32::MAX,
+    },
+    Anchor::Start {
+        margin: 0,
+        length: 600,
+    },
+    Anchor::Fill,
+];
+
 fn run_bar(mut panel: Panel) -> io::Result<()> {
     let height = u32::from(Theme::built_in(Base::Light).length(Length::SizeRow));
+    let placement = |horizontal| Placement {
+        bounds: Bounds::Screen {
+            exclusive_zone: Some(ExclusiveZone {
+                edge: Edge::Top,
+                depth: height,
+            }),
+        },
+        horizontal,
+        vertical: Anchor::Start {
+            margin: 0,
+            length: height,
+        },
+    };
     let mut app = LayerApp::open(LayerOptions {
         role: LayerRole::Bar,
         layer: Layer::Bar,
-        placement: Placement {
-            bounds: Bounds::Screen {
-                exclusive_zone: Some(ExclusiveZone {
-                    edge: Edge::Top,
-                    depth: height,
-                }),
-            },
-            horizontal: Anchor::Fill,
-            vertical: Anchor::Start {
-                margin: 0,
-                length: height,
-            },
-        },
+        placement: placement(Anchor::Fill),
         keyboard_mode: KeyboardMode::OnActivation,
         fade_time: Duration::ZERO,
     })?;
     app.show();
     app.next_frame(|ui| panel.ui(ui))?;
     println!("{}: ready", panel.name);
+
+    let mut places = PLACES.into_iter();
+    // The first two frames need a request. The third one must start without a request, because
+    // the last pass before it asked for a new place.
+    for has_request in [true, true, false] {
+        if has_request {
+            app.request_frame();
+        }
+        app.next_frame_with_placement(|ui| {
+            panel.ui(ui);
+            Some(placement(places.next().unwrap_or(Anchor::Fill)))
+        })?;
+        println!("{}: width={}", panel.name, app.surface_rect().width);
+    }
     loop {
         app.next_frame(|ui| panel.ui(ui))?;
     }

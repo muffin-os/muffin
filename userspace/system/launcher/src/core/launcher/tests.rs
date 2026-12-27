@@ -4,8 +4,8 @@ use std::sync::mpsc::Sender;
 
 use egui::epaint::{ClippedShape, RectShape, TextShape};
 use egui::{
-    Color32, FontFamily, Modifiers, OutputCommand, RawInput, Shape, TextFormat, ViewportId,
-    ViewportInfo, pos2,
+    Color32, FontFamily, FullOutput, Modifiers, OutputCommand, Pos2, RawInput, Shape, TextFormat,
+    Vec2, ViewportId, ViewportInfo, pos2,
 };
 use egui_muffin::WindowCommand;
 use muffin_settings::{MaxLauncherResults, Scale, SettingKey, Settings};
@@ -139,8 +139,31 @@ impl Screen {
     }
 
     fn frame_after(&mut self, seconds: f64, events: Vec<Event>) -> Option<Action> {
-        self.time += seconds;
-        let place = Rect::from_min_size(self.origin(), self.surface_size());
+        self.frame_at(self.origin_px(), seconds, events)
+    }
+
+    // This is a copy of the passes in `LayerApp::next_frame_with_placement` and in the main loop,
+    // which run only on Muffin OS.
+    fn frame_at(&mut self, origin_px: Pos2, seconds: f64, events: Vec<Event>) -> Option<Action> {
+        self.time_secs += seconds;
+        self.launcher.receive_files();
+        let place = self.launcher.placement(&self.appearance);
+        let mut output = self.pass(origin_px, events);
+        if self.launcher.placement(&self.appearance) != place {
+            output.append(self.pass(self.origin_px(), Vec::new()));
+        }
+        self.shapes = mem::take(&mut output.shapes);
+        for command in mem::take(&mut output.platform_output.commands) {
+            if let OutputCommand::CopyText(text) = command {
+                self.copied.push(text);
+            }
+        }
+        output.drop_without_applying_deltas();
+        self.launcher.close_if_action_chosen(&self.appearance)
+    }
+
+    fn pass(&mut self, origin_px: Pos2, events: Vec<Event>) -> FullOutput {
+        let place = Rect::from_min_size(origin_px, self.surface_size_px());
         let viewport = ViewportInfo {
             inner_rect: Some(place),
             ..ViewportInfo::default()
@@ -153,21 +176,7 @@ impl Screen {
             events,
             ..RawInput::default()
         };
-        let mut action = None;
-        let mut output = self.ctx.run_ui(input, |ui| {
-            action = self.launcher.ui(ui).or(action.take());
-        });
-        self.shapes = mem::take(&mut output.shapes);
-        for command in mem::take(&mut output.platform_output.commands) {
-            if let OutputCommand::CopyText(text) = command {
-                self.copied.push(text);
-            }
-        }
-        output.drop_without_applying_deltas();
-        if action.is_some() {
-            self.launcher.close(&self.appearance);
-        }
-        action
+        self.ctx.run_ui(input, |ui| self.launcher.ui(ui))
     }
 
     fn type_text(&mut self, text: &str) {
@@ -830,6 +839,46 @@ fn given_large_scale_when_launcher_moves_up_then_current_result_stays() {
 }
 
 #[test]
+fn given_press_that_waits_when_launcher_moves_up_then_pressed_result_stays_current() {
+    let mut screen = Screen::opened();
+    let second = screen.row_center_after_typing("note", 1);
+    let press = button_event(second, PointerButton::Primary, true);
+    // When the launcher moves between a press and the frame of the press, `egui_muffin` gives that
+    // frame the old place.
+    let old_origin = screen.origin_px() + Vec2::new(0.0, 36.0);
+    screen.frame_at(old_origin, 0.01, vec![press]);
+    assert_eq!(screen.current_index(), 1);
+
+    let cursor = old_origin + second.to_vec2();
+    screen.send_cursor_position(cursor);
+    assert_eq!(screen.row_index_at(cursor), 2);
+    assert_eq!(screen.current_index(), 1);
+    let release = cursor - screen.origin_px().to_vec2();
+    assert_eq!(screen.release_button(release), None);
+}
+
+#[test]
+fn given_letter_when_results_become_more_then_same_frame_has_all_of_them() {
+    let mut screen = Screen::opened();
+    let hint = |screen: &Screen| screen.text("Close").rect;
+    let old_hint = hint(&screen);
+    assert!(screen.names().is_empty());
+    let old_height = screen.surface_size_px().y;
+
+    screen.frame(vec![Event::Text("o".to_owned())]);
+
+    assert_eq!(screen.input(), "o");
+    let growth = screen.surface_size_px().y - old_height;
+    assert_eq!(growth, 8.0 + screen.names().len() as f32 * 36.0);
+    let hint = hint(&screen);
+    assert_eq!(hint.top() - old_hint.top(), growth);
+    for name in screen.names() {
+        let name = screen.text(name).rect;
+        assert!(name.bottom() < hint.top(), "{name:?} is not above {hint:?}");
+    }
+}
+
+#[test]
 fn given_move_and_press_in_one_frame_when_places_different_then_press_counts() {
     let mut screen = Screen::opened();
     let first = screen.row_center_after_typing("note", 0);
@@ -1316,6 +1365,7 @@ fn given_running_search_when_frame_ends_then_next_frame_is_soon() {
             ..RawInput::default()
         };
         let output = screen.ctx.run_ui(input, |ui| {
+            screen.launcher.receive_files();
             screen.launcher.ui(ui);
         });
         let delay = output.viewport_output[&ViewportId::ROOT].repaint_delay;

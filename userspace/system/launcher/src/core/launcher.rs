@@ -305,6 +305,95 @@ impl Launcher {
         let has_message_row = self
             .session
             .as_ref()
+            .is_some_and(|session| !session.searched_query().is_for_recent_items());
+        self.results.len().max(usize::from(has_message_row))
+    }
+
+    pub fn receive_files(&mut self) {
+        if let Some(session) = &mut self.session {
+            let has_new_files = !session.file_search.receive_new_paths().is_empty();
+            self.needs_search |= has_new_files;
+        }
+    }
+
+    /// Runs one pass. If the pass changes [`Self::placement`], the program must run a second pass
+    /// without events in the new place. A closed launcher shows nothing.
+    pub fn ui(&mut self, ui: &mut Ui) -> Option<Action> {
+        let appearance = style::appearance(ui.ctx());
+        let Some(mut session) = self.session.take() else {
+            self.search_for_next_opening(&appearance);
+            return None;
+        };
+        open.look_focused_until_first_focus(&ctx);
+
+        // egui rounds the size of the surface to a part of a point.
+        let surface = appearance.scale().round_rect(ctx.content_rect());
+        let layout = Layout::new(&appearance, surface);
+        view::paint_surface(ui.painter(), &layout);
+        // An open menu has the keyboard, and a press closes only the menu.
+        let has_menu = self.open.as_ref()?.shows_actions_of.is_some();
+        let key = if has_menu { None } else { self.take_keys(ui) };
+        // `egui_muffin` makes each key the first event of its frame. A move of the mouse in the
+        // same frame comes later, so the key acts on the result that was the current one before
+        // it.
+        let mut action = match key {
+            Some(KeyAction::Close) => Some(Action::Close),
+            Some(KeyAction::Open) => self.open_current(&ctx),
+            Some(KeyAction::ShowActions) | None => None,
+        };
+        let opens_menu = key == Some(KeyAction::ShowActions) && self.has_actions();
+        let is_released_on_result = if has_menu || opens_menu || action.is_some() {
+            // An action closes the launcher. While a menu is open, the launcher does not follow
+            // the cursor. Thus the place that it knows is old when the menu closes.
+            self.open.as_mut()?.cursor = CursorState::Unknown;
+            false
+        } else {
+            self.apply_mouse(ui, &appearance, &layout)
+        };
+        if is_released_on_result {
+            action = action.or_else(|| self.open_current(&ctx));
+        }
+
+        self.show_input(ui, &appearance, &layout, has_menu);
+        self.search(&appearance);
+        self.show_results(ui, &appearance, &layout);
+        let input = &self.open.as_ref()?.input;
+        let shows_first_characters = Query::new(input).is_for_recent_items();
+        view::show_hints(ui, &layout, shows_first_characters);
+        view::paint_border(ui.painter(), &layout);
+        probe::widget(&ctx, NAME, surface);
+
+        let effect = self.show_actions(ui, &layout, opens_menu);
+        action.or_else(|| self.apply(effect?, &ctx))
+    }
+
+    fn sources(&self) -> Sources<'_> {
+        Sources {
+            applications: &self.applications,
+            snapshot: &self.snapshot,
+            recent_items: &self.recent_items,
+            files: self.open.as_ref().map_or(&[], |open| &open.files),
+        }
+    }
+
+    fn current_result(&self) -> Option<&SearchResult> {
+        self.results.get(self.current_index)
+    }
+
+    /// Tells if the current result has a menu with actions. A file has none.
+    fn has_actions(&self) -> bool {
+        self.current_result()
+            .is_some_and(|result| !matches!(result.target, Target::File(_)))
+    }
+
+    /// The number of rows between the input and the hint row. A text without a result has
+    /// one row. The row has a message, but not while the file search can still find a result.
+    fn row_count(&self) -> usize {
+        // A search without a result needs a row for its message. The row is also there while the
+        // file search runs, so the height does not change when that search ends.
+        let has_message_row = self
+            .session
+            .as_ref()
             .is_some_and(|session| !Query::new(&session.searched_input).is_for_recent_items());
         self.results.len().max(usize::from(has_message_row))
     }
@@ -504,8 +593,8 @@ impl Launcher {
         interaction: &mut ResultsInteraction,
     ) -> Option<UserCommand> {
         ui.input(|input| {
-            // The launcher can get a new place between two positions of one frame, and the
-            // input has only the last place. Thus only the last position counts.
+            // After the frame, the cursor is at the last position. The positions before it can be
+            // on other results, and they select nothing.
             let mut last_position = None;
             for event in &input.events {
                 match *event {

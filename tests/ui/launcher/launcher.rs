@@ -1,7 +1,3 @@
-//! This test proves that the launcher has the sizes and the colors of the theme on the
-//! screen. It opens an application, a window, a command, a setting, and a calculation with
-//! the keyboard, and a command with the mouse.
-
 use std::time::Duration;
 
 use muffin_theme::{Base, Length, Role, Scale};
@@ -295,146 +291,77 @@ fn move_pointer_over_result(ui: &mut UiSession, result: &str) -> Result<(), Stri
     ui.move_to((x + 8, y))
 }
 
-fn check_results_in(ui: &mut UiSession, image: &Image, look: &Look) -> Result<(), String> {
-    let probe = &ScreenProbe::new(image);
+fn check_each_width_of_the_bar(ui: &mut UiSession, look: &Look) -> Result<(), String> {
+    let screen_width = DEFAULT_SCREEN.width;
+    let expected = vec![
+        format!("{screen_width} passes=1"),
+        "600 passes=2".to_owned(),
+        format!("{screen_width} passes=2"),
+    ];
+    ui.wait_until("each frame of the bar", |ui| {
+        ui.count_lines_with(BAR_WIDTH) >= expected.len()
+    })?;
+    check_eq("widths of the bar", ui.values_after(0, BAR_WIDTH), expected)?;
+    let bar = DEFAULT_SCREEN.rows(0..look.length(Length::SizeRow));
+    // The bar waits for an input event before its next frame, so the picture shows the second
+    // pass of its last frame.
+    let image = ui.shot("launcher-bar")?;
+    Screen::new(&image, look).check_fill(bar, Role::Surface)
+}
+
+fn check_each_frame_has_space_for_its_results(ui: &mut UiSession) -> Result<(), String> {
+    let mut hints = None;
+    let mut result_count = 0;
+    for (name, place) in printed_launcher_parts(ui.transcript()) {
+        if name == "hints" {
+            hints = Some(place);
+        }
+        let is_result = name
+            .strip_prefix("result-")
+            .is_some_and(|index| index.parse::<u32>().is_ok());
+        if is_result {
+            result_count += 1;
+            let hints = hints.ok_or("a result appears before the hint row")?;
+            if place.y_end() > hints.y {
+                return Err(format!("{name} at {place} covers the hint row at {hints}"));
+            }
+        }
+    }
+    if result_count == 0 {
+        return Err("the launcher showed no result".to_owned());
+    }
+    Ok(())
+}
+
+/// The frame that shows a typed character also shows all commands for it, when the launcher
+/// must get larger for them.
+fn get_larger_with_the_letter(ui: &mut UiSession, look: &Look) -> Result<(), String> {
+    let line_count = search(ui, "", "Setting:Global_scale")?;
+    wait_for_all(ui, line_count, &["launcher: widget input-caret "])?;
     let launcher = ui.widget("launcher")?;
-    check_place("launcher", launcher, look.launcher(5))?;
-    let border = look.length(Length::LineWindow);
-    probe.border(launcher, border, look.color(Role::AccentBorder))?;
-
-    let drawing = |area: Rect, role: Role| {
-        let probe = ScreenProbe::new(image).tolerance(SOFT_EDGE_TOLERANCE);
-        let found = probe.bounding_box(area, look.color(role));
-        found.ok_or_else(|| format!("nothing in {area:?} has the color of {role:?}"))
-    };
-    let icon_side = look.length(Length::SizeIcon);
-    for index in 0..5 {
-        let row = ui.widget(&format!("result-{index}"))?;
-        check_place("row", row, look.row(launcher, index))?;
-        let (fill, text, end) = match index {
-            0 => (Role::Accent, Role::OnAccent, Role::OnAccent),
-            2 => (Role::SurfaceRaised, Role::TextDisabled, Role::TextMuted),
-            _ => (Role::SurfaceRaised, Role::Text, Role::TextMuted),
-        };
-        let bar = Rect {
-            width: look.length(Length::Space2),
-            ..row
-        };
-        let left_space = Rect {
-            x: bar.x_end(),
-            width: look.length(Length::Space16) - border - bar.width,
-            ..row
-        };
-        probe.fill(left_space, look.color(fill))?;
-        let bar_role = if index == 0 { Role::OnAccent } else { fill };
-        probe.fill(bar, look.color(bar_role))?;
-        let icon = ui.widget(&format!("result-{index}-icon"))?;
-        let icon_place = Rect {
-            x: launcher.x + look.length(Length::Space16) as i32,
-            y: row.y + (row.height - icon_side) as i32 / 2,
-            width: icon_side,
-            height: icon_side,
-        };
-        check_place("icon", icon, icon_place)?;
-        drawing(icon, text)?;
-        let name = ui.widget(&format!("result-{index}-name"))?;
-        let gap = look.length(Length::Space8) as i32;
-        if name.x != icon.x_end() + gap {
-            return Err(format!("{name:?} is not beside {icon:?}"));
-        }
-        drawing(name, text)?;
-        let kind = ui.widget(&format!("result-{index}-kind"))?;
-        let right = launcher.x_end() - look.length(Length::Space16) as i32;
-        if kind.x_end().abs_diff(right) > 1 {
-            return Err(format!("{kind:?} does not end at {right}"));
-        }
-        drawing(kind, end)?;
-    }
-    drawing(ui.widget("result-1-shortcut")?, Role::TextMuted)?;
-
-    let line = look.length(Length::LineWidth);
-    let disabled = ui.widget("result-2-name")?;
-    let dash = look.theme.dash();
-    let dashes = Dashes {
-        dash_length: look.pixels(dash.dash.into()),
-        gap_length: look.pixels(dash.space.into()),
-        dash_color: look.color(Role::BorderStrong),
-        gap_color: look.color(Role::SurfaceRaised),
-    };
-    let dashed = Rect {
-        y: disabled.y_end() - line as i32,
-        height: line,
-        ..disabled
-    };
-    probe.dashed_line(dashed, &dashes)?;
-
-    check_input_and_hints(ui, probe, look, launcher)?;
-    drawing(ui.widget("input-icon")?, Role::Text)?;
-    Ok(())
-}
-
-fn check_input_and_hints(
-    ui: &mut UiSession,
-    probe: &ScreenProbe,
-    look: &Look,
-    launcher: Rect,
-) -> Result<(), String> {
-    let border = look.length(Length::LineWindow);
-    let line = look.length(Length::LineWidth);
-    let hints = ui.widget("hints")?;
-    let input_bottom = launcher.y + (border + look.length(Length::SizeRowInput)) as i32;
-    let hints_top = launcher.y_end() - (border + look.length(Length::SizeRow)) as i32;
-    if hints.y != hints_top || hints.height != look.length(Length::SizeRow) {
-        return Err(format!("the hint row {hints:?} is not at {hints_top}"));
-    }
-    for y in [input_bottom - line as i32, hints_top] {
-        let line = Rect {
-            y,
-            height: line,
-            ..hints
-        };
-        probe.fill(line, look.color(Role::Border))?;
-    }
-
+    check_place("empty launcher", launcher, look.launcher(1))?;
     let caret = ui.widget("input-caret")?;
-    let caret_size = (look.length(Length::Space2), look.pixels(CARET_HEIGHT));
-    if (caret.width, caret.height) != caret_size {
-        return Err(format!("the caret {caret:?} does not have {caret_size:?}"));
-    }
-    probe.fill(caret, look.color(Role::AccentBorder))?;
-    let icon = ui.widget("input-icon")?;
-    if icon.x != launcher.x + look.length(Length::Space16) as i32 {
-        return Err(format!("the icon {icon:?} is not 16 px from the edge"));
-    }
+    let mut hints = ui.widget("hints")?;
 
-    for key in ["key-Enter", "key-Tab", "key-Esc"] {
-        let cap = ui.widget(key)?;
-        if cap.height != look.length(Length::SizeKeyCap) {
-            return Err(format!("{key}: {cap:?} has a wrong height"));
-        }
-        probe.border(cap, line, look.color(Role::BorderStrong))?;
-        let padding = Rect {
-            x: cap.x + line as i32,
-            y: cap.y + line as i32,
-            width: look.length(Length::Space8) - line,
-            height: cap.height - 2 * line,
-        };
-        // The first letter can cover a part of the last pixel of the padding.
-        let padding = Rect {
-            width: padding.width - 1,
-            ..padding
-        };
-        probe.fill(padding, look.color(Role::SurfaceSunken))?;
-    }
-    Ok(())
-}
-
-fn check_place(name: &str, place: Rect, expected: Rect) -> Result<(), String> {
-    if place == expected {
-        Ok(())
-    } else {
-        Err(format!("{name}: {place:?} is not {expected:?}"))
-    }
+    let first_line_index =
+        ui.act_and_wait(|ui| ui.type_text(">"), &["launcher: widget result-1 "])?;
+    let parts: Vec<_> = printed_launcher_parts(&ui.transcript()[first_line_index..]).collect();
+    let letter_index = parts
+        .iter()
+        .position(|(name, place)| *name == "input-caret" && place.x > old_caret.x)
+        .ok_or("the caret did not move with the letter")?;
+    let hints = parts[..letter_index]
+        .iter()
+        .rfind(|(name, _)| *name == "hints")
+        .map_or(old_hints, |(_, place)| *place);
+    let content = launcher_place(look, 2).shrink(look.length(Length::LineWindow));
+    check_eq(
+        "end of the hints with the letter",
+        hints.y_end(),
+        content.y_end(),
+    )?;
+    check_launcher_place(ui, look, 2)?;
+    close(ui)
 }
 
 /// The user types without a wait, so the launcher gets the text that comes before it is on
@@ -663,14 +590,12 @@ fn change_the_look(ui: &mut UiSession) -> Result<(), String> {
 fn a_user_finds_and_opens_each_kind_of_result() {
     UiRun::new("launcher", host_env!())
         .run(|ui| {
-            let light = Look::new(Base::Light, 1.0);
-            wait_for_all(
-                ui,
-                0,
-                &["launcher: ready", "bar: ready", "notes: focus=true"],
-            )?;
-            show_the_results(ui, &light)?;
-            use_the_mouse(ui)?;
+            let light = Look::built_in(Base::Light);
+            ui.wait_for_lines(0, &["launcher: ready", "bar: ready", NOTES_FOCUSED])?;
+            check_each_width_of_the_bar(ui, &light)?;
+            get_larger_in_the_frame_of_the_letter(ui, &light)?;
+            show_the_results_for_mu(ui, &light)?;
+            open_a_result_with_the_mouse(ui)?;
             show_the_recent_items(ui, &light)?;
             close_with_a_press_outside(ui)?;
             keep_the_current_result_below_a_menu(ui)?;
@@ -686,8 +611,8 @@ fn a_user_finds_and_opens_each_kind_of_result() {
             check_the_stored_items(ui)?;
             find_a_new_application(ui)?;
             change_the_look(ui)?;
-            // This is also the text of an audit line.
-            check_absent(ui, 0, "FAIL")
+            check_each_frame_has_space_for_its_results(ui)?;
+            ui.check_no_failure()
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }

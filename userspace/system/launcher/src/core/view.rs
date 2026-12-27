@@ -23,33 +23,6 @@ const PREFIX_TOOLTIPS: [(&str, &str); 3] = [
 
 const PREFIXES_HINT: &str = "Limit the search";
 
-/// The height of the launcher in points with `row_count` rows. Without a row, the hint row
-/// is directly below the input.
-pub fn height(appearance: &Appearance, row_count: usize) -> f32 {
-    let results = if row_count == 0 {
-        0.0
-    } else {
-        2.0 * appearance.length(Length::Space4)
-            + row_count as f32 * appearance.length(Length::SizeRowLarge)
-    };
-    2.0 * appearance.length(Length::LineWindow)
-        + appearance.length(Length::SizeRowInput)
-        + results
-        + appearance.length(Length::SizeRow)
-}
-
-/// The number of rows for which a launcher with the height `height` has space.
-pub fn rows_in(appearance: &Appearance, height: f32) -> usize {
-    let without_rows = self::height(appearance, 1) - appearance.length(Length::SizeRowLarge);
-    let rows = (height - without_rows) / appearance.length(Length::SizeRowLarge);
-    // The rounding of the lengths can make a full number a little smaller. The cast makes a
-    // negative number zero.
-    (rows + 0.01) as usize
-}
-
-/// The places of the parts in one frame. The input is at the top of the surface, and the
-/// hint row is at its bottom. The surface gets its new height after the frame in which the
-/// results change. Until then, the rows can have less or more space than they need.
 pub struct Layout {
     pub surface: Rect,
     pub input: Rect,

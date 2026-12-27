@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::{Child, Command, exit};
 use std::time::Duration;
-use std::{fs, io};
+use std::{fs, io, mem};
 
 use egui_muffin::{
     KeyboardMode, Layer, LayerApp, LayerOptions, LayerRole, Placement, ShellClient, WindowId,
@@ -102,8 +102,8 @@ fn focus_window_and_hide(
     app.hide()
 }
 
-    let mut placement = launcher.placement(&source.load());
-    let mut app = LayerApp::open(LayerOptions {
+fn open_hidden_surface(placement: Placement) -> io::Result<LayerApp> {
+    LayerApp::open(LayerOptions {
         role: LayerRole::Launcher,
         layer: Layer::Overlay,
         placement,
@@ -132,7 +132,7 @@ fn run() -> io::Result<()> {
     let placement = launcher.placement(&source.load());
     let mut app = open_hidden_surface(placement)?;
     // The surface gets no event for a change of the settings before its connection, so we read
-    // them again. The loop corrects the placement.
+    // them again. The first frame corrects the placement.
     let mut appearance = source.load();
     let shell = app.subscribe_to_shell()?;
     style::apply(app.context(), appearance.clone());
@@ -150,7 +150,7 @@ fn run() -> io::Result<()> {
             // then stay, so new windows and files wait for the next frame.
             if mem::take(&mut is_first_pass) {
                 launcher.set_snapshot(&shell.state().snapshot);
-                launcher.receive_files(ui.ctx());
+                launcher.receive_files();
             }
             launcher.ui(ui);
             Some(launcher.placement(&appearance))
@@ -164,6 +164,10 @@ fn run() -> io::Result<()> {
         let is_hidden_by_compositor = launcher.is_open() && !app.is_visible();
         if is_hidden_by_compositor {
             launcher.close(&appearance);
+        }
+        if was_open && !launcher.is_open() {
+            // This frame gives the hidden surface the height for the next opening.
+            app.request_frame();
         }
         if app.take_config_changed() {
             appearance = source.load();
