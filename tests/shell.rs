@@ -1,10 +1,8 @@
 //! This test runs the compositor with `--probe` and the shell on a virgl GPU with a
-//! virtio keyboard. When the shell is ready, the host presses a key together
-//! with Super. The compositor must not send this key to the shell. Then the host
-//! types all the commands in one batch through QMP. As a result, the shell gets
-//! several command lines in one input batch. After the output of the last
-//! command, the host captures the screen through VNC, because QMP `screendump`
-//! has no surface with virgl. Then it types `poweroff`, which ends the run.
+//! virtio keyboard. When the shell is ready, the host types all the commands
+//! through QMP. After the output of the last command, the host
+//! captures the screen through VNC, because QMP `screendump` has no surface
+//! with virgl. Then it types `poweroff`, which ends the run.
 //!
 //! The test writes the screen as
 //! `shell.png` into the undeclared test outputs.
@@ -47,6 +45,8 @@ fn type_commands(qmp: &mut qmp::Qmp, commands: &[&str]) -> Result<(), String> {
         .map(|c| qmp::key_stroke(&qcode(c)));
     for stroke in strokes {
         qmp.execute(&stroke)?;
+        // QEMU drops a key when the queue of the virtio keyboard has no free buffer.
+        thread::sleep(qmp::INJECT_INTERVAL);
     }
     Ok(())
 }
