@@ -422,18 +422,50 @@ impl<'a> Dialog<'a> {
         }
     }
 
-    /// Shows the progress bar in the space between the body and the buttons. Thus
-    /// the buttons do not move when it appears.
-    fn show_progress_bar(&self, ui: &mut Ui, places: &Places, body_bottom: f32) -> Option<Rect> {
-        let command = self.running?;
-        let appearance = style::appearance(ui.ctx());
-        let space = places.padding - appearance.length(Length::SizeProgress);
-        let top = body_bottom + appearance.scale().round(space / 2.0);
-        let place = Rect::from_x_y_ranges(places.column_x, top..=top + places.padding);
-        let mut ui = ui.new_child(UiBuilder::new().id_salt("progress").max_rect(place));
-        let bar = ProgressBar::new(self.action_label, command.progress);
-        let shown = command.work.show(&mut ui, bar)?;
-        Some(shown.response.rect)
+    fn add_text_and_contents<R>(
+        &self,
+        ui: &mut Ui,
+        place: Rect,
+        contents: impl FnOnce(&mut Ui) -> R,
+    ) -> InnerResponse<(Option<Rect>, R)> {
+        let builder = UiBuilder::new().id_salt("contents").max_rect(place);
+        ui.scope_builder(builder, |ui| {
+            let appearance = style::appearance(ui.ctx());
+            ui.spacing_mut().item_spacing = vec2(
+                appearance.length(Length::Space8),
+                appearance.length(Length::Space16),
+            );
+            let text = self.text.map(|content| {
+                let job = text::job(ui.ctx(), content, TextStyle::Body, Role::Text);
+                ui.label(job).rect
+            });
+            (text, contents(ui))
+        })
+    }
+
+    fn show_status(
+        &self,
+        ui: &mut Ui,
+        places: &FixedPlaces,
+        footer: &Footer,
+        body_bottom: f32,
+    ) -> ShownStatus {
+        let Some(reason) = &footer.reason else {
+            return ShownStatus::Nothing;
+        };
+        let footer_min = pos2(places.column_x.min, places.footer_top(body_bottom, footer));
+        let paint_reason = |painter: &Painter| reason.paint(painter, footer_min);
+        let Some(command) = self.running else {
+            return ShownStatus::DisabledReason(paint_reason(ui.painter()));
+        };
+        let place = places.progress_bar_place(&style::appearance(ui.ctx()), body_bottom);
+        match command.show_progress_bar(ui, place, self.action_label) {
+            Some(progress_bar) => ShownStatus::RunningCommand {
+                progress_bar,
+                message: paint_reason(ui.painter()),
+            },
+            None => ShownStatus::Nothing,
+        }
     }
 
     fn show_buttons(&self, ui: &mut Ui, row: Rect, footer: &Footer) -> DialogButtons {
@@ -1568,6 +1600,9 @@ mod tests {
                 pixels(6.0),
                 "gap above the bar",
             );
+            let ring = focus_ring::outset(&program.ctx);
+            assert!(bar.top() - ring > dialog.body.text.unwrap().bottom());
+            assert!(bar.bottom() + ring < cancel.top());
             near(
                 bar.left() - dialog.rect.left(),
                 pixels(16.0),
@@ -2055,12 +2090,17 @@ mod tests {
             let bar = dialog.status.progress_bar().unwrap();
             assert_eq!(places(dialog), places(&before));
             assert_eq!((bar.width(), bar.height()), (328.0, 4.0));
-            assert_eq!(bar.top(), dialog.inner.unwrap().bottom() + 4.0);
-            assert_eq!(bar.bottom() + 8.0, dialog.action.response.rect.top());
-            assert_eq!(dialog.reason.unwrap().left(), dialog.rect.left() + 16.0);
-            assert_eq!(frame.text(MESSAGE).pos, dialog.reason.unwrap().min);
-            // The focus is never lost.
-            assert_eq!(frame.focus(), if tabs == 0 { "name" } else { "cancel" });
+            assert_eq!(bar.top(), dialog.body.inner.unwrap().bottom() + 6.0);
+            assert_eq!(
+                bar.bottom() + 6.0,
+                dialog.buttons.action.response.rect.top()
+            );
+            assert_eq!(
+                dialog.status.text().unwrap().left(),
+                dialog.rect.left() + 16.0
+            );
+            assert_eq!(frame.text(MESSAGE).pos, dialog.status.text().unwrap().min);
+            assert_eq!(frame.focus(), focus_while_running);
 
             program.press_key(Key::Enter);
             program.click(dialog.buttons.action.response.rect.center());
