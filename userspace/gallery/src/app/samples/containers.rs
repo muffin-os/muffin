@@ -109,68 +109,8 @@ impl Gallery {
                 self.notes.table.select(id);
             }
         }
-        if !is_locked_note_pressed {
-            let command = context_menu(ui, &output.response, || self.selection_entries());
-            self.start_from_menu(command.as_ref().map(|command| command.as_str()));
-        }
-
-        let opened = match &self.samples.opened {
-            Some(name) => format!("You opened the note \"{name}\"."),
-            None => "Press a row two times to open a note.".to_owned(),
-        };
-        parts::result(ui, "opened", &opened);
-        if let Some(note) = self.notes.all().iter().find(|note| note.is_locked) {
-            let name = &note.name;
-            let hint = format!("The note \"{name}\" is locked, so you cannot select it.");
-            parts::hint(ui, &hint);
-        }
-
-        parts::states(ui, |ui, look, state| {
-            // In a narrow page, the second picture goes below the first one.
-            ui.horizontal_wrapped(|ui| {
-                for (name, is_selected) in [("row", false), ("selected", true)] {
-                    // The user cannot select a disabled row.
-                    if is_selected && look.state() == State::Disabled {
-                        continue;
-                    }
-                    let size = vec2(
-                        scale.round(PICTURE_WIDTH),
-                        style::appearance(ui.ctx()).length(Length::SizeRow),
-                    );
-                    let place = scale.round_rect(ui.allocate_space(size).1);
-                    let label = if is_selected { "Selected" } else { "Row" };
-                    let row = Row::new((), label).icon(Icon::Note);
-                    let look = RowLook {
-                        state: look.state(),
-                        is_selected,
-                        has_focus: look.has_focus(),
-                    };
-                    paint_row(ui.painter(), place, &row, look);
-                    probe::widget(ui.ctx(), &format!("picture-{name}-{state}"), place);
-                }
-                let size = vec2(
-                    scale.round(PICTURE_WIDTH),
-                    style::appearance(ui.ctx()).length(Length::SizeRow),
-                );
-                let place = scale.round_rect(ui.allocate_space(size).1);
-                let label = if is_selected { "Selected" } else { "Row" };
-                let row = Row::new((), label).icon(Icon::Note);
-                let look = RowLook {
-                    state: look.state,
-                    is_selected,
-                    has_focus: look.has_focus,
-                };
-                paint_row(ui.painter(), place, &row, look);
-                probe::widget(ui.ctx(), &format!("picture-{name}-{state}"), place);
-            }
-        });
-    }
-
-    /// The note of the row at `position`, which is the center of a display pixel.
-    fn note_at(&self, position: egui::Pos2) -> Option<&Note> {
-        let mut rows = self.notes.selection.visible_rows().iter();
-        let (id, _) = rows.find(|(_, place)| place.contains(position))?;
-        self.notes.all().iter().find(|note| note.id == *id)
+        let command = context_menu(ui, table, || self.selection_entries());
+        self.start_menu_command(command.as_ref());
     }
 
     pub(super) fn show_bin(&mut self, ui: &mut Ui) {

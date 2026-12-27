@@ -1377,6 +1377,56 @@ fn given_status_line_when_switched_then_absent_and_present() {
 }
 
 #[test]
+fn given_narrow_page_when_pictures_of_rows_shown_then_no_picture_is_cut_off() {
+    // The page has a scrollbar in the low windows and no scrollbar in the high ones. It is
+    // beside the sidebar in a window of 480 points or more.
+    let low = [335.0, 505.0].map(|width| (vec2(width, 330.0), true));
+    let high_widths = [
+        230.0, 343.0, 344.0, 479.0, 480.0, 500.0, 511.0, 512.0, 700.0,
+    ];
+    let high = high_widths.map(|width| (vec2(width, 1400.0), false));
+    for scale in [Scale::Percent100, Scale::Percent125, Scale::Percent200] {
+        for (size, has_scrollbar) in low.into_iter().chain(high) {
+            let mut window = Window::with_scale(size, scale);
+            window.open(View::Lists);
+            let page = window.page_area();
+            // `Selected` is not in the text of a different part. In a low window, the pictures
+            // are below the visible part of the page.
+            let all_texts = window.shapes.iter().filter_map(|shape| match &shape.shape {
+                Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            });
+            let label_counts = ["Row", "Selected"]
+                .map(|label| all_texts.clone().filter(|text| *text == label).count());
+            assert_eq!(label_counts, [5, 4], "{scale:?}, {size}");
+            let roles = [Role::Accent, Role::AccentHover, Role::AccentPressed];
+            let fills = roles.map(|role| style::color(&window.ctx, role));
+            let pictures: Vec<_> = window
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    Shape::Rect(rect) if fills.contains(&rect.fill) => {
+                        Some((rect.rect, shape.clip_rect))
+                    }
+                    _ => None,
+                })
+                .filter(|(picture, _)| (picture.width() - 112.0).abs() < 1.0)
+                .collect();
+            assert_eq!(pictures.len(), 4, "{scale:?}, {size}");
+            for (picture, clip) in pictures {
+                let is_narrower = clip.right() < page.right() - 1.0;
+                assert_eq!(is_narrower, has_scrollbar, "{scale:?}, {size}");
+                let visible = page.intersect(clip).x_range();
+                assert!(
+                    visible.contains(picture.left()) && visible.contains(picture.right()),
+                    "{scale:?}, {size}: {picture:?} is not in {visible:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn given_each_scale_when_pictures_shown_then_full_display_pixels() {
     for &scale in Scale::ALL {
         let mut window = Window::with_scale(WIDE_WINDOW_POINTS, scale);
