@@ -8,9 +8,6 @@ limine_iso(
 
 _HELLO = "muffin says hi\n"
 
-# Fastbuild egui binaries are large. docs/egui-port.md gives their sizes.
-_EGUI_IMAGE_SIZE = "256M"
-
 # The kernel cmdline in limine.conf names `/bin/init`, so every disk puts
 # `test-init` there. `test-init` forks and execs every file in `/bin/tests` in
 # byte-wise sorted name order. The assertions index that order, so a disk that
@@ -434,7 +431,7 @@ ext2_image(
         "bin/compositor": "//userspace/compositor",
         "bin/shell": "//userspace/shell",
     },
-    image_size = _EGUI_IMAGE_SIZE,
+    optimized = True,
 )
 
 ext2_image(
@@ -443,7 +440,7 @@ ext2_image(
         "bin/init": "//tests/bins:test_init",
         "bin/tests/egui-smoke": "//userspace/egui-smoke",
     },
-    image_size = _EGUI_IMAGE_SIZE,
+    optimized = True,
 )
 
 ext2_image(
@@ -462,7 +459,7 @@ ext2_image(
         "bin/compositor": "//userspace/compositor",
         "bin/egui-demo": "//userspace/egui-demo",
     },
-    image_size = _EGUI_IMAGE_SIZE,
+    optimized = True,
 )
 
 # `services` is `/bin/init` here because it never exits. `off` powers the

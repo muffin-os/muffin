@@ -53,9 +53,8 @@ def ui_test(
         rustc_env = {}):
     """Tests programs on a small disk that starts the compositor.
 
-    The disk image is `<name>_disk`. It has the service manager as `/bin/init`,
-    the compositor, and the empty file `/etc/muffin/ui-probe`, which makes
-    programs print their probe lines.
+    The disk image is `<name>_disk`. Its programs are `opt` builds, and the file
+    `/etc/muffin/ui-probe` makes them print their probe lines.
 
     Args:
       files: Destination path inside the image to a single-file target.
@@ -85,6 +84,7 @@ def ui_test(
             "bin/init": "//userspace/services",
         } | files,
         image_size = image_size,
+        optimized = True,
     )
 
     _qemu_ui_test(
