@@ -1,0 +1,26 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "demo",
+    srcs = ["demo/main.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+ui_test(
+    name = "select",
+    contents = {"etc/muffin/settings.yaml": "theme: light\n"},
+    files = {"bin/select-demo": ":demo"},
+    services = ["select-demo"],
+    deps = [
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
