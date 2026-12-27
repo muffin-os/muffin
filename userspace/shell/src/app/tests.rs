@@ -983,6 +983,45 @@ fn given_press_in_the_output_when_word_or_line_selected_then_text_at_the_press_o
 }
 
 #[test]
+fn given_selected_command_line_when_text_typed_or_deleted_then_no_prompt_in_the_selection() {
+    let mut window = Window::new();
+    window.enter("echo one");
+    window.type_text("ls a");
+    let ctx = window.ctx.clone();
+
+    window.app.run_menu_command(&ctx, MenuCommand::SelectLine);
+    window.settle();
+    assert_eq!(window.copy_selection(), "ls a");
+    window.press_key("Backspace");
+    assert_eq!(window.input_and_caret(), ("", 0));
+
+    window.type_text("cd c");
+    let place = window.place_before("/> cd c", 4);
+    window.triple_click(place);
+    window.type_text("ls");
+    assert_eq!(window.input_and_caret(), ("ls", 2));
+
+    window.app.run_menu_command(&ctx, MenuCommand::SelectLine);
+    window.press_key("Ctrl+X");
+    assert_eq!(*window.clipboard.borrow(), "ls");
+    assert_eq!(window.input_and_caret(), ("", 0));
+}
+
+#[test]
+fn given_entered_command_line_when_line_selected_then_prompt_in_the_selection() {
+    let mut window = Window::new();
+    window.enter("echo one");
+    window.single_click(window.place_before("/> echo one", 5));
+
+    window
+        .app
+        .run_menu_command(&window.ctx, MenuCommand::SelectLine);
+    window.settle();
+
+    assert_eq!(window.copy_selection(), "/> echo one");
+}
+
+#[test]
 fn given_mouse_wheel_when_button_held_then_selection_continues() {
     let mut window = Window::new();
     window.run_echo_commands(40);

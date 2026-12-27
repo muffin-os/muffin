@@ -418,9 +418,17 @@ impl Document {
             .find(|text| !text.is_empty())
     }
 
-    /// All columns of the line `id`.
-    fn line_columns(&self, id: LineId) -> Range<usize> {
-        0..self.line(id).map_or(0, Line::char_count)
+    fn selectable_line(&self, id: LineId) -> Range<Position> {
+        let begin_column = match id {
+            // The user can cut, delete, or replace a selection only if it has no part of the
+            // prompt.
+            LineId::Command if !self.command_line.text.is_empty() => {
+                self.command_line.prompt_char_count()
+            }
+            LineId::Command | LineId::Output(_) => 0,
+        };
+        let end_column = self.line(id).map_or(begin_column, Line::char_count);
+        id.positions(begin_column..end_column)
     }
 
     fn word_at(&self, position: Position) -> Range<Position> {
