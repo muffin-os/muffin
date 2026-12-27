@@ -858,6 +858,11 @@ impl Window {
                 return place.contains_rect(ring.visible())
                     && ring.is_visible_as_far_as_possible(width);
             }
+            if is_scroll_view {
+                let is_at_edge = control.expand(1.0).contains_rect(ring.full)
+                    && ring.full.expand(1.0).contains_rect(control);
+                return is_at_edge && ring.is_visible_as_far_as_possible(width);
+            }
             // The ring of a text input is also around its icon button.
             let is_around = ring.full.contains_rect(control) && ring.full.height() < place.height();
             (place.contains_rect(ring.full) || is_around)
@@ -1571,6 +1576,25 @@ fn given_first_pixel_of_a_cut_row_when_pressed_then_row_stays_for_a_second_press
         }
     }
     assert!(cut_count > 40, "the page cuts off only {cut_count} rows");
+}
+
+#[test]
+fn given_scroll_view_around_a_picture_when_it_has_the_focus_then_its_own_ring_visible() {
+    let mut window = Window::with_scale(vec2(1000.0, 330.0), Scale::Percent100);
+    window.open(View::Checkboxes);
+    let page = window.page_area();
+    window.press_tab_until("the scroll view", |window| {
+        let place = window.focused_place().expect("the control with the focus");
+        place.expand(1.0).contains_rect(page) && page.expand(1.0).contains_rect(place)
+    });
+    window.press(Key::End, Modifiers::NONE);
+    let has_picture = window.focus_rings().any(|ring| {
+        page.contains_rect(ring.visible())
+            && ring.is_visible_as_far_as_possible(1000.0)
+            && ring.full.height() < ROW_HEIGHT_POINTS
+    });
+    assert!(has_picture, "the page shows no picture with a ring");
+    window.check_focus_ring_visible("the scroll view");
 }
 
 #[test]
