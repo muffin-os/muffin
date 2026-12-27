@@ -3157,6 +3157,47 @@ fn given_cursor_on_a_different_window_when_popup_opens_below_it_then_current_ite
 }
 
 #[test]
+fn given_title_with_focus_when_row_gets_narrow_and_wide_then_visible_element_has_the_focus() {
+    for host in MenuHost::ALL {
+        let mut window = Window::with_menus_in(host, menus());
+        let narrow = row_width_for_two_titles_and_more();
+        window.focus_editor();
+        window.tap_alt();
+        window.key(Key::ArrowRight);
+        window.key(Key::ArrowRight);
+        assert_eq!(window.focused(), Focused::Title(2), "{host:?}");
+
+        window.row_width = narrow;
+        window.run(vec![]);
+        assert_eq!(window.focused(), Focused::MoreIcon, "{host:?}");
+        assert!(window.has_focus_ring_inside(window.more()), "{host:?}");
+        window.row_width = WINDOW.x;
+        window.run(vec![]);
+        assert_eq!(window.focused(), Focused::Title(3), "{host:?}");
+    }
+}
+
+#[test]
+fn given_open_menu_when_row_gets_narrow_then_more_has_the_focus_after_escape() {
+    for host in MenuHost::ALL {
+        let mut window = Window::with_menus_in(host, menus());
+        window.focus_editor();
+        window.tap_alt();
+        window.keys(&[Key::ArrowRight; 3]);
+        assert_eq!(window.focused(), Focused::Title(3), "{host:?}");
+
+        window.key(Key::ArrowDown);
+        window.row_width = row_width_for_two_titles_and_more();
+        window.settle();
+        window.key(Key::Escape);
+        assert_eq!(window.menus_on_screen(), [], "{host:?}");
+        assert_eq!(window.focused(), Focused::MoreIcon, "{host:?}");
+        window.key(Key::Escape);
+        assert_eq!(window.focused(), Focused::Editor, "{host:?}");
+    }
+}
+
+#[test]
 fn given_narrow_row_with_popups_when_title_behind_more_clicked_twice_then_no_command() {
     let width = row_width_for_two_titles_and_more();
     let mut window = Window::with_popups(appearance_with(""), menus(), width);

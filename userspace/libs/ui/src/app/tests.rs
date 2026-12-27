@@ -534,6 +534,48 @@ impl Window {
         self.ctx.memory(|memory| memory.focused())
     }
 
+    fn display_pixel(&self) -> f32 {
+        self.appearance.scale().points_per_pixel()
+    }
+
+    fn is_focus_ring(&self, shape: &RectShape) -> bool {
+        shape.stroke.color == self.color(Role::AccentBorder)
+            && shape.stroke.width == self.appearance.length(Length::LineFocus)
+    }
+
+    fn focus_ring_rect(&self) -> Option<Rect> {
+        self.shapes.iter().find_map(|shape| match &shape.shape {
+            Shape::Rect(rect) if self.is_focus_ring(rect) => Some(rect.rect),
+            _ => None,
+        })
+    }
+
+    fn is_full_focus_ring_visible_in(&self, area: Rect) -> bool {
+        let Some(control) = self.focused().and_then(|id| self.ctx.read_response(id)) else {
+            return false;
+        };
+        // The places have small rounding errors at some scales.
+        let contains = |outer: Rect, inner| outer.expand(0.01).contains_rect(inner);
+        let is_same = |a, b| contains(a, b) && contains(b, a);
+        contains(area, control.rect)
+            && self.shapes.iter().any(|shape| match &shape.shape {
+                Shape::Rect(ring) => {
+                    self.is_focus_ring(ring)
+                        && (is_around(control.rect, ring.rect) || is_around(outside, ring.rect))
+                        && contains(shape.clip_rect, ring.rect)
+                }
+                _ => false,
+            })
+    }
+
+    fn area_below_menu_row(&self) -> Rect {
+        self.output.as_ref().unwrap().area_below_menu_row
+    }
+
+    fn menu_row(&self) -> Rect {
+        Rect::from_min_max(Pos2::ZERO, self.area_below_menu_row().right_top())
+    }
+
     fn text_shapes(&self) -> impl Iterator<Item = &TextShape> {
         self.shapes.iter().filter_map(|shape| match &shape.shape {
             Shape::Text(text) if shape.clip_rect.intersects(text.visual_bounding_rect()) => {
@@ -1234,6 +1276,34 @@ fn given_open_menu_when_window_gets_narrow_then_visible_control_has_the_focus_af
     window.run_idle_frames();
     window.tap_keys("Esc");
     assert_eq!(window.focused(), Some(editor()));
+}
+
+#[test]
+fn given_title_with_the_focus_when_window_gets_narrow_then_menu_row_keeps_the_focus() {
+    for menu_row in [MenuRowMode::Always, MenuRowMode::AfterAlt] {
+        let appearance = appearance_with_menu_row(menu_row);
+        let mut window = Window::with_appearance(appearance, MEDIUM, Notes::default());
+        window.focus(editor());
+        window.tap_alt();
+        for _ in 0..4 {
+            window.tap_keys("Right");
+        }
+        assert!(window.text_rect("Window").is_some(), "{menu_row:?}");
+        assert!(
+            window.is_full_focus_ring_visible_in(window.menu_row()),
+            "{menu_row:?}"
+        );
+
+        window.size_pixels = vec2(240.0, 300.0);
+        window.run_until_frame_loop_waits();
+        assert_eq!(window.text_rect("Window"), None, "{menu_row:?}");
+        assert!(
+            window.is_full_focus_ring_visible_in(window.menu_row()),
+            "{menu_row:?}"
+        );
+        window.tap_keys("Esc");
+        assert_eq!(window.focused(), Some(editor()), "{menu_row:?}");
+    }
 }
 
 #[test]

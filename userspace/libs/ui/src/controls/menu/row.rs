@@ -121,19 +121,8 @@ impl<'a> MenuRow<'a> {
         let (_, rect) = ui.allocate_space(vec2(width, height));
         let row = Row::new(ctx, id, rect, self);
         row.paint_background(ui);
-        let controls: Vec<Interaction> = row
-            .elements
-            .iter()
-            .map(|element| {
-                Control::new(element.id, element.rect)
-                    // A disabled title is a member of the group, because the arrow
-                    // keys stop on it. `Tab` does not go to a row in which all titles
-                    // are disabled.
-                    .enabled(row.first_enabled.is_some())
-                    .in_group(id.with("titles"), Some(element.title) == row.first_enabled)
-                    .act_on_press(ui)
-            })
-            .collect();
+        row.move_focus_to_visible_element(ctx);
+        let controls = row.add_controls(ui);
 
         let arrow_press = row.arrow_press_on_title(ui).filter(|_| has_keyboard);
         if has_keyboard {
@@ -230,6 +219,12 @@ impl RowState {
 pub(super) enum Title {
     Menu(usize),
     More,
+}
+
+impl Title {
+    pub fn control_id(self, row: Id) -> Id {
+        row.with(self)
+    }
 }
 
 #[derive(Clone)]
@@ -363,16 +358,15 @@ impl<'a> Row<'a> {
             .enumerate()
             .map(|(menu_index, text)| ElementContent::Title { menu_index, text })
             .chain(more)
-            .map(|(title, width, text)| {
-                let place =
-                    Rect::from_min_size(pos2(titles_end, rect.top()), vec2(width, rect.height()));
-                titles_end = place.right();
-                TitleElement {
-                    title,
-                    id: id.with(match title {
-                        Title::Menu(index) => index,
-                        Title::More => usize::MAX,
-                    }),
+            .map(|content| {
+                let width = match &content {
+                    ElementContent::Title { text, .. } => title_width(text),
+                    ElementContent::MoreIcon => more_width,
+                };
+                let place = Rect::from_min_size(pos2(left, rect.top()), vec2(width, rect.height()));
+                left = place.right();
+                RowElement {
+                    id: content.title().control_id(id),
                     rect: place,
                     content,
                 }
@@ -473,6 +467,26 @@ impl<'a> Row<'a> {
             // The edge between two titles is a part of the right title only.
             // `Rect::contains` is true for the two titles.
             .rfind(|element| element.rect.contains(position))
+    }
+
+    // The row can get a new width while one of its elements has the focus. If that element is
+    // not visible with the new width, the last element gets the focus. This must occur before
+    // the row adds its controls, or a control outside the row gets the next key.
+    fn move_focus_to_visible_element(&self, ctx: &Context) {
+        let Some(focus) = ctx.memory(|memory| memory.focused()) else {
+            return;
+        };
+        let is_in_row = (0..self.menus.len())
+            .map(Title::Menu)
+            .chain([Title::More])
+            .any(|title| title.control_id(self.id) == focus);
+        let is_visible = self.elements.iter().any(|element| element.id == focus);
+        if is_in_row
+            && !is_visible
+            && let Some(last) = self.elements.last()
+        {
+            ctx.memory_mut(|memory| memory.request_focus(last.id));
+        }
     }
 
     fn focused_element(&self, ctx: &Context) -> Option<&RowElement> {
