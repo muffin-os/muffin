@@ -1,0 +1,19 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# This library has no code for the connection to the compositor, so it builds and
+# tests on the host.
+rust_library(
+    name = "core",
+    srcs = glob(["src/core/**/*.rs"]),
+    crate_name = "launcher_core",
+    crate_root = "src/core/lib.rs",
+    edition = "2024",
+)
+
+rust_test(
+    name = "core_test",
+    crate = ":core",
+    size = "small",
+)
