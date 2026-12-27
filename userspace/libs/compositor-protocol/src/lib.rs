@@ -13,6 +13,7 @@
 //! The positions and the sizes of surfaces are in pixels.
 
 pub mod layer;
+pub mod popup;
 pub mod seat;
 pub mod window;
 

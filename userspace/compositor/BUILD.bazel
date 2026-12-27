@@ -60,7 +60,6 @@ rust_test(
     size = "small",
 )
 
-# The rules for the popups have no device code, so they build and test on the host.
 rust_library(
     name = "popups",
     srcs = glob(["src/popups/*.rs"]),
