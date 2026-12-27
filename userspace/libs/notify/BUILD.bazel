@@ -1,0 +1,20 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "notify",
+    srcs = ["src/lib.rs"],
+    crate_name = "muffin_notify",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/compositor-protocol",
+        "@user_crates//serde",
+    ],
+)
+
+rust_test(
+    name = "test",
+    crate = ":notify",
+    size = "small",
+)
