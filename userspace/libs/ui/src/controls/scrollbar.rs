@@ -36,8 +36,14 @@ const MIN_THUMB_LENGTH: f32 = 32.0;
 
 const GAP_AROUND_THUMB: Length = Length::Space2;
 
-/// One step of the mouse wheel moves the contents by this number of rows.
-const ROWS_IN_WHEEL_STEP: f32 = 3.0;
+const ROWS_PER_WHEEL_STEP: f32 = 3.0;
+
+pub(super) fn set_wheel_step(ctx: &Context) {
+    let row_height = style::appearance(ctx).length(Length::SizeRow);
+    ctx.options_mut(|options| {
+        options.input_options.line_scroll_speed = ROWS_PER_WHEEL_STEP * row_height;
+    });
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
