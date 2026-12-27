@@ -7,7 +7,7 @@ use egui::{
     UiBuilder, Vec2, ViewportId, pos2, vec2,
 };
 use egui_muffin::PopupKind;
-use muffin_settings::MenuRowMode;
+use muffin_settings::{Choice, MenuRowMode, Scale};
 use muffin_theme::{Focus, Role, TextStyle};
 
 use super::list::{List, ListState, paint_surface};
@@ -1980,6 +1980,33 @@ fn given_hidden_menu_opened_with_keys_when_cursor_rests_on_more_then_no_tooltip(
 
         window.let_cursor_rest();
         assert!(window.has_text("Cut") && !window.has_text("More"));
+    }
+}
+
+#[test]
+fn given_row_as_wide_as_its_titles_when_drawn_then_no_title_is_hidden() {
+    let titles = ["Notes", "Edit", "Selection", "View", "Window"];
+    for &scale in Scale::ALL {
+        let mut appearance = appearance_with("");
+        appearance.settings.scale = scale;
+        let factor = appearance.scale().factor();
+        for start in 0..titles.len() {
+            for count in 2..=4 {
+                let titles = titles.iter().cycle().skip(start).take(count);
+                let menus: Vec<Menu> = titles
+                    .map(|title| Menu::new(*title, [Command::new("a", "Open").into()]))
+                    .collect();
+                let row = |width| Window::with(appearance.clone(), menus.clone(), width);
+                let pixels = (row(WINDOW.x).title(count - 1).right() * factor).round();
+                let case = format!("{count} titles in {pixels} px at {scale:?}");
+                let has_more = |pixels: f32| {
+                    let window = row(pixels / factor);
+                    window.ctx.read_response(window.more_id()).is_some()
+                };
+                assert!(!has_more(pixels), "{case}");
+                assert!(has_more(pixels - 1.0), "{case} without the last pixel");
+            }
+        }
     }
 }
 

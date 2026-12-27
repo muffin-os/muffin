@@ -329,9 +329,7 @@ impl<'a> Row<'a> {
                 text::cut_end(ctx, menu.title.as_str(), style, Role::Text, f32::INFINITY)
             })
             .collect();
-
-        let left = rect.left() + appearance.length(Length::Space4);
-        let available = rect.right() - left - end_width;
+        let title_width = |text: &Galley| scale.round_up(text.size().x) + padding;
         let more_width = appearance.length(Length::SizeIcon) + padding;
 
         let mut left = left_of_first_title(ctx, rect);
