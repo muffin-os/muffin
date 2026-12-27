@@ -27,16 +27,19 @@ rust_binary(
     ],
 )
 
-# The disk starts `notes` as a service, and `notes` starts `files` at a press of `F5`.
 ui_test(
     name = "menu_bar",
     contents = {
+        "etc/muffin/late-settings.yaml": "theme: light\n",
+        "etc/muffin/settings.yaml": "theme: dark\n",
+        "etc/services/compositor.yaml": "exec: /bin/late-compositor\n",
         "usr/share/applications/files.yaml": "name: Files\nexec: /bin/files\n",
         "usr/share/applications/notes.yaml": "name: Notes\nexec: /bin/notes\n",
     },
     files = {
         "bin/bar": "//userspace/system/bar",
         "bin/files": ":window",
+        "bin/late-compositor": "//tests/ui/notifications:late_compositor",
         "bin/notes": ":window",
         "bin/test-launcher": ":layer",
         "bin/test-notifications": ":layer",

@@ -1,10 +1,4 @@
-//! This program is the service `compositor` of the test in the dark theme. It stores new
-//! settings before it starts the compositor.
-//!
-//! The notifications client reads the settings at its start and then waits for the compositor.
-//! The settings change in this time, and no event tells the client about it.
-
-use std::process::{Command, exit};
+use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 use std::{fs, io};
@@ -12,9 +6,7 @@ use std::{fs, io};
 use muffin_settings::SETTINGS_PATH;
 use test_guest::exit_on_error;
 
-/// The client starts and reads the settings in this time. A client tries to connect to the
-/// compositor for about five seconds, so the time must be much shorter than that.
-const DELAY: Duration = Duration::from_secs(1);
+const LATE_SETTINGS_PATH: &str = "/etc/muffin/late-settings.yaml";
 
 fn run() -> io::Result<()> {
     // The system clients read the old settings in this time and then wait for the compositor. No

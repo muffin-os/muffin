@@ -30,8 +30,13 @@ rust_binary(
 
 ui_test(
     name = "shortcut_sheet",
-    contents = {"etc/muffin/settings.yaml": "theme: light\n"},
+    contents = {
+        "etc/muffin/late-settings.yaml": "theme: light\n",
+        "etc/muffin/settings.yaml": "theme: dark\n",
+        "etc/services/compositor.yaml": "exec: /bin/late-compositor\n",
+    },
     files = {
+        "bin/late-compositor": "//tests/ui/notifications:late_compositor",
         "bin/sheet-bar": ":bar",
         "bin/sheet-notes": ":notes",
         "bin/shortcut-sheet": "//userspace/system/shortcut-sheet",

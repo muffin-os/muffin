@@ -28,8 +28,7 @@ fn run() -> io::Result<()> {
     let mut app = LayerApp::open(WORK_AREA_OVERLAY)?;
     let shell = app.subscribe_to_shell()?;
     let ctx = app.context().clone();
-    install_expected_keyboard(&ctx);
-    style::apply(&ctx, appearance);
+    let mut sheet = Sheet::new(&ctx, source.load());
     runtime::prepare_input(&ctx);
     probe::install(&ctx, NAME);
     audit::install(&ctx);

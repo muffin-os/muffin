@@ -90,6 +90,7 @@ CONTENTS = {
     for name, contents in {
         "notifications": {},
         "notifications_dark": {
+            "etc/muffin/late-settings.yaml": "theme: dark\nnotification.time: 30\n",
             "etc/services/compositor.yaml": "exec: /bin/late-compositor\n",
             # The test checks the error for a source whose program is not on the disk, so the disk
             # has no `/bin/power`.

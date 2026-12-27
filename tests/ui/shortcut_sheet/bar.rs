@@ -59,28 +59,8 @@ impl Bar {
 }
 
 fn run() -> io::Result<()> {
-    let appearance = ThemeSource::system().load();
-    let height = u32::from(appearance.theme.length(Length::SizeRow));
-    let mut app = LayerApp::open(LayerOptions {
-        role: LayerRole::Bar,
-        layer: Layer::Bar,
-        placement: Placement {
-            bounds: Bounds::Screen {
-                exclusive_zone: Some(ExclusiveZone {
-                    edge: Edge::Top,
-                    depth: height,
-                }),
-            },
-            horizontal: Anchor::Fill,
-            vertical: Anchor::Start {
-                margin: 0,
-                length: height,
-            },
-        },
-        keyboard_mode: KeyboardMode::OnActivation,
-        fade_time: Duration::ZERO,
-    })?;
-    style::apply(app.context(), appearance);
+    let mut app = LayerApp::open(top_bar(light_length(Length::SizeRow)))?;
+    style::apply(app.context(), ThemeSource::system().load());
     probe::install(app.context(), NAME);
     app.show();
     let mut bar = Bar::default();

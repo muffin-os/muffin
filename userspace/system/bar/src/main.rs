@@ -73,15 +73,16 @@ fn do_request(app: &mut LayerApp, request: Request) -> io::Result<()> {
 
 fn run() -> io::Result<()> {
     let source = ThemeSource::system();
-    let appearance = source.load();
     let mut app = LayerApp::open(LayerOptions {
         role: LayerRole::Bar,
         layer: Layer::Bar,
-        placement: placement(&appearance),
+        placement: placement(&source.load()),
         keyboard_mode: KeyboardMode::OnActivation,
         fade_time: Duration::ZERO,
     })?;
-    style::apply(app.context(), appearance);
+    // The settings can have changed since `placement` used them. The first frame then corrects
+    // the placement.
+    style::apply(app.context(), source.load());
     runtime::prepare_input(app.context());
     probe::install(app.context(), NAME);
     audit::install(app.context());
