@@ -3,7 +3,8 @@
 # Color palette
 
 The palette is the full set of colors that the design can use.
-It has 12 neutral colors with a cool blue tint and 6 pastel hues with 7 steps each.
+It has 12 neutral colors and 6 pastel hues with 7 steps each.
+Eleven neutral colors have a cool blue tint, and one color is pure white (`white`).
 
 Components do not use these names directly. Components use [color roles](theme/roles.md).
 A theme gives one palette color to each role.
@@ -59,7 +60,7 @@ Some colors have a lower chroma, because the display cannot show the full value.
 | 600 | 0.56 | 0.12 | This step is for lines in the light theme. |
 | 700 | 0.45 | 0.105 | This step is for text in the light theme. It is also for selected text in the dark theme. |
 
-The neutral colors use hue 250 in OKLCH. Their chroma is from 0.004 to 0.024.
+Eleven neutral colors use hue 250 in OKLCH. Their chroma is from 0.004 to 0.024. The color `white` has no chroma.
 
 ## Related pages
 
