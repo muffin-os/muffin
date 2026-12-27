@@ -8,21 +8,6 @@ use test_support::screen::Rect;
 use test_support::ui::{MouseButton, UiRun, UiSession};
 use test_support::{check_eq, host_env};
 
-/// The edge of a letter can cover only a part of a pixel, so its color is
-/// between two colors.
-const SOFT_EDGE_TOLERANCE: u8 = 24;
-
-/// The pointer covers no part of the demo here.
-const PARKED_POINTER: (i32, i32) = (
-    DEFAULT_SCREEN_SIZE.0 as i32 - 1,
-    DEFAULT_SCREEN_SIZE.1 as i32 - 1,
-);
-
-/// The pointer is in a box with this side. The active point is the top left
-/// corner of the box.
-const POINTER_SIDE: i32 = 20;
-
-/// The width of the column `Size` in the demo.
 const SIZE_COLUMN_WIDTH: u32 = 80;
 const NAME_TITLE_SEARCH_WIDTH: u32 = 60;
 const FILE_NAME_SEARCH_WIDTH: u32 = 200;
@@ -386,15 +371,11 @@ fn scroll_to_last_file_and_open_it(ui: &mut UiSession, look: &Look) -> Result<()
     ui.wait_for("list: opened file 0")
 }
 
-/// The strip is a new program, so its window takes the focus. After the shot, it
-/// closes and the demo gets the focus again.
-fn check_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
-    ui.key("f6")?;
-    ui.wait_for("list: window focus=false")?;
-    ui.wait_for("list-strip: ready")?;
-    check_lists(ui, name, &Look::new(base, Focus::Unfocused))?;
-    ui.key("esc")?;
-    ui.wait_for("list: window focus=true")
+fn check_lists_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
+    let look = Look::built_in(base).with_focus(Focus::Unfocused);
+    ui.without_focus("list", |ui| {
+        check_lists_with_projects_selected(ui, name, &look)
+    })
 }
 
 #[test]

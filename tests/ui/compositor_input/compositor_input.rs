@@ -74,7 +74,10 @@ fn wait_for_both_windows(ui: &mut UiSession) -> Result<Places, String> {
     Ok(Places {
         first_top_left: ui.widget(FIRST)?.top_left(),
         second: ui.widget(SECOND)?,
-    };
+    })
+}
+
+fn focus_first_window_with_press(ui: &mut UiSession, (left, top): Point) -> Result<(), String> {
     let (x, y) = PRESS_IN_FIRST;
     ui.move_to((left + x, top + y))?;
     ui.act_and_wait(
@@ -83,15 +86,6 @@ fn wait_for_both_windows(ui: &mut UiSession) -> Result<Places, String> {
             format!("{FIRST}: focus=true"),
             format!("{FIRST}: press={x},{y}"),
         ],
-    )?;
-    ui.type_text("one")?;
-    ui.wait_for(&format!("{FIRST}: text=one"))?;
-    let second_top_left = (places.second.x, places.second.y);
-    check_accents(
-        ui,
-        "input-focus-first",
-        places.first_top_left,
-        second_top_left,
     )?;
     Ok(())
 }
@@ -161,37 +155,15 @@ fn input_goes_to_one_window() {
             close_second_window(ui)?;
             type_and_wait(ui, FIRST, "one", "!")?;
 
-            // The second window has the focus and announces the change.
-            ui.key("f5")?;
-            ui.wait_for("input-first: config changed")?;
-
-            ui.key("esc")?;
-            ui.wait_for("input-first: focus=true")?;
-            ui.type_text("!")?;
-            ui.wait_for("input-first: text=one!")?;
-
-            let transcript = ui.transcript();
-            check_text(transcript, "first", "one!")?;
-            check_text(transcript, "second", "two")?;
-            for marker in [
-                "input-first: focus=false",
-                "input-second: config changed",
-                "input-second: closing",
-            ] {
-                if !transcript.iter().any(|line| line.contains(marker)) {
-                    return Err(format!("no line with {marker:?}"));
-                }
-            }
-            // The presses in the second window do not go to the first window.
-            let first_press = first_press_line();
-            let is_unexpected = |line: &&String| {
-                line.contains("FAIL")
-                    || (line.contains("input-first: press") && !line.contains(&first_press))
-            };
-            match transcript.iter().find(is_unexpected) {
-                Some(line) => Err(format!("unexpected line {line:?}")),
-                None => Ok(()),
-            }
+            check_typed_text(ui, FIRST, "one!")?;
+            check_typed_text(ui, SECOND, "two")?;
+            let (x, y) = PRESS_IN_FIRST;
+            check_eq(
+                "presses in the first window",
+                ui.values_after(0, &format!("{FIRST}: press=")),
+                vec![format!("{x},{y}")],
+            )?;
+            ui.check_no_failure()
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }

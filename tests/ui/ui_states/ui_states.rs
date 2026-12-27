@@ -23,34 +23,9 @@ const FREE_WIDTH_BEFORE_LABEL: u32 = 8;
 // egui does not take a press that is longer than 800 ms as a click.
 const LONG_PRESS: Duration = Duration::from_millis(1000);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Shape {
-    Row,
-    Button,
-}
-
-/// The rows of pictures in the demo.
-const PICTURES: [(&str, Element, Shape); 4] = [
-    ("row", Element::NoFill, Shape::Row),
-    ("button", Element::Fill, Shape::Button),
-    ("primary", Element::Accent, Shape::Button),
-    ("selected", Element::Accent, Shape::Row),
-];
-
-/// The columns of pictures in the demo.
-const COLUMNS: [(&str, State); 5] = [
-    ("default", State::Default),
-    ("hover", State::Hover),
-    ("pressed", State::Pressed),
-    ("focus", State::Default),
-    ("disabled", State::Disabled),
-];
-
-/// The role of each fill in `docs/design/behaviors/states.md`. An element
-/// without a fill shows the surface.
-const fn fill_role(element: Element, state: State) -> Role {
-    // We copy the roles from the design. A call of `Element::fill_role` gives
-    // each wrong role of the toolkit also to the test, and the test then passes.
+// We copy the roles from `docs/design/behaviors/states.md`. If we took them from the toolkit, a
+// wrong role there would also be in the test, and the test would pass.
+const fn role_behind_label(element: Element, state: State) -> Role {
     match (element, state) {
         (_, State::Disabled) | (Element::NoFill, State::Default) => Role::Surface,
         (Element::NoFill, State::Hover) | (Element::Fill, State::Default) => Role::Fill,
@@ -345,16 +320,9 @@ fn check_press_keeps_focus(ui: &mut UiSession, look: &Look) -> Result<(), String
     )
 }
 
-/// The strip is a new program, so its window takes the focus. After the shot, it closes
-/// and the demo gets the focus again.
-fn check_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
-    ui.key("f6")?;
-    ui.wait_for("ui-states: window focus=false")?;
-    ui.wait_for("ui-states-strip: ready")?;
-    let look = Look::new(base, Focus::Unfocused);
-    check_all_states(ui, name, &look)?;
-    ui.key("esc")?;
-    ui.wait_for("ui-states: window focus=true")
+fn check_pictures_without_focus(ui: &mut UiSession, name: &str, base: Base) -> Result<(), String> {
+    let look = Look::built_in(base).with_focus(Focus::Unfocused);
+    ui.without_focus("ui-states", |ui| check_pictures_and_parts(ui, name, &look))
 }
 
 #[test]
