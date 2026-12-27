@@ -1,7 +1,3 @@
-//! This client asks for a window that is larger than the screen. It fills the
-//! window with one color. After a key press it gets a second buffer and fills it
-//! with a different color. After the next key press it shows the second buffer.
-
 use std::io;
 
 use muffin_theme::Role;

@@ -276,8 +276,5 @@ fn main() {
         window: WindowReport::new(NAME),
         record_log: RecordLog::Off,
     };
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }

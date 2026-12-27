@@ -1,12 +1,10 @@
 use egui::{Key, Ui, Vec2, vec2};
 use muffin_theme::{Role, TextStyle};
-use muffin_ui::controls::checkbox::Look;
 use muffin_ui::controls::tabs::{Tab, TabStrip};
 use muffin_ui::{probe, runtime, text};
 use test_guest::{PictureGrid, WindowReport, exit_on_error, handle_test_keys, show_at};
 
 const NAME: &str = "tabs-demo";
-const WINDOW: Vec2 = vec2(640.0, 480.0);
 
 const WIDTH_WITH_HIDDEN_TABS: f32 = 280.0;
 
@@ -99,8 +97,5 @@ fn main() {
         selected: "recent",
         is_narrow: false,
     };
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }

@@ -9,9 +9,6 @@ use ui_style_parts::{EQUAL_WIDTH_NUMBERS, SPACES, SURFACES};
 
 const NAME: &str = "ui-style";
 
-/// The size of the window in pixels of the design. The window fits on a screen
-/// of 1280 x 800 pixels at a scale of 200 %.
-const WINDOW: Vec2 = vec2(640.0, 400.0);
 const TEXT_COLUMN_WIDTH: f32 = 288.0;
 const SWATCH_COLUMN_WIDTH: f32 = 96.0;
 const SWATCHES_PER_ROW: usize = 3;
@@ -145,18 +142,6 @@ fn show_cut_texts(ui: &mut Ui) {
 fn label(ui: &mut Ui, text: &str, style: TextStyle, role: Role) -> Response {
     let job = text::job(ui.ctx(), text, style, role);
     ui.label(job)
-}
-
-fn run() -> io::Result<()> {
-    let appearance = ThemeSource::system().load();
-    let window = WINDOW * appearance.scale().factor();
-    let mut app = App::open(window.x as u32, window.y as u32)?;
-    style::apply(app.context(), appearance);
-    probe::install(app.context(), NAME);
-    loop {
-        app.next_frame(show)?;
-        probe::frame_shown(app.context(), app.window_rect());
-    }
 }
 
 fn main() {

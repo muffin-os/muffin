@@ -64,15 +64,17 @@ impl InputWindow {
     }
 }
 
-/// `run` opens the window `name` and handles its events until the user presses
-/// Esc. `size` gets the screen width and height and returns the window width and
-/// height. `on_first_focus` runs one time, after a frame with the focus is on the
-/// screen.
-pub fn run(
+/// Shows the window until the user presses `Esc`. Starts `program_at_first_focus` one time, after
+/// a frame with the focus is on the screen.
+pub fn run(name: &'static str, program_at_first_focus: Option<&'static str>) {
+    exit_on_error(name, show_window(name, program_at_first_focus));
+}
+
+fn show_window(
     name: &'static str,
     mut program_at_first_focus: Option<&'static str>,
 ) -> io::Result<()> {
-    let mut app = App::open_for_screen(size)?;
+    let mut app = App::open()?;
     let mut window = InputWindow {
         name,
         focus_report: FocusReport::new(name),

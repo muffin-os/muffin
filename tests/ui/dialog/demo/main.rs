@@ -14,7 +14,6 @@ use test_guest::{
 };
 
 const NAME: &str = "dialog";
-const WINDOW: Vec2 = vec2(640.0, 480.0);
 
 // This width is less than `Length::SizeDialogWidth`, so a dialog must fill the content
 // area.
@@ -320,9 +319,11 @@ fn report_places<const N: usize>(ui: &Ui, places: [(&str, Option<Rect>); N]) {
 }
 
 fn main() {
-    let mut demo = Demo::default();
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    let mut demo = Demo {
+        dialog: None,
+        window: WindowReport::new(NAME),
+        is_narrow: false,
+        last_printed_focus: None,
+    };
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }

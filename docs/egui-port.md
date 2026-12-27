@@ -38,7 +38,7 @@ flowchart LR
 
 The frame flow is as follows:
 
-1. `Window::open` sends `OpenWindow` with the title, the application id, the icon name, and the preferred size (`userspace/libs/egui_muffin/src/window.rs`). `LayerSurface::open` sends `OpenLayerSurface` (`layer.rs`). The compositor decides the size and the position and sends them with `Configure`.
+1. `Window::open` sends `OpenWindow` with the title, the application id, the icon name, and the cause (`userspace/libs/egui_muffin/src/window.rs`). `LayerSurface::open` sends `OpenLayerSurface` (`layer.rs`). The compositor decides the size and the position and sends them with `Configure`.
 2. The surface sends `NewBuffer`, receives the fd of a texture of that size, and imports the fd on its own `/dev/render0` device with `import_texture_fd`.
 3. The painter draws the egui meshes into the texture through virgl (`userspace/libs/egui_muffin/src/painter.rs`).
 4. `Surface::present` sends `Damage` and `Finish{fence}`. The compositor draws the changed part of the screen again from its visible surfaces. For a window or a visible layer surface, it responds after the frame is on the screen. The frame of a hidden layer surface appears only after `Show`.
@@ -64,7 +64,7 @@ The frame flow is as follows:
 | `//tests/ui/compositor_scene:composition` | QEMU | It draws a scene with layers and an opacity on `/dev/render0` and checks pixels of the picture. |
 | `//tests/ui/compositor_input:compositor_input` | QEMU | It has two egui windows side by side. It checks that text goes only to the focused window, that a press moves the focus, and that pointer positions are relative to the window. It also checks `Super`, a drag out of the window, `ConfigChanged`, and the focus after a window closes. |
 | `//tests/ui/compositor_input:unread_events` | QEMU | A client that does not read its events does not stop the other clients. The compositor ends its connection. |
-| `//tests/ui/window_events:configure` | QEMU | A client that asks for a window larger than the screen gets the size of the screen without the gaps. A second buffer is visible only after its `Finish`. |
+| `//tests/ui/window_events:configure` | QEMU | The only window gets the size of the screen without the gaps. A second buffer is visible only after its `Finish`. |
 | `//tests/ui/window_events:resize` | QEMU | A probe takes the place of the compositor. It sends new sizes and positions to an egui window and reads each frame back. |
 | `//tests/ui/window_events:paste` | QEMU | A text that one window copies is in a second window after a paste. The compositor gets the title and the commands of the window. |
 | `//tests/ui/window_events:no_answer` | QEMU | The compositor finds a client that does not answer, and it sees that the client continues. |
@@ -200,7 +200,7 @@ A second `release` of the same resource returns `Err(Device(EINVAL))`. A `transf
 
 #### API
 
-The API is `App::open_with(options)`, `App::open(w, h)`, `App::open_for_screen(size)` and `App::next_frame(ui)`. `WindowOptions` has the title, the application id, the icon name, and the preferred size. The compositor does not use the preferred size, because the windows fill the workspace. `App::open` and `App::open_for_screen` use the name of the program as the title and the id. `App::window_rect()` gives the size and the position that the compositor decided, and `App::screen_origin()` gives only the position. The compositor can change them before each frame. Thus an app that needs the current values reads them again after the frame.
+The API is `App::open()`, `App::open_with(options)` and `App::next_frame(ui)`. `WindowOptions` has the title, the application id, and the icon name. It has no size, because the windows fill the workspace. `App::open` uses the name of the program as the title and the id. `App::window_rect()` gives the size and the position that the compositor decided. The compositor can change them before each frame. Thus an app that needs the current values reads them again after the frame.
 
 `App::open_for_input(options, serial)` opens a window as the answer to an input of the user, and `App::input_serial()` of the window that got the input gives the serial. Section 4.3 tells the difference from `App::open_with`.
 
@@ -250,11 +250,11 @@ After the start animations, the app waits without a limit. Continuous frames com
 
 ### 3.4 The shell
 
-`userspace/shell` uses `egui_muffin`. The window prefers 60% of the screen size, but the compositor selects its size. A bottom panel holds the prompt and a single-line `TextEdit` that always has the focus in the window. The shell gets keys only while its window has the focus. A scroll area above it shows the output, with a maximum of 1000 lines. The host-testable core is in `userspace/shell/src/core`.
+`userspace/shell` uses `egui_muffin`. A bottom panel holds the prompt and a single-line `TextEdit` that always has the focus in the window. The shell gets keys only while its window has the focus. A scroll area above it shows the output, with a maximum of 1000 lines. The host-testable core is in `userspace/shell/src/core`.
 
 ### 3.5 `egui-demo`
 
-`userspace/egui-demo` prefers a window of 640x480 pixels, but the compositor selects its size. The window has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change (with the window focus) and the frame times. `//muffinos:disk` contains `bin/egui-demo`, but no service starts it.
+`userspace/egui-demo` opens a window that has a heading, a label, a button, a checkbox, a slider, a text field and a scroll area with 200 rows. It prints `ready`, the screen rectangle of each widget, each state change (with the window focus) and the frame times. `//muffinos:disk` contains `bin/egui-demo`, but no service starts it.
 
 ### 3.6 VNC screenshot helper
 

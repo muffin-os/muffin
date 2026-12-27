@@ -3,7 +3,7 @@
 //! [`runtime`] runs an application. A program with its own frame loop does this:
 //!
 //! ```ignore
-//! let mut app = egui_muffin::App::open(640, 480)?;
+//! let mut app = egui_muffin::App::open()?;
 //! style::apply(app.context(), ThemeSource::system().load());
 //! runtime::prepare_input(app.context());
 //! probe::install(app.context(), "hello");

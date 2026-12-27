@@ -75,8 +75,6 @@ impl Window {
             title,
             app_id,
             icon,
-            preferred_width: _,
-            preferred_height: _,
             cause: _,
         } = request;
         println!("compositor: new window {}x{}", rect.width, rect.height);

@@ -4,10 +4,9 @@ use std::rc::Rc;
 
 use compositor_protocol::seat::{KeyChange, KeyEvent, SeatEvent};
 use compositor_protocol::window::{
-    ConfigureEvent, DamageRequest, DamageResponse, DestroyRequest, DestroyResponse,
-    DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest,
-    NewBufferResponse, OpenWindowRequest, OpenWindowResponse, WindowCause, WindowRequest,
-    WindowResponse,
+    DamageRequest, DamageResponse, DestroyRequest, DestroyResponse, FinishRequest, FinishResponse,
+    NewBufferRequest, NewBufferResponse, OpenWindowRequest, OpenWindowResponse, PingEvent,
+    PongRequest, PongResponse, ScreenRect, WindowCause, WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, Event, Request};
 use egui_muffin::WindowRect;
@@ -63,30 +62,19 @@ pub struct PaintedBuffer {
     fence: u64,
 }
 
-impl ColorWindow {
-    /// Shows a window that has the color `color` in each pixel. `size` gets the
-    /// width and the height of the screen and returns the size that the window
-    /// prefers. The function prints the rectangle of the window as the widget
-    /// `name`.
-    pub fn show(
-        name: &str,
-        color: Rgb,
-        size: impl FnOnce(u32, u32) -> (u32, u32),
-    ) -> io::Result<Self> {
+impl PaintedBuffer {
+    fn size(&self) -> (u32, u32) {
+        (self.texture.width(), self.texture.height())
+    }
+}
+
+impl RawWindow {
+    pub fn open(name: &'static str) -> io::Result<Self> {
         let mut connection = Connection::open()?;
-        let request = WindowRequest::DisplayInfo(DisplayInfoRequest {});
-        let (preferred_width, preferred_height) = match call(&mut connection, request)? {
-            WindowResponse::DisplayInfo(DisplayInfoResponse { width, height }) => {
-                size(width, height)
-            }
-            other => return Err(unexpected(other)),
-        };
         let request = WindowRequest::OpenWindow(OpenWindowRequest {
             title: name.to_owned(),
             app_id: name.to_owned(),
             icon: "window".to_owned(),
-            preferred_width,
-            preferred_height,
             cause: WindowCause::ProgramStart,
         });
         match connection.call(&Request::Window(request))?.try_into()? {

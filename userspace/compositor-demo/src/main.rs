@@ -24,8 +24,6 @@ use gfx::backend::virtio::{
 use gfx::error::GfxError;
 use kernel_abi::gfx::BufferDesc;
 
-const PREFERRED_WIDTH: u32 = 256;
-const PREFERRED_HEIGHT: u32 = 128;
 const PIXEL: u32 = 0xFF20_60C0;
 
 const TURN: Duration = Duration::from_secs(8);
@@ -223,8 +221,6 @@ fn open_window(connection: &mut Connection) -> io::Result<()> {
         title: "Compositor demo".to_owned(),
         app_id: "compositor-demo".to_owned(),
         icon: "window".to_owned(),
-        preferred_width: PREFERRED_WIDTH,
-        preferred_height: PREFERRED_HEIGHT,
         cause: WindowCause::ProgramStart,
     });
     match call(connection, request)? {

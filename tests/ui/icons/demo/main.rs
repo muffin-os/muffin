@@ -57,17 +57,7 @@ fn show_icon(ui: &Ui, cell_corner: Pos2, icon: Icon) {
     let label_rect =
         Align2::CENTER_CENTER.anchor_size(cell_corner + LABEL_CENTER_IN_CELL, label.size());
     ui.painter()
-        .galley(place.min, label, style::color(ctx, Role::TextMuted));
-}
-
-fn run() -> io::Result<()> {
-    let mut app = App::open(WINDOW.x as u32, WINDOW.y as u32)?;
-    style::apply(app.context(), ThemeSource::system().load());
-    probe::install(app.context(), NAME);
-    loop {
-        app.next_frame(show)?;
-        probe::frame_shown(app.context(), app.window_rect());
-    }
+        .galley(label_rect.min, label, style::color(ctx, Role::TextMuted));
 }
 
 fn main() {

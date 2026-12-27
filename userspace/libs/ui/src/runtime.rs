@@ -17,7 +17,7 @@ pub fn prepare_input(ctx: &Context) {
 mod frame_loop {
     use std::io;
 
-    use egui::{Ui, Vec2};
+    use egui::Ui;
     use egui_muffin::App;
 
     use crate::theme_source::ThemeSource;
@@ -25,25 +25,17 @@ mod frame_loop {
 
     /// Opens the window of an application and shows its frames until the user
     /// closes the window. `name` is at the start of each probe line.
-    /// `preferred_size_points` is the size that the window prefers. The
-    /// compositor decides the real size and can change it before each frame.
-    /// `show` draws one frame.
+    /// The compositor decides the size of the window and can change it before
+    /// each frame. `show` draws one frame.
     ///
     /// The window has the settings and the theme of the user. When they change,
     /// the window draws one more frame with the old values, and the frame after
-    /// it has the new values. A new scale does not change the size of the window.
-    pub fn run(
-        name: &'static str,
-        preferred_size_points: Vec2,
-        mut show: impl FnMut(&mut Ui),
-    ) -> io::Result<()> {
+    /// it has the new values. A new scale also changes the gaps between the windows, so the
+    /// window can get a new size.
+    pub fn run(name: &'static str, mut show: impl FnMut(&mut Ui)) -> io::Result<()> {
         let source = ThemeSource::system();
         let appearance = source.load();
-        let preferred_pixels = preferred_size_points * appearance.scale().factor();
-        let mut app = App::open(
-            preferred_pixels.x.round() as u32,
-            preferred_pixels.y.round() as u32,
-        )?;
+        let mut app = App::open()?;
         style::apply(app.context(), appearance);
         super::prepare_input(app.context());
         probe::install(app.context(), probe_name);

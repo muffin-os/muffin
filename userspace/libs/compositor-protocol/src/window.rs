@@ -52,10 +52,6 @@ pub struct OpenWindowRequest {
     pub app_id: String,
     /// The name of the icon of the application, for example `terminal`.
     pub icon: String,
-    /// The compositor does not use the preferred size, because the windows fill the
-    /// workspace. The two sides are in pixels.
-    pub preferred_width: u32,
-    pub preferred_height: u32,
     pub cause: WindowCause,
 }
 

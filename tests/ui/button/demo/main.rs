@@ -1,18 +1,5 @@
-//! This program shows a button of each kind, a button of each other size, and a
-//! disabled button of a form.
-//!
-//! The program prints the position of each button and a line for each command.
-//! F5 selects the dark theme in the settings file. F6 starts `button-strip`,
-//! which takes the focus from this window. F7 prints the audit records of the
-//! buttons. F8 disables the buttons of the first row, or enables them again.
-
-use std::process::{Command, exit};
-use std::{fs, io};
-
-use egui::{Align, Key, LayerId, Layout, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
-use muffin_settings::SETTINGS_PATH;
-use muffin_theme::{Base, Length, Role, TextStyle};
-use muffin_ui::audit::{self, Record};
+use egui::{Align, Key, Layout, Rect, Ui, UiBuilder, pos2};
+use muffin_theme::{Length, Role, TextStyle};
 use muffin_ui::controls::button::{Button, DisabledReason};
 use muffin_ui::icons::Icon;
 use muffin_ui::{probe, runtime, style, text};
@@ -107,8 +94,5 @@ fn main() {
         report: WindowReport::new(NAME),
         are_kinds_disabled: false,
     };
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }

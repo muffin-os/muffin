@@ -12,7 +12,6 @@ use compositor_protocol::{Connection, connect};
 
 use crate::surface::{Surface, call, unexpected};
 
-/// An app of [`WindowOptions::new`] has this icon.
 const DEFAULT_ICON: &str = "window";
 
 static HAS_OPENED_WINDOW: AtomicBool = AtomicBool::new(false);
@@ -25,10 +24,6 @@ pub struct WindowOptions {
     pub app_id: String,
     /// This is the name of an icon, for example `terminal`.
     pub icon: String,
-    /// The compositor decides the real size and does not use these two values, because the
-    /// windows fill the workspace. The two sides are in display pixels.
-    pub preferred_width: u32,
-    pub preferred_height: u32,
 }
 
 impl Default for WindowOptions {
@@ -44,8 +39,6 @@ impl Default for WindowOptions {
             title: program.clone(),
             app_id: program,
             icon: DEFAULT_ICON.to_owned(),
-            preferred_width,
-            preferred_height,
         }
     }
 }
@@ -84,16 +77,12 @@ impl Window {
             title,
             app_id,
             icon,
-            preferred_width,
-            preferred_height,
         } = options;
         let mut connection = Connection::open()?;
         let request = WindowRequest::OpenWindow(OpenWindowRequest {
             title: title.clone(),
             app_id,
             icon,
-            preferred_width,
-            preferred_height,
             cause,
         });
         match call(&mut connection, request)? {

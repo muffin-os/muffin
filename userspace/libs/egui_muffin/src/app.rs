@@ -10,7 +10,7 @@ use compositor_protocol::window::{
 use egui::{Context, Ui};
 
 use crate::frame_loop::FrameLoop;
-use crate::{FrameTimes, Window, WindowOptions, WindowRect, screen_size};
+use crate::{FrameTimes, Window, WindowOptions, WindowRect};
 
 /// `App` runs an egui context in one compositor window. The cursor above the window follows the
 /// cursor icon of egui. The UI code shows a menu or a tooltip with [`Popup`](crate::Popup).
@@ -20,19 +20,9 @@ pub struct App {
 }
 
 impl App {
-    /// `App::open` opens a window that prefers a size of `width` by `height`
-    /// pixels. The first frame does not wait.
-    pub fn open(width: u32, height: u32) -> io::Result<Self> {
-        Self::open_with(WindowOptions::new(width, height))
-    }
-
-    /// `App::open_for_screen` opens the window as [`App::open`] does. `size`
-    /// gets the screen width and height and returns the width and the height
-    /// that the window prefers.
-    pub fn open_for_screen(size: impl FnOnce(u32, u32) -> (u32, u32)) -> io::Result<Self> {
-        let (screen_width, screen_height) = screen_size()?;
-        let (width, height) = size(screen_width, screen_height);
-        Self::open(width, height)
+    /// Opens a window with [`WindowOptions::default`].
+    pub fn open() -> io::Result<Self> {
+        Self::open_with(WindowOptions::default())
     }
 
     /// The first window of the program gets the focus. A later window does not take the focus

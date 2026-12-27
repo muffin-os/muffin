@@ -7,7 +7,7 @@ use test_guest::exit_on_error;
 
 fn run() -> io::Result<()> {
     let mut panel = Panel::new("window", Role::Accent, None);
-    let mut app = App::open_for_screen(|width, height| (width, height))?;
+    let mut app = App::open()?;
     loop {
         app.next_frame(|ui| panel.ui(ui))?;
         panel.print_place_if_new(app.window_rect());

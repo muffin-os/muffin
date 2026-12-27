@@ -5,9 +5,8 @@ use raw_client::RawWindow;
 use test_guest::exit_on_error;
 
 fn run() -> io::Result<()> {
-    let mut window = ColorWindow::show("lower", scene_colors::lower(), |width, height| {
-        (width / 2, height / 2)
-    })?;
+    let mut window = RawWindow::open("scene-lower")?;
+    window.show_color(scene_colors::lower())?;
     let mut upper = Command::new("/bin/scene-upper").spawn()?;
     // The window keeps its first buffer, which also has pixels at the place of the upper
     // window. The compositor must not show these pixels.

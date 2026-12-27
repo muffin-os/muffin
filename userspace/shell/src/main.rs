@@ -14,7 +14,7 @@ use std::process::exit;
 use std::{env, fs, io, mem};
 
 use egui::{CentralPanel, Key, Label, Panel, RichText, ScrollArea, TextEdit, TextStyle, Ui};
-use egui_muffin::{App, WindowOptions, screen_size};
+use egui_muffin::{App, WindowOptions};
 use shell_core::command::Command;
 use shell_core::path::resolve;
 use shell_core::tree::{Entry, tree};
@@ -22,10 +22,6 @@ use shell_core::tree::{Entry, tree};
 /// The output area keeps at most this number of lines. A new line beyond
 /// it removes the oldest line.
 const MAX_OUTPUT_LINES: usize = 1000;
-/// The shell prefers a window of `WINDOW_SHARE_NUMERATOR /
-/// WINDOW_SHARE_DENOMINATOR` of the screen size, in each direction.
-const WINDOW_SHARE_NUMERATOR: u32 = 3;
-const WINDOW_SHARE_DENOMINATOR: u32 = 5;
 
 struct Shell {
     /// `chdir` is a stub, so the shell keeps the current directory itself.
@@ -171,13 +167,10 @@ fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
 }
 
 fn run() -> io::Result<()> {
-    let (screen_width, screen_height) = screen_size()?;
     let mut app = App::open_with(WindowOptions {
         title: "Shell".to_owned(),
         app_id: "shell".to_owned(),
         icon: "terminal".to_owned(),
-        preferred_width: screen_width * WINDOW_SHARE_NUMERATOR / WINDOW_SHARE_DENOMINATOR,
-        preferred_height: screen_height * WINDOW_SHARE_NUMERATOR / WINDOW_SHARE_DENOMINATOR,
     })?;
     let window = app.window_rect();
     println!("shell: window {window}");

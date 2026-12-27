@@ -18,7 +18,6 @@ use muffin_ui::states::{Control, Element};
 use muffin_ui::{focus_ring, probe, runtime, style, text};
 
 const NAME: &str = "text-input";
-const WINDOW: Vec2 = vec2(640.0, 360.0);
 const COLUMN: Vec2 = vec2(240.0, 320.0);
 const FOLDERS: [&str; 3] = ["Documents", "Music", "Pictures"];
 
@@ -256,7 +255,7 @@ fn main() {
         server: "muffin.local".to_owned(),
         ..Demo::default()
     };
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
+    if let Err(error) = runtime::run(NAME, |ui| demo.show(ui)) {
         println!("{NAME}: FAIL {error}");
         exit(1);
     }

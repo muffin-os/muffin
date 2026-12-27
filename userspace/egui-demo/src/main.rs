@@ -13,8 +13,6 @@ use std::process::exit;
 use egui::{CentralPanel, Rect, ScrollArea, Slider, Ui};
 use egui_muffin::{App, WindowOptions, WindowRect};
 
-const WIDTH: u32 = 640;
-const HEIGHT: u32 = 480;
 const SCROLL_ROWS: usize = 200;
 /// The demo prints the times of the first frames and then of every
 /// `FRAME_REPORT_PERIOD`th frame.
@@ -156,8 +154,6 @@ fn run() -> io::Result<()> {
         title: "egui demo".to_owned(),
         app_id: "egui-demo".to_owned(),
         icon: "window".to_owned(),
-        preferred_width: WIDTH,
-        preferred_height: HEIGHT,
     })?;
     let mut window = app.window_rect();
     println!("egui-demo: window {window}");

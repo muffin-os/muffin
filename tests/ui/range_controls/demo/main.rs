@@ -12,7 +12,6 @@ use test_guest::{
 };
 
 const NAME: &str = "range-controls";
-const WINDOW: Vec2 = vec2(760.0, 240.0);
 
 const VOLUME: Rect = Rect::from_min_max(pos2(16.0, 40.0), pos2(276.0, 68.0));
 const BALANCE: Rect = Rect::from_min_max(pos2(16.0, 96.0), pos2(276.0, 124.0));
@@ -211,8 +210,5 @@ fn main() {
         reported_list_offset: 0.0,
         timed_work: None,
     };
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }

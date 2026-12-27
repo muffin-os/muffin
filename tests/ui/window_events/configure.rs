@@ -1,6 +1,6 @@
-//! This test has a client that asks for a window that is larger than the screen.
-//! `Configure` must give the size of the screen without the gaps at its edges. Then the
-//! client gets a second buffer, which must not be visible before the client finishes it.
+//! This test has a client with the only window. `Configure` must give the size of the
+//! screen without the gaps at its edges. Then the client gets a second buffer, which must
+//! not be visible before the client finishes it.
 
 use muffin_theme::{Base, Focus, Length, Rgb, Role, Theme};
 use test_support::host_env;
@@ -34,7 +34,7 @@ fn check_window(ui: &mut UiSession, shot: &str, role: Role) -> Result<(), String
 }
 
 #[test]
-fn a_window_larger_than_the_screen_gets_the_size_of_the_free_screen() {
+fn the_only_window_gets_the_size_of_the_free_screen() {
     UiRun::new("configure", host_env!())
         .run(|ui| {
             let look = Look::built_in(Base::Light);

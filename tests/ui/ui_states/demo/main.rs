@@ -261,8 +261,5 @@ fn main() {
         selected_tab: "Recent",
         window: WindowReport::new(NAME),
     };
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }

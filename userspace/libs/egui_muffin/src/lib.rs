@@ -10,7 +10,7 @@
 //!   and [`ShellClient`] sends the commands for them.
 //!
 //! ```ignore
-//! let mut app = egui_muffin::App::open(640, 480)?;
+//! let mut app = egui_muffin::App::open()?;
 //! loop {
 //!     app.next_frame(|ui| {
 //!         ui.label("Hello");

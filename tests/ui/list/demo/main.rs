@@ -1,4 +1,4 @@
-use egui::{Align2, Id, Key, Pos2, Rect, ScrollArea, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Align2, Id, Key, Rect, ScrollArea, Ui, UiBuilder, pos2, vec2};
 use muffin_theme::{Role, TextStyle};
 use muffin_ui::controls::list::{Cell, Column, List, ListState, Row};
 use muffin_ui::icons::Icon;
@@ -11,7 +11,6 @@ use test_guest::{
 };
 
 const NAME: &str = "list";
-const WINDOW: Vec2 = vec2(616.0, 560.0);
 
 const PICTURE_GRID: PictureGrid = PictureGrid {
     first: pos2(16.0, 32.0),
@@ -168,8 +167,5 @@ fn main() {
         window: WindowReport::new(NAME),
         has_printed_records: false,
     };
-    if let Err(error) = runtime::run(NAME, WINDOW, |ui| demo.show(ui)) {
-        println!("{NAME}: FAIL {error}");
-        exit(1);
-    }
+    exit_on_error(NAME, runtime::run(NAME, |ui| demo.show(ui)));
 }
