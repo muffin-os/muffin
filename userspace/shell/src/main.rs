@@ -185,6 +185,9 @@ fn run() -> io::Result<()> {
     for frame in 1.. {
         shell.ran_command = false;
         let times = app.next_frame(|ui| shell.ui(ui))?;
+        if app.close_requested() {
+            return Ok(());
+        }
         if frame == 1 || shell.ran_command {
             println!("shell: frame {frame} {times}");
         }

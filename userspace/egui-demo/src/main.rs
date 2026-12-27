@@ -177,6 +177,9 @@ fn run() -> io::Result<()> {
     for frame in 1.. {
         let (state, rects) = (demo.state.clone(), demo.rects);
         let times = app.next_frame(|ui| demo.ui(ui))?;
+        if app.close_requested() {
+            return Ok(());
+        }
         if frame <= FIRST_FRAME_REPORTS || frame % FRAME_REPORT_PERIOD == 0 {
             println!("egui-demo: frame {frame} {times}");
         }

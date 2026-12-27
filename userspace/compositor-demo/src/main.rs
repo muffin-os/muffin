@@ -6,9 +6,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use compositor_protocol::window::{
-    DamageRequest, DamageResponse, FinishRequest, FinishResponse, NewBufferRequest,
-    NewBufferResponse, OpenWindowRequest, OpenWindowResponse, PingEvent, PongRequest, PongResponse,
-    WindowCause, WindowEvent, WindowRequest, WindowResponse,
+    CloseRequestedEvent, DamageRequest, DamageResponse, FinishRequest, FinishResponse,
+    NewBufferRequest, NewBufferResponse, OpenWindowRequest, OpenWindowResponse, PingEvent,
+    PongRequest, PongResponse, WindowCause, WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Connection, Event, Request};
 use gfx::api::{
