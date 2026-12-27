@@ -172,32 +172,38 @@ fn round_outline(corner_centers: Rect, corner_radius: f32) -> Vec<Pos2> {
     path
 }
 
-/// Paints dashes along a closed path. The lengths change a little, so that a
-/// full number of dashes fits on the path.
-fn curve(painter: &Painter, points: &[Pos2]) {
-    let pattern = Pattern::new(painter);
-    let length: f32 = points
-        .array_windows()
+fn length_of(path: &[Pos2]) -> f32 {
+    path.array_windows()
         .map(|[start, end]| start.distance(*end))
-        .sum();
-    let dash_count = (length / pattern.period()).round().max(1.0);
-    let factor = length / (dash_count * pattern.period());
-    let stroke = Stroke::new(
-        pattern.line_width,
-        style::color(painter.ctx(), Role::BorderStrong),
-    );
-    painter.extend(Shape::dashed_line(
-        points,
-        stroke,
-        pattern.dash * factor,
-        pattern.space * factor,
-    ));
+        .sum()
+}
+
+fn part_of_path(path: &[Pos2], distances: Rangef) -> Vec<Pos2> {
+    let mut part = Vec::new();
+    let mut segment_begin = 0.0;
+    for [from, to] in path.array_windows() {
+        let segment_length = from.distance(*to);
+        let segment_end = segment_begin + segment_length;
+        let begin = distances.min.max(segment_begin);
+        let end = distances.max.min(segment_end);
+        if begin < end {
+            let point_at =
+                |distance: f32| from.lerp(*to, (distance - segment_begin) / segment_length);
+            if part.is_empty() {
+                part.push(point_at(begin));
+            }
+            part.push(point_at(end));
+        }
+        segment_begin = segment_end;
+    }
+    part
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
+    use egui::epaint::PathStroke;
     use muffin_settings::{Choice, Scale};
     use muffin_theme::Focus;
 
@@ -304,22 +310,64 @@ mod tests {
             outline(painter, square);
         });
 
-        for shapes in [circle_shapes, outline_shapes] {
-            let mut covered = 0.0;
+        const LINE_RADIUS: f32 = 7.5;
+        const LINE_LENGTH: f32 = TAU * LINE_RADIUS;
+        const DASH_AND_SPACE: f32 = 2.0 + 2.0;
+        const SOFT_ENDS_OF_EGUI: f32 = 1.0;
+        let dash_count = (LINE_LENGTH / DASH_AND_SPACE).round();
+        let dash_length = LINE_LENGTH / dash_count / 2.0;
+        for shapes in [circle_shapes, outline_of_the_same_circle] {
+            assert_eq!(shapes.len(), dash_count as usize);
             for shape in &shapes {
-                let Shape::LineSegment { points, stroke } = shape else {
+                let Shape::Path(path) = shape else {
                     panic!("{shape:?} is not a dash");
                 };
-                assert_eq!(*stroke, Stroke::new(1.0, color));
-                for point in points {
+                assert!(!path.closed);
+                assert_eq!(path.stroke, PathStroke::new(1.0, color));
+                for point in &path.points {
                     let distance = point.distance(center);
                     assert!((distance - LINE_RADIUS).abs() < 0.05, "{distance}");
                 }
-                covered += points[0].distance(points[1]);
+                let covered = length_of(&path.points) + SOFT_ENDS_OF_EGUI;
+                assert!((covered - dash_length).abs() < 0.05, "{covered}");
             }
-            // The dashes cover half of the line.
-            let half = TAU * 7.5 / 2.0;
-            assert!((covered - half).abs() < 0.2, "{covered}, not {half}");
+        }
+    }
+
+    #[test]
+    fn given_square_that_is_a_circle_when_outline_painted_then_each_point_is_on_the_line() {
+        let center = pos2(50.0, 50.0);
+        for side in (8..=24).step_by(2) {
+            let square = Rect::from_center_size(center, Vec2::splat(side as f32));
+            let shapes = shapes(appearance_with("radius: 12"), |painter| {
+                outline(painter, square);
+            });
+            let line_radius = (side as f32 - 1.0) / 2.0;
+
+            for shape in &shapes {
+                let Shape::Path(path) = shape else {
+                    panic!("{shape:?} is not a dash");
+                };
+                for point in &path.points {
+                    let distance = point.distance(center);
+                    assert!((distance - line_radius).abs() < 0.05, "{side}: {point}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn given_dashes_of_one_pixel_when_circle_painted_then_no_dash_is_empty() {
+        let appearance = appearance_with("line.dash: { dash: 1, space: 1 }");
+
+        let shapes = shapes(appearance, |painter| circle(painter, pos2(50.0, 50.0), 8.0));
+
+        assert_eq!(shapes.len(), 24);
+        for shape in &shapes {
+            let Shape::Path(path) = shape else {
+                panic!("{shape:?} is not a dash");
+            };
+            assert!(length_of(&path.points) > 0.4, "{path:?}");
         }
     }
 }
