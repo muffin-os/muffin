@@ -69,6 +69,7 @@ The frame flow is as follows:
 | `//tests/ui/window_events:paste` | QEMU | A text that one window copies is in a second window after a paste. The compositor gets the title and the commands of the window. |
 | `//tests/ui/window_events:no_answer` | QEMU | The compositor finds a client that does not answer, and it sees that the client continues. |
 | `//tests/ui/window_events:cursor_hidden` | QEMU | The cursor disappears at a typed character and appears again when the mouse moves. |
+| `//tests/ui/cursor:cursor` | QEMU | It shows each cursor shape above a window. It checks the colors of the shape at some offsets from the pointer. |
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
 | `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus, the keys that are down, and the hidden cursor. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order and the center position of the surfaces, and the pixels and the position of the cursor sprite. |
