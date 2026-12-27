@@ -548,22 +548,10 @@ fn check_silent_client(ui: &mut UiSession) -> Result<(), String> {
         ui.act_and_wait(|ui| ui.click(MouseButton::Left), &[&connection_ended])?;
     ui.check_no_line(first_line_index, ": closes")?;
 
-    park_pointer(ui)?;
-    let focused = [HOME, NOTE]
-        .into_iter()
-        .find(|&window| {
-            ui.transcript()[line_count..]
-                .iter()
-                .any(|line| line.contains(&focus_line(window, true)))
-        })
-        .ok_or("no window has the focus after the close")?;
-    after(
-        ui,
-        |ui| ui.key("f4"),
-        &[focus_line(focused, false), no_answer],
-    )?;
-    after(
-        ui,
+    ui.park_pointer()?;
+    let focused = wait_for_focused_window(ui, first_line_index)?;
+    ui.act_and_wait(|ui| ui.key("f4"), &[no_answer, &focus_line(focused, false)])?;
+    ui.act_and_wait(
         |ui| ui.chord(&["meta_l", "q"]),
         &[&connection_ended, &focus_line(focused, true)],
     )?;
