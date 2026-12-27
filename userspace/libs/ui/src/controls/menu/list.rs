@@ -459,10 +459,17 @@ impl ListState {
         self.level.current_index()
     }
 
-    /// Moves the current item because of a key that the owner reads itself.
-    pub fn move_to(&mut self, index: usize) {
-        self.level.set_current(index);
-        self.level.is_reached_by_key = true;
+    /// Use this function when a key that the owner reads itself changes the current
+    /// item. The tooltip of a disabled item then shows immediately.
+    pub fn move_to_by_key(&mut self, index: usize) {
+        self.level.move_to_by_key(index);
+    }
+
+    /// Use this function when a different cause changes the current item, for example
+    /// because the mouse wheel moved the item to the cursor. The tooltip of a disabled
+    /// item then waits until the cursor rests on it.
+    pub fn move_to_without_key(&mut self, index: usize) {
+        self.level.move_to_without_key(index);
     }
 }
 
