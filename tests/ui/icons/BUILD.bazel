@@ -1,0 +1,48 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_library(
+    name = "drawings",
+    srcs = ["drawings.rs"],
+    crate_name = "icon_drawings",
+    edition = "2024",
+    deps = [
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+    ],
+)
+
+rust_binary(
+    name = "icons",
+    srcs = ["demo/main.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":drawings",
+        "//tests/support/guest",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+[
+    ui_test(
+        name = theme,
+        srcs = ["icons.rs"],
+        contents = {"etc/muffin/settings.yaml": "theme: {}\n".format(theme)},
+        files = {"bin/icons": ":icons"},
+        rustc_env = {"ICONS_THEME": theme},
+        services = ["icons"],
+        deps = [
+            ":drawings",
+            "//tests/support/look",
+            "//userspace/libs/theme",
+            "//userspace/libs/ui",
+        ],
+    )
+    for theme in [
+        "light",
+        "dark",
+    ]
+]
