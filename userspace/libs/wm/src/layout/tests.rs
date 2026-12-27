@@ -1,0 +1,171 @@
+use super::*;
+use crate::fixtures::{A, B, C, D, GEOMETRY, rect};
+
+const GAP: u32 = 4;
+
+const GEOMETRY: Geometry = Geometry {
+    work_area: Rect {
+        x: 0,
+        y: 28,
+        width: 1280,
+        height: 772,
+    },
+    gap: GAP,
+};
+
+const A: WindowId = WindowId(1);
+const B: WindowId = WindowId(2);
+const C: WindowId = WindowId(3);
+const D: WindowId = WindowId(4);
+
+fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// Opens each window as the user does: each one splits the window before it.
+fn open(geometry: Geometry, windows: &[WindowId]) -> Layout {
+    let mut layout = Layout::new(geometry);
+    let mut focused = None;
+    for &window in windows {
+        layout.insert(window, focused).unwrap();
+        focused = Some(window);
+    }
+    layout
+}
+
+fn dwindle(windows: &[WindowId]) -> Layout {
+    open(GEOMETRY, windows)
+}
+
+fn bounds(layout: &Layout) -> Vec<Rect> {
+    layout.tiles().iter().map(|tile| tile.bounds).collect()
+}
+
+/// Asserts that windows and gaps cover the work area and that no two windows
+/// overlap. For this, each window gets the gap at its right edge and its bottom
+/// edge. Then each pixel must be in exactly one window, except the gap at the
+/// left edge and the top edge of the work area.
+#[track_caller]
+fn assert_covers_work_area_one_time(layout: &Layout) {
+    let work_area = layout.geometry.work_area;
+    let (width, height) = (work_area.width as usize, work_area.height as usize);
+    let mut owners = vec![0u8; width * height];
+    for Tile { window, bounds } in layout.tiles() {
+        let left = (bounds.x - work_area.x) as usize;
+        let top = (bounds.y - work_area.y) as usize;
+        let right = left + (bounds.width + gap) as usize;
+        let bottom = top + (bounds.height + gap) as usize;
+        assert!(right <= width && bottom <= height, "{window:?} is outside");
+        for row in top..bottom {
+            for count in &mut owner_counts[row * width + left..row * width + right] {
+                *count += 1;
+            }
+        }
+    }
+    for (index, &count) in owners.iter().enumerate() {
+        let (column, row) = (index % width, index / width);
+        let is_edge = column < gap as usize || row < gap as usize;
+        assert_eq!(
+            count,
+            u8::from(!is_edge),
+            "pixel {column}, {row} of {:?}",
+            layout.tiles()
+        );
+    }
+}
+
+#[test]
+fn dwindle_splits_the_longer_side() {
+    let expected = [
+        rect(4, 32, 634, 764),
+        rect(642, 32, 634, 380),
+        rect(642, 416, 315, 380),
+        rect(961, 416, 315, 380),
+    ];
+
+    assert_eq!(bounds(&dwindle(&[A])), [rect(4, 32, 1272, 764)]);
+    assert_eq!(
+        bounds(&dwindle(&[A, B])),
+        [expected[0], rect(642, 32, 634, 764)]
+    );
+    assert_eq!(
+        bounds(&dwindle(&[A, B, C])),
+        [expected[0], expected[1], rect(642, 416, 634, 380)]
+    );
+    let four = dwindle(&[A, B, C, D]);
+    assert_eq!(bounds(&four), expected);
+    assert_covers_work_area_one_time(&four);
+}
+
+#[test]
+fn largest_window_is_the_one_with_the_largest_area() {
+    assert_eq!(dwindle(&[A]).largest_window(), A);
+    assert_eq!(dwindle(&[A, B]).largest_window(), A, "A is the first one");
+    assert_eq!(dwindle(&[A, B, C]).largest_window(), A);
+
+    let mut layout = dwindle(&[A, B]);
+    layout.insert(C, A).unwrap();
+    assert_eq!(layout.largest_window(), B);
+}
+
+#[test]
+fn insert_rejects_a_known_window_and_an_unknown_target() {
+    let mut layout = dwindle(&[A]);
+
+    assert_eq!(layout.insert(A, A), Err(LayoutError::DuplicateWindow(A)));
+    assert_eq!(layout.insert(B, C), Err(LayoutError::UnknownWindow(C)));
+    assert_eq!(bounds(&layout), [rect(4, 32, 1272, 764)]);
+}
+
+#[test]
+fn splits_keep_their_proportion_in_a_new_work_area() {
+    let mut layout = dwindle(&[A, B, C]);
+
+    layout.set_geometry(Geometry {
+        work_area: rect(10, 20, 120, 60),
+        gap: 2,
+    });
+
+    assert_eq!(
+        bounds(&layout),
+        [
+            rect(12, 22, 57, 56),
+            rect(71, 22, 57, 27),
+            rect(71, 51, 57, 27)
+        ]
+    );
+    assert_covers_work_area_one_time(&layout);
+}
+
+#[test]
+fn split_never_fails_in_a_small_work_area() {
+    for width in 0..24 {
+        for height in 0..24 {
+            let work_area = rect(3, 5, width, height);
+            let geometry = Geometry {
+                work_area,
+                ..GEOMETRY
+            };
+            let tiles = open(geometry, &(0..12).map(WindowId).collect::<Vec<_>>()).tiles();
+
+            assert_eq!(tiles.len(), 12);
+            let mut owners = [[0; 24]; 24];
+            for Tile { bounds, .. } in tiles {
+                assert!(bounds.x >= work_area.x && bounds.y >= work_area.y);
+                let (left, top) = (bounds.x - work_area.x, bounds.y - work_area.y);
+                assert!(left + bounds.width <= width && top + bounds.height <= height);
+                for row in top..top + bounds.height {
+                    for column in left..left + bounds.width {
+                        owners[row as usize][column as usize] += 1;
+                    }
+                }
+            }
+            assert!(owners.iter().flatten().all(|&count| count <= 1));
+        }
+    }
+}

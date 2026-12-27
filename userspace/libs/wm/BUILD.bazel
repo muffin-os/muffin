@@ -1,0 +1,22 @@
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "wm",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "muffin_wm",
+    edition = "2024",
+)
+
+rust_test(
+    name = "test",
+    crate = ":wm",
+    size = "small",
+)
+
+rust_doc_test(
+    name = "doc_test",
+    crate = ":wm",
+    size = "small",
+)
