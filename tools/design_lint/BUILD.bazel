@@ -1,0 +1,26 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_binary(
+    name = "design_lint",
+    srcs = [
+        "file_scope.rs",
+        "lexer.rs",
+        "main.rs",
+        "rules.rs",
+        "source_file.rs",
+    ],
+    crate_root = "main.rs",
+    edition = "2024",
+    deps = [
+        "//tools/bazel_run",
+        "@user_crates//clap",
+    ],
+)
+
+rust_test(
+    name = "test",
+    crate = ":design_lint",
+    size = "small",
+)
