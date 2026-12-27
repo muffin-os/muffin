@@ -1,0 +1,16 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "settings",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "muffin_settings",
+    edition = "2024",
+)
+
+rust_test(
+    name = "test",
+    crate = ":settings",
+    size = "small",
+)
