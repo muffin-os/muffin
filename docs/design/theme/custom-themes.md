@@ -59,4 +59,4 @@ A theme changes values. It does not remove a sign that [accessibility](../guidel
 ## Related pages
 
 - [Customization](../guidelines/customization.md): This page gives the difference between a theme value and a setting.
-- [Motion](../behaviors/motion.md): This page tells you what a theme can animate.
+- [Motion](../behaviors/motion.md): This page tells you which elements have a fade. A theme can change the time of a fade, but it cannot add a fade.

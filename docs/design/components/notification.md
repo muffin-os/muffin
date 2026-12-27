@@ -3,6 +3,7 @@
 # Notification
 
 A notification tells the user about an event that the user does not start at that moment.
+A notification can also follow a command of the user, for example to offer `Undo`.
 Notifications appear at the bottom left of the screen, above the windows.
 
 ![This mock shows three notifications in the light theme and the dark theme. One is critical, one has Undo, and one is a message.](../mocks/notification.svg)
@@ -48,7 +49,9 @@ Notifications appear at the bottom left of the screen, above the windows.
 ## Rules
 
 - A notification never takes the keyboard focus automatically.
-- The opacity of a new notification increases to its full value in 80 ms. A notification disappears immediately. See [motion](../behaviors/motion.md).
+- A notification after a command of the user appears immediately.
+- A notification about a different event fades in. Its opacity increases to the full value in 80 ms (`time.fade`).
+- Each notification disappears immediately. See [motion](../behaviors/motion.md).
 - A notification keeps its position until it closes. A new notification takes the lowest free position.
 - When no position is free, a new notification goes to the list of the `bell` icon, and the count increases.
 - A notification stays for 6 seconds. A critical notification stays until the user closes it.

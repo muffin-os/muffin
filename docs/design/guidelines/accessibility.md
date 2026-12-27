@@ -60,7 +60,7 @@ The page [contrast](../theme/contrast.md) gives the ratio of each pair. A [custo
 - Nothing important disappears with time. A [notification](../components/notification.md) stays in the list behind the `bell` icon.
 - The time limit of a notification stops while the cursor or the focus is on the notification.
 - Almost nothing moves. See [motion](../behaviors/motion.md).
-- The setting `Reduce motion` stops the motion that a theme adds. It also stops the segment of a progress bar.
+- The setting `Reduce motion` stops each fade. It also stops the segment of a progress bar.
 
 ## Not in this version
 

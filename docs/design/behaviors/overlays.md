@@ -34,7 +34,7 @@ The table starts with the element that is above all others.
 
 ## How an overlay opens and closes
 
-- An overlay appears and disappears in one step. Only one overlay, the notification, appears with a fade. See [motion](motion.md).
+- An overlay appears and disappears in one step. The one exception is a notification about an event that the user does not cause. It appears with a fade. See [motion](motion.md).
 - `Esc` closes the overlay that is above the others. Each press of `Esc` closes one level.
 - In a text input of a dialog, the launcher, or the shortcut sheet, `Esc` closes the overlay. It does not restore the old text.
 - A press outside a menu, a select list, or the launcher closes that overlay. That press has no other effect.

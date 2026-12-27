@@ -21,7 +21,7 @@ A user who changes nothing gets a system that works well.
 | All colors, typefaces, sizes, the corner radius, and line widths | See [tokens](../theme/tokens.md). | Theme |
 | Gap between windows | 4 px | Theme |
 | Pattern of the desktop | Dots | Theme |
-| Animation times | The time is 80 ms for a notification and for a window that an application opens by itself. It is 0 ms for all other things. | Theme |
+| Time of a fade | The time is 80 ms. Only a notification or a window that appears without an action of the user has a fade. A theme cannot add a fade. | Theme |
 | Global scale | 100 % | Setting |
 | Tiling layout | Dwindle | Setting |
 | This setting controls how a window gets the focus. | A window gets the focus on a press. | Setting |

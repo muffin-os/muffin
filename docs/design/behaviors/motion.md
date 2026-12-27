@@ -16,6 +16,7 @@ An animation between the input and the result is a delay, and the answer to an i
 | The user opens, closes, or moves a window, or changes its size. | The new layout shows in the next frame. |
 | The user goes to a different workspace. | The new workspace shows in the next frame. |
 | A menu, a select list, a dialog, or the launcher opens or closes. | The element appears or disappears in one step. |
+| A [notification](../components/notification.md) appears after a command of the user, for example with `Undo`. | The notification appears in one step. |
 | A control changes its state. | The new fill shows in one step. See [states](states.md). |
 | A toggle changes its value. | The thumb jumps to the other side. |
 | The mouse wheel or a key scrolls the content. | The content jumps to the new position. |
@@ -27,7 +28,7 @@ Only three things move. The user causes none of these movements at that moment.
 
 | Element | Motion | Time |
 |---|---|---|
-| A [notification](../components/notification.md) appears. | The notification fades from invisible to visible. | 80 ms |
+| A notification about an event that the user does not cause appears. | The notification fades from invisible to visible. | 80 ms |
 | An application opens a window by itself. | The window fades from invisible to visible. | 80 ms |
 | A progress bar shows work. | The bar grows in steps, or a segment jumps along the track. | The motion continues while the work continues. |
 
@@ -37,7 +38,7 @@ A notification disappears in one step, because the user or its time limit remove
 
 ## What a theme can change
 
-A theme can set the time tokens. See [tokens](../theme/tokens.md). A theme can also add a fade to an overlay that opens.
+A theme can change only the times that exist, for example `time.fade`. See [tokens](../theme/tokens.md). A theme cannot add a fade.
 These limits apply to all themes.
 
 - No fade is longer than 100 ms. The motion of the progress bar is not a fade and has no time limit.
