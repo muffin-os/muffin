@@ -64,7 +64,12 @@ const BACKGROUNDS_OF_LINES: &[(Role, &[Role])] = &[
     ),
     (
         Role::BorderStrong,
-        &[Role::Surface, Role::SurfaceRaised, Role::SurfaceSunken],
+        &[
+            Role::Surface,
+            Role::SurfaceRaised,
+            Role::SurfaceSunken,
+            Role::Fill,
+        ],
     ),
     (Role::DangerBorder, &[Role::Surface, Role::SurfaceRaised]),
     (Role::DangerText, &[Role::Fill, Role::FillPressed]),

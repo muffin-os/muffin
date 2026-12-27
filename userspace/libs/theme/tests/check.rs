@@ -41,6 +41,22 @@ fn given_two_violations_when_checked_then_one_line_each_and_status_1() {
 }
 
 #[test]
+fn given_strong_border_too_weak_on_fill_when_checked_then_names_the_pair_and_status_1() {
+    let theme = write_theme(
+        "weak-border.yaml",
+        "name: bad\nbase: dark\ntokens:\n  color.fill: slate-600\n",
+    );
+
+    let output = check(&theme);
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "border-strong on fill: the ratio is 2.930:1, the minimum is 3:1\n"
+    );
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
 fn given_malformed_file_when_checked_then_reason_on_stderr_and_status_2() {
     let theme = write_theme("malformed.yaml", "name: bad\nbase: blue\n");
 

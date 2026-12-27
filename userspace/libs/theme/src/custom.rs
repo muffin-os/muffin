@@ -245,10 +245,10 @@ mod tests {
     use crate::role::Focus;
     use crate::rules::TimeLimit;
 
-    /// Each pair that has a minimum in `docs/design/theme/contrast.md` or in
-    /// `docs/design/theme/custom-themes.md`. The number is the minimum. If the two
-    /// pages give a pair more than one minimum, it is the largest.
-    const PAIRS_WITH_MINIMUM: [(&str, &str, f64); 43] = [
+    // From `docs/design/theme/contrast.md` and
+    // `docs/design/theme/custom-themes.md`. A pair can have more than one minimum
+    // there, for example `on-accent` on `accent`. A theme must obey the largest.
+    const PAIRS_WITH_MIN_RATIO: [(&str, &str, f64); 44] = [
         ("text", "surface", 4.5),
         ("text", "surface-raised", 4.5),
         ("text", "surface-sunken", 4.5),
@@ -281,6 +281,7 @@ mod tests {
         ("border-strong", "surface", 3.0),
         ("border-strong", "surface-raised", 3.0),
         ("border-strong", "surface-sunken", 3.0),
+        ("border-strong", "fill", 3.0),
         ("accent-border", "surface", 3.0),
         ("accent-border", "surface-raised", 3.0),
         ("accent-border", "desktop", 3.0),
@@ -461,6 +462,7 @@ tokens:
                 "border-strong on surface: the ratio is 2.478:1, the minimum is 3:1",
                 "border-strong on surface-raised: the ratio is 2.303:1, the minimum is 3:1",
                 "border-strong on surface-sunken: the ratio is 2.661:1, the minimum is 3:1",
+                "border-strong on fill: the ratio is 2.004:1, the minimum is 3:1",
             ]
         );
     }
