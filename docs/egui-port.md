@@ -331,6 +331,7 @@ A popup is a surface next to a rectangle of its parent surface, for example a me
 - A popup has the kind `Menu` or `Tooltip`. The tooltips are above the menus, and the menus are above all windows and layer surfaces.
 - The screen shows one menu with a maximum of one child menu. A new menu closes each open menu that is not its parent. A menu can also have a tooltip. A new tooltip closes the older tooltip of the same parent.
 - The menu that opened last has the keyboard, also before its first frame. When a child menu closes, its parent menu has the keyboard again. When the last menu closes, the keyboard goes to the surface that section 3.8 gives.
+- When a menu got the press of `Up` or `Down`, the repeats go to the menu of the same surface that has the keyboard, also when a child menu opened or closed after the press. Thus a held arrow key does not stop at an item with a submenu. A press of a different key ends this. The repeats of each other key go only to the surface that got the press.
 - A press outside the menus closes all of them. A press is outside when no menu has the pointer. A press in the parent menu goes to that menu and does not close the child menu.
 - A tooltip takes no input. The surface below it gets the pointer.
 - When the parent closes or hides, its popups close too.

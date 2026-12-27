@@ -1,12 +1,10 @@
 use egui::{Event, Key, Modifiers};
 
-/// `type_ahead` returns the key events of `events`, without the other events. `events` are
-/// the events that no frame of a closed menu got. The user typed them after the key that
-/// closed the menu, so they are for the parent of the menu.
-///
-/// The result has the press and the release of each key. It leaves out a release or a
-/// repeat without the press, because the menu got the press.
-pub(crate) fn type_ahead(events: impl IntoIterator<Item = Event>) -> Vec<Event> {
+// The user typed these keys after the key that closed a menu, so they are for the parent of
+// the menu.
+pub(crate) fn type_ahead_for_parent(
+    events_after_last_menu_frame: impl IntoIterator<Item = Event>,
+) -> Vec<Event> {
     let mut keys = Vec::new();
     let mut keys_down: Vec<Key> = Vec::new();
     let mut modifiers = Modifiers::NONE;

@@ -44,6 +44,8 @@ pub trait Surfaces {
 
     fn is_menu_bar(&self, surface: Self::Id) -> bool;
 
+    fn popup_with_keyboard(&self) -> Option<Self::Id>;
+
     /// Returns the window or the layer surface that the chain of popups with `surface` starts
     /// at. The result is `None` for a surface that is not an open popup.
     fn popup_root(&self, surface: Self::Id) -> Option<Self::Id>;
@@ -51,6 +53,24 @@ pub trait Surfaces {
     fn visible_layer_with_exclusive_keyboard(&self) -> Option<Self::Id>;
 
     fn dismissed_by_press(&self, pressed_surface: Option<Self::Id>) -> Dismissed<Self::Id>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dismissed<Id> {
+    pub popup: Option<Id>,
+    pub layer: Option<Id>,
+}
+
+impl<Id> Dismissed<Id> {
+    pub const NONE: Self = Self {
+        popup: None,
+        layer: None,
+    };
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.popup.is_none() && self.layer.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,12 +121,10 @@ struct KeyboardFocus<Id> {
     pressed_keys: BTreeSet<KeyCode>,
 }
 
-/// The user pressed this arrow key in a popup and holds it.
 #[derive(Clone, Copy)]
 struct HeldArrow<Id> {
     code: KeyCode,
-    /// See [`Surfaces::popup_root`].
-    root: Id,
+    popup_root: Id,
 }
 
 const FIRST_SERIAL: InputSerial = InputSerial(1);
@@ -127,19 +145,9 @@ pub struct Seat<Id> {
     keyboard: Keyboard,
     keyboard_focus: Option<KeyboardFocus<Id>>,
     focused_window: Option<Id>,
-    /// Role activations selected these layer surfaces. The list has each surface one time, in
-    /// the sequence of the activations, with the newest at the end. Each one can be hidden.
-    activated_layers: Vec<Id>,
-    /// This surface has the keyboard. It has the event `Focus` with `true`.
-    keyboard_focus: Option<Id>,
-    /// The surface with the keyboard has the press of these keys and not their
-    /// release.
-    held_keys: BTreeSet<KeyCode>,
-    /// The repeats of this key also go to a different popup with the same root. Thus the user
-    /// can hold the key to move past an item whose submenu opens and takes the keyboard. The
-    /// next press of a key replaces the value, and only `Up` or `Down` in a popup sets it. The
-    /// value is also `None` after the release of this key, and after a surface that is not a
-    /// popup with this root got the keyboard.
+    activated_layers_oldest_first: Vec<Id>,
+    // The user can hold an arrow key to move past a menu item whose submenu opens and takes
+    // the keyboard. Thus the repeats of this key also go to the other popups with this root.
     held_arrow: Option<HeldArrow<Id>>,
     has_typed_since_mouse_motion: bool,
     last_serial: Option<InputSerial>,
@@ -215,7 +223,9 @@ impl<Id: Copy + Eq> Seat<Id> {
             self.has_typed_since_mouse_motion = false;
         }
         match event {
-            Event::Key { code, state } => self.change_key(code, state, windows, &mut events),
+            Event::Key { code, state } => {
+                self.change_key(code, state, surfaces, windows, &mut events);
+            }
             Event::Wheel { delta } => self.send_to_pointer_focus(
                 SeatEvent::PointerWheel(PointerWheelEvent {
                     steps: delta,
@@ -508,9 +518,15 @@ impl<Id: Copy + Eq> Seat<Id> {
         &mut self,
         code: KeyCode,
         state: KeyState,
+        surfaces: &impl Surfaces<Id = Id>,
         windows: &mut impl WindowManagement<Id>,
         events: &mut Vec<(Id, SeatEvent)>,
     ) {
+        self.held_arrow.take_if(|held| match state {
+            KeyState::Pressed => true,
+            KeyState::Repeated => false,
+            KeyState::Released => held.code == code,
+        });
         let typed = self.keyboard.apply(Event::Key { code, state });
         let key = PressedKey {
             code,
@@ -555,26 +571,32 @@ impl<Id: Copy + Eq> Seat<Id> {
         let Some(focus) = &mut self.keyboard_focus else {
             return;
         };
-        // A surface gets a repeat or a release only for a key that it got the
-        // press of.
-        let is_for_surface = match state {
-            KeyState::Pressed => {
-                focus.pressed_keys.insert(code);
-                if matches!(code, KeyCode::UP | KeyCode::DOWN) {
-                    let root = surfaces.popup_root(surface);
-                    self.held_arrow = root.map(|root| HeldArrow { code, root });
-                }
-                true
-            }
-            KeyState::Repeated => {
-                if self.held_arrow.is_some_and(|held| held.code == code) {
-                    self.held_keys.insert(code);
-                }
-                self.held_keys.contains(&code)
-            }
-            KeyState::Released => focus.pressed_keys.remove(&code),
+        let surface = focus.surface;
+        if state == KeyState::Pressed || state == KeyState::Repeated && is_held_arrow {
+            focus.pressed_keys.insert(code);
+        }
+        // The press can belong to a surface that lost the keyboard before the release.
+        let is_key_of_surface = focus.pressed_keys.contains(&code);
+        if state == KeyState::Released {
+            focus.pressed_keys.remove(&code);
+        }
+        if !is_key_of_surface {
+            return;
+        }
+        let typed = typed.filter(|c| !c.is_control() && !modifiers.is_ctrl_or_alt_down());
+        self.has_typed_since_mouse_motion |= typed.is_some();
+        let event = KeyEvent {
+            code,
+            change: match state {
+                KeyState::Pressed => KeyChange::Pressed { typed },
+                KeyState::Repeated => KeyChange::Repeated { typed },
+                KeyState::Released => KeyChange::Released,
+            },
+            unmodified_character,
+            modifiers,
+            serial: self.next_serial(),
         };
-        is_for_focus.then_some(focus.surface)
+        events.push((surface, SeatEvent::Key(event)));
     }
 
     fn unmodified_character(&self, code: KeyCode) -> Option<char> {
@@ -598,8 +620,11 @@ impl<Id: Copy + Eq> Seat<Id> {
             .or_else(|| surfaces.visible_layer_with_exclusive_keyboard())
             .or(last_activated_layer)
             .or(self.focused_window);
-        if after != self.keyboard_focus {
-            self.give_keyboard_to(after, events);
+        let popup_root = surface.and_then(|surface| surfaces.popup_root(surface));
+        self.held_arrow
+            .take_if(|held| popup_root != Some(held.popup_root));
+        if surface != self.keyboard_surface() {
+            self.give_keyboard_to(surface, events);
         }
     }
 
@@ -661,7 +686,6 @@ mod tests {
         Bar,
         Notification,
         Launcher,
-        /// This popup takes the keyboard. A press outside closes it.
         Menu,
     }
 
@@ -762,34 +786,6 @@ mod tests {
         name: "bar menu",
         ..MENU
     };
-    const BAR: Surface = Surface {
-        name: "bar",
-        kind: Kind::Bar,
-        left: 0,
-        top: 0,
-        size: 50,
-    };
-    const NOTIFICATION: Surface = Surface {
-        name: "notification",
-        kind: Kind::Notification,
-        left: 0,
-        top: 500,
-        size: 50,
-    };
-    const LAUNCHER: Surface = Surface {
-        name: "launcher",
-        kind: Kind::Launcher,
-        left: 250,
-        top: 250,
-        size: 100,
-    };
-
-    /// The title bar of a window is above the window.
-    const TITLE_BAR_HEIGHT: u32 = 10;
-    /// This point is on the title bar of `UPPER`.
-    const UPPER_TITLE: (u32, u32) = (350, 195);
-    /// This point is on the title bar of `LOWER`.
-    const LOWER_TITLE: (u32, u32) = (150, 95);
 
     const TITLE_BAR_HEIGHT: u32 = 10;
     const ON_UPPER_TITLE_BAR: (u32, u32) = (350, 195);
@@ -976,7 +972,7 @@ mod tests {
 
         fn input_with_serials(&mut self, event: Event) -> Events {
             let Routing { events, dismissed } = self.route(event);
-            assert_eq!(dismissed, Vec::<&str>::new());
+            assert_eq!(dismissed, Dismissed::NONE);
             events
         }
 
@@ -1490,6 +1486,111 @@ mod tests {
                 dismissed.name
             );
         }
+    }
+
+    fn key_changes(events: Events) -> Vec<(&'static str, KeyChange)> {
+        events
+            .into_iter()
+            .filter_map(|(surface, event)| match event {
+                SeatEvent::Key(key) => Some((surface, key.change)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_held_arrow_key_goes_through_the_menu_and_its_submenu() {
+        use KeyChange::{Canceled, Released};
+        const PRESSED: KeyChange = KeyChange::Pressed { typed: None };
+        const REPEATED: KeyChange = KeyChange::Repeated { typed: None };
+
+        for code in [KeyCode::DOWN, KeyCode::UP] {
+            let mut desk = Desk::with_two_windows();
+            desk.open(MENU);
+            let mut change = |state| key_changes(desk.key(code, state));
+            assert_eq!(change(KeyState::Pressed), [("menu", PRESSED)]);
+            assert_eq!(change(KeyState::Repeated), [("menu", REPEATED)]);
+
+            assert_eq!(key_changes(desk.open(SUBMENU)), [("menu", Canceled)]);
+            let mut change = |state| key_changes(desk.key(code, state));
+            assert_eq!(change(KeyState::Repeated), [("submenu", REPEATED)]);
+            assert_eq!(change(KeyState::Repeated), [("submenu", REPEATED)]);
+
+            assert_eq!(key_changes(desk.close("submenu")), [("submenu", Canceled)]);
+            let mut change = |state| key_changes(desk.key(code, state));
+            assert_eq!(change(KeyState::Repeated), [("menu", REPEATED)]);
+            assert_eq!(change(KeyState::Released), [("menu", Released)]);
+            assert_eq!(change(KeyState::Repeated), [], "the key is up");
+        }
+    }
+
+    #[test]
+    fn a_popup_gets_no_release_without_a_press_or_a_repeat() {
+        let mut desk = Desk::with_two_windows();
+        desk.open(MENU);
+        desk.key(KeyCode::DOWN, KeyState::Pressed);
+        desk.open(SUBMENU);
+        assert_eq!(desk.key(KeyCode::DOWN, KeyState::Released), []);
+        assert_eq!(desk.key(KeyCode::DOWN, KeyState::Repeated), []);
+    }
+
+    #[test]
+    fn a_different_held_key_stays_with_the_popup_that_got_the_press() {
+        // Each press of `Esc` closes one level, so a held `Esc` must not close the next menu.
+        for code in [KeyCode::ESC, KeyCode::ENTER, KeyCode::RIGHT, KEY_A] {
+            let mut desk = Desk::with_two_windows();
+            desk.open(MENU);
+            desk.key(code, KeyState::Pressed);
+            desk.open(SUBMENU);
+            assert_eq!(desk.key(code, KeyState::Repeated), []);
+        }
+    }
+
+    #[test]
+    fn a_held_arrow_key_does_not_leave_the_chain_of_its_popups() {
+        type Change = fn(&mut Desk);
+        let changes: [(&str, Change); 6] = [
+            ("the menu closes", |desk| {
+                desk.close("menu");
+            }),
+            ("a menu of a different surface opens", |desk| {
+                desk.close("menu");
+                desk.open(BAR_MENU);
+            }),
+            ("the menu closes, and the next one opens", |desk| {
+                desk.close("menu");
+                desk.open(SUBMENU);
+            }),
+            ("the bar has the keyboard", |desk| {
+                desk.open(BAR);
+                desk.seat.activate("bar", &desk.surfaces);
+                desk.close("menu");
+            }),
+            ("a different key goes down", |desk| {
+                desk.key(KEY_A, KeyState::Pressed);
+                desk.open(SUBMENU);
+            }),
+            ("Super goes down", |desk| {
+                desk.key(KeyCode::LEFT_SUPER, KeyState::Pressed);
+                desk.key(KeyCode::LEFT_SUPER, KeyState::Released);
+                desk.open(SUBMENU);
+            }),
+        ];
+        for (name, change) in changes {
+            let mut desk = Desk::with_two_windows();
+            desk.open(MENU);
+            desk.key(KeyCode::DOWN, KeyState::Pressed);
+            change(&mut desk);
+            assert_eq!(desk.key(KeyCode::DOWN, KeyState::Repeated), [], "{name}");
+        }
+    }
+
+    #[test]
+    fn an_arrow_key_that_a_window_got_does_not_repeat_in_its_menu() {
+        let mut desk = Desk::with_two_windows();
+        desk.key(KeyCode::DOWN, KeyState::Pressed);
+        desk.open(MENU);
+        assert_eq!(desk.key(KeyCode::DOWN, KeyState::Repeated), []);
     }
 
     #[test]

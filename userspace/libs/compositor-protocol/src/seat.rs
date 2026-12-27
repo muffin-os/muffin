@@ -131,9 +131,15 @@ pub struct FocusEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyChange {
-    Pressed,
-    /// The key stays down, and the keyboard repeats the press.
-    Repeated,
+    Pressed {
+        typed: Option<char>,
+    },
+    /// The user holds the key. When the user holds `Up` or `Down` and the keyboard goes from one
+    /// menu to a different menu of the same window or layer surface, the new menu gets the repeats
+    /// without a press.
+    Repeated {
+        typed: Option<char>,
+    },
     Released,
     /// The user still holds the key, but the surface must forget it. A control that starts its
     /// command at the release must not start it.
@@ -152,14 +158,10 @@ impl KeyChange {
     }
 }
 
-/// A key changes while the window has the focus.
-///
-/// The client gets one release for each press. When the window loses the focus
-/// or the user presses Super, the compositor sends the release of each key that
-/// is down at that time. Such a release is [`KeyChange::Canceled`], and its
-/// `modifiers` have no modifier key.
-/// The client gets no event for a key that the user presses together with
-/// Super.
+/// The press and the repeats of a key end with one [`KeyChange::Released`] or one
+/// [`KeyChange::Canceled`]. The compositor cancels the keys that are down when the surface loses
+/// the focus and when the user presses `Super`. No surface gets a key that the user presses
+/// together with `Super`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyEvent {
     pub code: KeyCode,
