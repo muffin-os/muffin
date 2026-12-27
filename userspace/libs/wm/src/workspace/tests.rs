@@ -525,5 +525,73 @@ fn new_geometry_and_new_kind_change_each_workspace() {
 
 #[test]
 fn workspaces_are_on_their_display() {
-    assert_eq!(without_windows().display(), DISPLAY);
+    assert_eq!(empty().display(), DISPLAY);
+}
+
+/// Examines the invariants of `workspaces` now and after each operation of each
+/// sequence of `depth` operations on the workspaces 1 and 2:
+///
+/// - Each window of `open_windows` is on exactly one workspace.
+/// - Each workspace with a window has one of its windows as the focused window.
+/// - Only the focused window can fill a workspace.
+/// - A workspace without a window is not in full screen.
+/// - Each attention mark is on a window of its workspace.
+/// - Each hidden workspace has a window.
+///
+/// `open_windows` is in the order of the ids.
+fn assert_invariants_hold(workspaces: &Workspaces, open_windows: &[WindowId], depth: u32) {
+    let mut all_windows = Vec::new();
+    for workspace in workspaces.workspaces_with_windows.values() {
+        let windows = workspace.layout.windows();
+        match workspace.focused {
+            Some(focused) => assert!(windows.contains(&focused), "{workspace:?}"),
+            None => {
+                assert_eq!(windows, [], "{workspace:?}");
+                assert!(!workspace.is_full_screen, "{workspace:?}");
+            }
+        }
+        if let Some(filled) = workspace.layout.filled_window() {
+            assert_eq!(workspace.focused, Some(filled), "{workspace:?}");
+        }
+        for marked in &workspace.attention {
+            assert!(windows.contains(marked), "{workspace:?}");
+        }
+        all_windows.extend(windows);
+    }
+    all_windows.sort_unstable_by_key(|window| window.0);
+    assert_eq!(all_windows, open_windows, "each one is on one workspace");
+    assert_eq!(workspaces.descriptions.len(), open_windows.len());
+
+    if operation_count == 0 {
+        return;
+    }
+    let assert_after = |operation: &dyn Fn(&mut Workspaces), open_windows: &[WindowId]| {
+        let mut workspaces = workspaces.clone();
+        operation(&mut workspaces);
+        assert_invariants_after_each_sequence(&workspaces, open_windows, operation_count - 1);
+    };
+    let lowest_new_id = WindowId(u64::from(operation_count));
+    let with_new_window = [&[lowest_new_id], open_windows].concat();
+    assert_after(&|w| open_by_user(w, lowest_new_id), &with_new_window);
+    assert_after(
+        &|w| open_by_application(w, lowest_new_id, "gallery"),
+        &with_new_window,
+    );
+    assert_after(&Workspaces::go_to_previous, open_windows);
+    assert_after(&Workspaces::toggle_fill, open_windows);
+    for number in [number(1), number(2)] {
+        assert_after(&|w| w.go_to(number), open_windows);
+        assert_after(&|w| w.move_focused_window(number), open_windows);
+    }
+    for &window in open_windows {
+        assert_after(&|w| w.focus_window(window).unwrap(), open_windows);
+        let mut others = open_windows.to_vec();
+        others.retain(|&other| other != window);
+        assert_after(&|w| w.close_window(window).unwrap(), &others);
+    }
+}
+
+#[test]
+fn no_sequence_of_operations_breaks_an_invariant() {
+    assert_invariants_after_each_sequence(&without_windows(), &[], 6);
 }
