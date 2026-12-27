@@ -3,8 +3,8 @@ use shell_common::{
     BAR, NOTIFICATION, NOTIFICATION_COUNT_STATUS_KEY, OBSERVER, ONE, TWO, command_id,
 };
 use shell_steps::{
-    BAR, NOTIFICATION, ONE, TWO, after, check_absent, color, focus_line, key, length, only_window,
-    place_line, shortcut, wait_for_all, wait_for_clients,
+    BAR, NOTIFICATION, ONE, SCREEN, TWO, after, check_absent, color, focus_line, key, length,
+    only_window, place_line, shortcut, wait_for_all, wait_for_clients,
 };
 
 const TWO_NEW: &str = "shell-two-new";
@@ -210,6 +210,35 @@ fn focus_window_gives_the_keyboard_to_the_window(ui: &mut UiSession) -> Result<(
     Ok(())
 }
 
+/// A command of the bar shows the first window, which covers the full screen. The second
+/// window, which had the focus before, does not get the keyboard between the two. The bar does
+/// not get the keyboard again when the full screen ends.
+fn show_a_full_screen_window_from_the_bar(ui: &mut UiSession) -> Result<(), String> {
+    shortcut(ui, &["1"], &[focus_line(ONE, true)])?;
+    key(ui, "f8", &[place_line(ONE, SCREEN)])?;
+    shortcut(ui, &["2"], &[focus_line(TWO, true)])?;
+    for command in ["1", "f2"] {
+        focus_bar(ui)?;
+        let shown = [focus_line(BAR, false), focus_line(ONE, true)];
+        let line_count = key(ui, command, &shown)?;
+        // The line of the shortcut must be the first one after the command.
+        shortcut(ui, &["2"], &[focus_line(TWO, true)])?;
+        let marker = focus_line(TWO, true);
+        let lines = &ui.transcript()[line_count..];
+        let focus_count = lines.iter().filter(|line| line.contains(&marker)).count();
+        if focus_count != 1 {
+            return Err(format!("{command}: {focus_count} lines with {marker:?}"));
+        }
+    }
+    // `GoToWorkspace` does not end the activation of the bar, but the full screen does.
+    focus_bar(ui)?;
+    key(ui, "1", &[focus_line(BAR, false), focus_line(ONE, true)])?;
+    key(ui, "f8", &[place_line(ONE, only_window())])?;
+    key(ui, "x", &[format!("{ONE}: text=x")])?;
+    shortcut(ui, &["2"], &[focus_line(TWO, true)])?;
+    Ok(())
+}
+
 /// The second window never got a key or a press. The window that its command opens gets the
 /// focus, because the event has the input of the user.
 fn start_a_command_and_close_windows(ui: &mut UiSession) -> Result<(), String> {
@@ -301,13 +330,23 @@ fn the_status_value_goes_away_with_its_program(ui: &mut UiSession) -> Result<(),
 fn a_system_client_reads_and_changes_the_windows() {
     UiRun::new("shell-state", host_env!())
         .run(|ui| {
-            open_and_change_windows(ui)?;
-            check_cell_size(ui)?;
-            move_a_window_and_press_a_cell(ui)?;
-            send_commands_from_the_bar(ui)?;
-            start_a_command_and_close_windows(ui)?;
-            change_a_status_value(ui)?;
-            check_absent(ui, 0, "FAIL")
+            open_two_windows(ui)?;
+            a_new_title_is_in_the_snapshot(ui)?;
+            the_fill_position_is_in_the_snapshot(ui)?;
+            a_cell_is_as_high_as_the_bar(ui)?;
+            move_the_second_window_to_workspace_two(ui)?;
+            a_press_on_a_cell_shows_its_workspace_before_the_release(ui)?;
+            go_to_workspace_leaves_the_keyboard_at_the_bar(ui)?;
+            focus_window_gives_the_keyboard_to_the_window(ui)?;
+            no_other_window_gets_the_keyboard_on_the_way_to_a_full_screen(ui)?;
+            the_full_screen_ends_the_activation_of_the_bar(ui)?;
+            a_command_opens_a_window_with_the_focus_and_a_wrong_command_does_nothing(ui)?;
+            a_window_draws_its_new_size_without_an_input(ui)?;
+            close_window_reaches_a_hidden_workspace(ui)?;
+            a_hidden_notification_leaves_the_keyboard_at_the_bar(ui)?;
+            a_visible_notification_gives_the_keyboard_back_to_the_bar(ui)?;
+            the_status_value_goes_away_with_its_program(ui)?;
+            ui.check_no_failure()
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }

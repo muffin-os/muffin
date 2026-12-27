@@ -132,6 +132,10 @@ impl Clients {
                 for &id in &covered {
                     self.close_popup_tree(id, screen);
                 }
+                // The covered surfaces must not take the keyboard when the full screen ends. No
+                // window gets the keyboard now, because `Effect::Focus` can follow with a
+                // different one.
+                self.seat.retain_activations(|id| !covered.contains(&id));
             }
             Effect::Snapshot(_) => self.shell.mark_snapshot_old(),
             Effect::DropOutline(outline) => {
