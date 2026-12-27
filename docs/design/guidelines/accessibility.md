@@ -14,7 +14,7 @@ One setting makes all things larger: text, icons, controls, lines, and gaps.
 | Effect | The system multiplies each pixel value in this report by the factor. |
 | Rounding | The system rounds each size and each position to a full pixel of the display. A line is 1 px or more. The system does not round text sizes. |
 | Layout | The layout does not change. A window shows less content. |
-| Applications | An application must work in a window of 240 px × 160 px at each step. |
+| Applications | An application must work at each step. It gets no promise about the size of its window. |
 
 ## Full keyboard access
 

@@ -48,7 +48,6 @@ See [shapes and spacing](../shapes-and-spacing.md).
 | `size.progress` | 4 px | This value is the height of a progress bar. |
 | `size.sidebar-min` | 168 px | This value is the smallest width of a sidebar. |
 | `size.sidebar-max` | 240 px | This value is the largest width of a sidebar. |
-| `size.window-min` | 240 px × 160 px | This value is the smallest size of a window. |
 | `scale` | 1 | This value is a factor for all pixel values. The steps are 1, 1.25, 1.5, 1.75, and 2. |
 
 ## Spacing

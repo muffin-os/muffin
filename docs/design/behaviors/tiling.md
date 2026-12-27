@@ -13,13 +13,14 @@ The default layout is the dwindle layout. Hyprland also has this layout.
 2. The split divides the longer side. A wide window splits into left and right. A high window splits into top and bottom.
 3. The new window takes the right part or the bottom part. If the user opened the window, it gets the focus.
 
-A window that an application opens by itself splits a window of that application.
+A window that an application opens by itself splits a window of the same application.
+If that application has no window on the workspace, the new window splits the largest window of the workspace.
 The new window does not get the focus. It appears with a fade of 80 ms. See [motion](motion.md).
 
 The first window of a workspace fills the workspace.
 
-If a split makes a part that is smaller than 240 px × 160 px, the system splits the largest window of the workspace.
-If no window can split, the new window opens on the next free workspace. That workspace then appears on the screen.
+A window has no smallest size. Thus there is always space for a new window.
+If the workspace has a window, a new window always splits a window on the current workspace.
 
 ## A window closes
 

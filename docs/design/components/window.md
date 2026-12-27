@@ -18,7 +18,7 @@ Windows do not overlap, and a window never floats.
 | Close button | The button is 28 px × 28 px and is at the right end. Its icon is 16 px. |
 | Line at the bottom of the title bar | 1 px |
 | Menu row | The menu row is 28 px high. This height includes the line at its bottom. See [menu](menu.md). |
-| Smallest content that an application must support | 240 px × 160 px |
+| Smallest size | A window has no smallest size. |
 
 ## Colors
 
@@ -51,6 +51,7 @@ Windows do not overlap, and a window never floats.
 - A drag on the title bar moves the window to the place of a different window. See [tiling](../behaviors/tiling.md).
 - A double press on the title bar makes the window fill the workspace. A second double press returns the window to its previous place.
 - The system shows a window in the frame after the command that opens it. The system draws the border, the title bar, and an empty content area before the application is ready. See [response](../behaviors/response.md).
+- An application gets no promise about the size of its window. A window that is too small cuts off its content.
 - When an application does not answer for 2 seconds, the title shows `(no answer)` after the name. The close button stays active.
 - In a window without the focus, each accent part of the content uses its gray role. See [focus](../behaviors/focus.md).
 - While a system overlay has the keyboard, all windows have the look without the focus. The [launcher](launcher.md) is such an overlay.

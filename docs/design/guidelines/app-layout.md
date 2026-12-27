@@ -43,9 +43,11 @@ The system gives the window its size, and the size changes frequently. An applic
 | 960 px or more | It shows all areas. Text in a paragraph keeps its longest line and stays at the left. |
 | 480 px to 959 px | It shows all areas. A table hides its least important columns. |
 | Less than 480 px | It hides the sidebar. A button in the toolbar shows the sidebar in the place of the content. Toolbar buttons show icons only. |
-| The smallest width is 240 px. | It continues to show the content and the menu row. Menu titles that do not fit go behind the `more` icon. |
 
-The smallest content that an application must support is 240 px × 160 px.
+Menu titles that do not fit go behind the `more` icon.
+
+A window has no smallest size, and an application gets no promise about the size of its window.
+A window that is too small cuts off its content.
 
 ## Rules
 
