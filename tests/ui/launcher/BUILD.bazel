@@ -1,0 +1,43 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//tests/ui:defs.bzl", "ui_test")
+
+# The name of the program file selects the window or the bar.
+rust_binary(
+    name = "program",
+    srcs = ["program.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "@user_crates//egui",
+    ],
+)
+
+# The launcher starts `songs` and `settings`.
+ui_test(
+    name = "launcher",
+    contents = {
+        "etc/muffin/settings.yaml": "theme: light\n",
+        "home/Muffin-recipe.txt": "",
+        "home/muffin.png": "",
+        "usr/share/applications/songs.yaml": "name: Music\nexec: /bin/songs\nicon: volume\nkeywords: [tunes]\n",
+        "usr/share/applications/notes.yaml": "name: Notes\nexec: /bin/notes\nicon: note\n",
+        "usr/share/applications/settings.yaml": "name: Settings\nexec: /bin/settings\nicon: settings\n",
+        "var/lib/muffin/launcher-recent": "setting\tscale\n",
+    },
+    files = {
+        "bin/bar": ":program",
+        "bin/launcher": "//userspace/system/launcher",
+        "bin/songs": ":program",
+        "bin/notes": ":program",
+        "bin/settings": ":program",
+    },
+    services = [
+        "bar",
+        "launcher",
+        "notes",
+    ],
+    deps = ["//userspace/libs/theme"],
+)
