@@ -1,0 +1,100 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "sender",
+    srcs = ["sender.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/compositor-protocol",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/notify",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "bar",
+    srcs = ["bar.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "late_compositor",
+    srcs = ["late_compositor.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    visibility = ["//tests/ui:__subpackages__"],
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/settings",
+    ],
+)
+
+rust_library(
+    name = "steps",
+    testonly = True,
+    srcs = ["steps.rs"],
+    crate_name = "notification_steps",
+    edition = "2024",
+    deps = [
+        "//tests/support",
+        "//tests/support/look",
+        "//userspace/libs/settings",
+        "//userspace/libs/theme",
+    ],
+)
+
+FILES = {
+    "bin/late-compositor": ":late_compositor",
+    "bin/notifications": "//userspace/system/notifications",
+    "bin/notify-bar": ":bar",
+    "bin/notify-mail": ":sender",
+    "bin/notify-notes": ":sender",
+}
+
+SERVICES = [
+    "notifications",
+    "notify-bar",
+    "notify-notes",
+]
+
+CONTENTS = {
+    "etc/muffin/settings.yaml": "notification.time: 30\n",
+    "usr/share/applications/notify-mail.yaml": "name: Mail\nexec: /bin/notify-mail\nicon: mail\nkeywords: [message]\n",
+}
+
+[
+    ui_test(
+        name = name,
+        contents = CONTENTS | contents,
+        files = FILES,
+        services = SERVICES,
+        deps = [
+            ":steps",
+            "//tests/support/look",
+            "//userspace/libs/settings",
+            "//userspace/libs/theme",
+        ],
+    )
+    for name, contents in {
+        "notifications": {},
+        "notifications_dark": {
+            "etc/services/compositor.yaml": "exec: /bin/late-compositor\n",
+            # The test checks the error for a source whose program is not on the disk, so the disk
+            # has no `/bin/power`.
+            "usr/share/applications/power.yaml": "name: Power\nexec: /bin/power\nicon: settings\nkeywords: [battery]\n",
+        },
+        "notifications_list": {},
+    }.items()
+]
