@@ -15,22 +15,22 @@ impl Texture for VirtioTexture {
     }
 }
 
-/// This is the outline of the place that a dragged window gets.
 struct DropOutline {
-    /// Each line has a texture as long as one side of the screen, so we can move the outline
-    /// to each place without a new texture. The place of a line cuts off its texture.
+    // Each line has a texture as long as one side of the screen. Thus we can move the outline to
+    // each place without a new texture, because the place of a line cuts off its texture.
     lines: [SurfaceId; 4],
     line_width: u32,
-    color: u32,
+    argb: u32,
 }
 
 impl DropOutline {
-    fn has_look(&self, line_width: u32, color: u32) -> bool {
-        (self.line_width, self.color) == (line_width, color)
+    fn has_look(&self, line_width: u32, argb: u32) -> bool {
+        (self.line_width, self.argb) == (line_width, argb)
     }
 }
 
 pub struct Scene {
+    device: Rc<VirtioDevice>,
     backend: VirtioBackend,
     surfaces: SurfaceStack<VirtioTexture>,
     background: SurfaceId,
@@ -51,7 +51,7 @@ impl Scene {
         let picture = Canvas::new(device.clone(), &mut backend, picture)?;
 
         let background_texture = alloc_texture(&mut backend, width, height)?;
-        let background_queue = VirtioQueue::new(device, &background_texture)?;
+        let background_queue = VirtioQueue::new(device.clone(), &background_texture)?;
         let mut surfaces = SurfaceStack::new(width, height);
         let background = surfaces.add(Surface::new(
             background_texture,
@@ -66,6 +66,7 @@ impl Scene {
             surfaces,
             background,
             background_queue,
+            drop_outline: None,
             picture,
         };
         scene.set_background_color(background_argb)?;
@@ -78,65 +79,61 @@ impl Scene {
         Ok(())
     }
 
-    /// Shows an outline with this color and this line width inside `place`, above all
-    /// windows. `color` is an opaque `0xAARRGGBB` pixel. It replaces the outline of the last
+    /// Shows an outline inside `place`, above all windows. It replaces the outline of the last
     /// call.
-    pub fn show_drop_outline(&mut self, place: Rect, line_width: u32, color: u32) -> Result<()> {
-        let is_same_look = self
-            .drop_outline
-            .as_ref()
-            .is_some_and(|outline| outline.has_look(line_width, color));
-        if !is_same_look {
-            self.hide_drop_outline();
-            self.drop_outline = Some(self.new_drop_outline(line_width, color)?);
-        }
-        if let Some(DropOutline { lines, .. }) = &self.drop_outline {
-            for (line, place) in lines.iter().zip(outline::lines(place, line_width)) {
-                self.surfaces.set_place(line, place);
+    pub fn show_drop_outline(
+        &mut self,
+        place: Rect,
+        line_width: u32,
+        opaque_argb: u32,
+    ) -> Result<()> {
+        let outline = match self.drop_outline.take() {
+            Some(outline) if outline.has_look(line_width, opaque_argb) => outline,
+            old => {
+                if let Some(old) = old {
+                    self.remove_drop_outline(old);
+                }
+                self.show_full_screen_outline(line_width, opaque_argb)?
             }
+        };
+        for (line, place) in outline.lines.iter().zip(outline::lines(place, line_width)) {
+            self.surfaces.set_place(line, place);
         }
+        self.drop_outline = Some(outline);
         Ok(())
     }
 
     pub fn hide_drop_outline(&mut self) {
-        if let Some(DropOutline { lines, .. }) = self.drop_outline.take() {
-            for line in lines {
-                self.surfaces.remove(line);
-            }
+        if let Some(outline) = self.drop_outline.take() {
+            self.remove_drop_outline(outline);
         }
     }
 
-    /// Makes the visible lines of an outline around the full screen.
-    fn new_drop_outline(&mut self, line_width: u32, color: u32) -> Result<DropOutline> {
-        let screen = Rect {
-            x: 0,
-            y: 0,
-            width: self.picture.width(),
-            height: self.picture.height(),
-        };
-        let [top, bottom, left, right] = outline::lines(screen, line_width);
-        let mut add_line = |rect| self.add_filled(rect, Layer::DropOutline, color);
+    fn remove_drop_outline(&mut self, outline: DropOutline) {
+        for line in outline.lines {
+            self.surfaces.remove(line);
+        }
+    }
+
+    fn show_full_screen_outline(&mut self, line_width: u32, argb: u32) -> Result<DropOutline> {
+        let [top, bottom, left, right] = outline::lines(self.surfaces.screen(), line_width);
+        let mut show_line = |rect| self.show_filled_surface(rect, Layer::DropOutline, argb);
         Ok(DropOutline {
             lines: [
-                add_line(top)?,
-                add_line(bottom)?,
-                add_line(left)?,
-                add_line(right)?,
+                show_line(top)?,
+                show_line(bottom)?,
+                show_line(left)?,
+                show_line(right)?,
             ],
             line_width,
-            color,
+            argb,
         })
     }
 
-    /// Adds a visible surface above the other surfaces of `layer`, and fills its texture with
-    /// `color`, an `0xAARRGGBB` pixel.
-    fn add_filled(&mut self, rect: Rect, layer: Layer, color: u32) -> Result<SurfaceId> {
+    fn show_filled_surface(&mut self, rect: Rect, layer: Layer, argb: u32) -> Result<SurfaceId> {
         let id = self.add(rect, layer, Opacity::OPAQUE)?;
         let texture = self.surfaces.get(&id).texture();
-        let _fence = VirtioQueue::new(self.device.clone(), texture)?.submit(|rec| {
-            rec.clear(color);
-            Ok(())
-        })?;
+        fill(&mut VirtioQueue::new(self.device.clone(), texture)?, argb)?;
         self.surfaces.show(&id);
         Ok(id)
     }

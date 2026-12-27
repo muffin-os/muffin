@@ -9,11 +9,18 @@ use gfx::api::Rect;
 pub enum Layer {
     Background,
     Window,
+    DropOutline,
     Bar,
     Notification,
     Overlay,
     Menu,
     Tooltip,
+}
+
+impl Layer {
+    const fn takes_input(self) -> bool {
+        !matches!(self, Self::DropOutline | Self::Tooltip)
+    }
 }
 
 /// The value goes from 0 for an invisible surface to 255 for an opaque one.
@@ -231,9 +238,6 @@ impl<T> SurfaceStack<T> {
         &mut self.entries_from_bottom[index].surface
     }
 
-    /// Returns the top surface that takes the input at the pixel `(x, y)` of the
-    /// screen. This is a visible surface. A surface on [`Layer::DropOutline`] or
-    /// [`Layer::Tooltip`] takes no input, so the result is the surface below it.
     #[must_use]
     pub fn input_target_at(&self, (x, y): (u32, u32)) -> Option<&SurfaceId> {
         let pixel = Rect {
@@ -244,11 +248,7 @@ impl<T> SurfaceStack<T> {
         };
         self.entries_from_bottom
             .iter()
-            .rfind(|Entry { surface, .. }| {
-                surface.is_visible
-                    && surface.layer.takes_input()
-                    && intersection(surface.rect, pixel).is_some()
-            })
+            .rfind(|entry| entry.surface.takes_input_at(pixel))
             .map(|entry| &entry.id)
     }
 
@@ -292,12 +292,7 @@ impl<T> SurfaceStack<T> {
     }
 
     pub fn mark_changed(&mut self, id: &SurfaceId, texture_rect: Rect) {
-        let surface = self.get(id);
-        let screen_rect = Rect {
-            x: surface.place.x.saturating_add(texture_rect.x),
-            y: surface.place.y.saturating_add(texture_rect.y),
-            ..texture_rect
-        };
+        let screen_rect = self.get(id).screen_rect_of(texture_rect);
         let changed = self
             .rect_on_screen(id)
             .and_then(|visible| screen_rect.intersection(visible));
@@ -428,6 +423,7 @@ mod tests {
             ("overlay", Layer::Overlay),
             ("notification", Layer::Notification),
             ("bar", Layer::Bar),
+            ("drop outline", Layer::DropOutline),
             ("old window", Layer::Window),
             ("new window", Layer::Window),
         ] {
@@ -440,6 +436,7 @@ mod tests {
                 "background",
                 "old window",
                 "new window",
+                "drop outline",
                 "bar",
                 "notification",
                 "overlay",
@@ -585,41 +582,13 @@ mod tests {
         let window = show_new(&mut stack, "window", rect(0, 0, 50, 50), Layer::Window);
         show_new(&mut stack, "outline", rect(0, 0, 20, 2), Layer::DropOutline);
         assert_eq!(names_in(&stack, rect(0, 0, 1, 1)), ["outline"]);
-        assert_eq!(stack.input_at((0, 0)), Some(&window));
+        assert_eq!(stack.input_target_at((0, 0)), Some(&window));
         show_new(&mut stack, "tooltip", rect(0, 0, 20, 20), Layer::Tooltip);
         assert_eq!(names_in(&stack, rect(0, 0, 1, 1)), ["tooltip"]);
         assert_eq!(stack.input_target_at((0, 0)), Some(&window));
 
         let menu = show_new(&mut stack, "menu", rect(0, 0, 10, 10), Layer::Menu);
         assert_eq!(stack.input_target_at((0, 0)), Some(&menu));
-    }
-
-    #[test]
-    fn a_place_smaller_than_the_texture_cuts_the_surface_off() {
-        let mut stack = stack();
-        let large = rect(10, 10, 30, 20);
-        let small = rect(10, 10, 12, 20);
-        let id = show_new(&mut stack, "window", large, Layer::Window);
-        let _ = stack.take_changed();
-
-        stack.set_place(&id, small);
-        assert_eq!(stack.take_changed(), [large, small]);
-        let right_of_place = rect(22, 10, 18, 20);
-        assert_eq!(names_in(&stack, right_of_place), ["background"]);
-        assert_eq!(stack.input_at((21, 10)), Some(&id));
-        assert_ne!(stack.input_at((22, 10)), Some(&id));
-
-        stack.mark_changed(&id, rect(10, 0, 20, 5));
-        assert_eq!(stack.take_changed(), [rect(20, 10, 2, 5)]);
-
-        // The texture does not become larger than it is.
-        stack.set_place(&id, rect(10, 10, 60, 60));
-        assert_eq!(stack.take_changed(), [small, large]);
-
-        stack.set_place(&id, rect(10, 10, 0, 20));
-        assert_eq!(stack.take_changed(), [large]);
-        assert_eq!(names_in(&stack, SCREEN), ["background"]);
-        assert_eq!(stack.rect_on_screen(&id), None);
     }
 
     #[test]

@@ -1,11 +1,9 @@
-//! This crate makes the picture that the compositor shows. [`stack`] holds the
-//! surfaces in their fixed order. `Scene` draws them into one texture, and
-//! `Screen` copies that texture to the display and draws the cursor on top.
-//!
-//! [`stack`] and [`fade`] have no device code, so they build and test on the
-//! host. The types that draw exist only for muffin.
+//! This crate makes the picture that the compositor shows. `Scene` draws the surfaces of a
+//! [`stack::SurfaceStack`] into one texture. `Screen` copies that texture to the display and draws
+//! the cursor on top, so a movement of the cursor does not draw the surfaces again.
 
 pub mod fade;
+pub mod outline;
 pub mod stack;
 
 #[cfg(target_os = "muffin")]
