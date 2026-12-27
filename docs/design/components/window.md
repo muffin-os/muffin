@@ -26,6 +26,7 @@ Windows do not overlap, and a window never floats.
 |---|---|---|---|
 | Content | `surface` | `slate-50` | `slate-900` |
 | Border, without the focus | `border` | `slate-300` | `slate-700` |
+| Line at the bottom of the title bar, without the focus | `border` | `slate-300` | `slate-700` |
 | Title bar, without the focus | `surface-raised` | `slate-100` | `slate-800` |
 | Title and icons, without the focus | `text` | `slate-900` | `slate-100` |
 | Border and line at the bottom of the title bar, with the focus | `accent-border` | `peach-600` | `peach-300` |

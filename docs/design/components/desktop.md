@@ -28,6 +28,7 @@ The desktop has no icons, no dock, and no taskbar.
 | Dots | `desktop-pattern` | `slate-300` | `slate-800` |
 | Title of the hint | `text` | `slate-900` | `slate-100` |
 | Text of the hint | `text-muted` | `slate-600` | `slate-400` |
+| Text of a key cap | `text` | `slate-900` | `slate-100` |
 | Fill of a key cap | `surface-sunken` | `white` | `slate-950` |
 | Outline of a key cap, 1 px | `border-strong` | `slate-500` | `slate-400` |
 

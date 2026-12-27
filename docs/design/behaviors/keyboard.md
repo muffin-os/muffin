@@ -54,7 +54,7 @@ Each shortcut has the value that the user sets. The search also finds the shortc
 
 The search field gets the focus immediately. `Esc` closes the sheet. While the sheet is open, no window has the accent.
 
-A key cap is 20 px high. Its text is 12 px, and its padding is 8 px at the left and the right.
+A key cap is 20 px high. Its text is 12 px and uses `text`. Its padding is 8 px at the left and the right.
 It has a `surface-sunken` fill and a 1 px `border-strong` outline.
 
 ## Rules

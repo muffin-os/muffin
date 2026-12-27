@@ -37,6 +37,7 @@ It shows where the user is, which window has the focus, and the state of the sys
 | Line at the bottom | `border` | `slate-300` | `slate-700` |
 | Text and icons | `text` | `slate-900` | `slate-100` |
 | Number of a workspace | `text` | `slate-900` | `slate-100` |
+| The `dot` icon of a workspace that needs attention | `info-text` | `sky-700` | `sky-300` |
 | Fill of the active workspace | `accent` | `peach-300` | `peach-300` |
 | Text and icons of the active workspace | `on-accent` | `slate-900` | `slate-900` |
 | Line below the active workspace | `on-accent` | `slate-900` | `slate-900` |

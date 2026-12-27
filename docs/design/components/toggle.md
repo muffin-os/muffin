@@ -35,7 +35,7 @@ A toggle sets one function to on or off. The change applies immediately.
 | hover | When the toggle is off, the track is `fill` (`slate-200` / `slate-700`). When it is on, the track is `accent-hover` (`peach-400` / `peach-200`). |
 | focus | A 2 px [focus ring](../behaviors/focus.md) is around the track, with a 2 px gap. |
 | pressed | When the toggle is off, the track is `fill-hover` (`slate-300` / `slate-600`). When it is on, the track is `accent-pressed` (`peach-500` / `peach-400`). |
-| disabled | The track has no fill. It has a dashed 1 px outline in `border-strong` (`slate-500` / `slate-400`). The thumb is in `text-disabled` (`slate-400` / `slate-600`). |
+| disabled | The track has no fill. It has a dashed 1 px outline in `border-strong` (`slate-500` / `slate-400`). The thumb and the label are in `text-disabled` (`slate-400` / `slate-600`). |
 
 ## Rules
 

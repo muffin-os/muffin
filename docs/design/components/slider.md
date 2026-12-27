@@ -35,7 +35,7 @@ A slider sets a value in a range, for example the volume.
 | hover | The fill of the thumb is `accent-hover` (`peach-400` / `peach-200`). |
 | focus | A 2 px [focus ring](../behaviors/focus.md) is around the thumb, with a 2 px gap. |
 | pressed | The fill of the thumb is `accent-pressed` (`peach-500` / `peach-400`). The thumb follows the cursor. |
-| disabled | The full track is a dashed 2 px line in `border-strong` (`slate-500` / `slate-400`). The thumb has no fill. It has a dashed 1 px outline in `border-strong`. |
+| disabled | The full track is a dashed 2 px line in `border-strong` (`slate-500` / `slate-400`). The thumb has no fill. It has a dashed 1 px outline in `border-strong`. The value text is in `text-disabled` (`slate-400` / `slate-600`). |
 
 ## Rules
 
