@@ -102,7 +102,7 @@ impl Surface {
     }
 }
 
-fn key_event(key: Key, pressed: bool) -> Event {
+pub(crate) fn key_event(key: Key, is_pressed: bool) -> Event {
     Event::Key {
         key,
         physical_key: None,

@@ -114,13 +114,21 @@ impl List {
         rows.choice
     }
 
-    /// Removes the closed notifications and adds the new ones at the end.
     fn update_rows(&mut self, center: &Center) {
+        let focused_id = match self.focus.target() {
+            Target::Row(row) => self.rows.get(row).copied(),
+            Target::QuietModeToggle => None,
+        };
+        // Each notification of the last update has a row, and a new one has a higher id than all of
+        // them.
+        let last_known = self.rows.iter().max().copied();
         self.rows.retain(|id| center.entry(*id).is_some());
-        for entry in center.entries() {
-            if !self.rows.contains(&entry.id) {
-                self.rows.push(entry.id);
-            }
+        let ids = center.entries().iter().map(|entry| entry.id);
+        self.rows.extend(ids.filter(|id| Some(*id) > last_known));
+        // The focus stays on its notification. When that one closed, the focus stays at the place
+        // of the row, so the next notification gets it.
+        if let Some(row) = self.rows.iter().position(|id| Some(*id) == focused_id) {
+            *self.focus.target_mut() = Target::Row(row);
         }
     }
 
@@ -153,18 +161,25 @@ impl List {
             // shows the ring at that place.
             ctx.request_discard("the focus moved in the list of the notifications");
         }
-        match target.or(focused) {
-            Some(focus) => self.focus = Some(focus),
-            // The control with the focus is gone or disabled. The row that has its place now
-            // gets the focus. The last row gets it when that place is empty.
-            None => {
-                self.wanted = self.focus.or(Some(Target::Row(0)));
-                ctx.request_repaint();
-            }
-        }
+        self.focus = if let Some(target) = requested.or(focused) {
+            Focus::On(target)
+        } else {
+            // The control with the focus closed, or it is disabled.
+            ctx.request_repaint();
+            Focus::Requested(self.focus.target())
+        };
     }
 
-    /// Returns the row that has the focus, and the choice of the user.
+    fn can_get_focus_with_next_key(&self, row: usize) -> bool {
+        // `Tab` and `Shift`+`Tab` move the focus from the toggle to these two rows.
+        let is_first_or_last = row == 0 || row + 1 == self.rows.len();
+        let is_near_focus = match self.focus.target() {
+            Target::Row(focused_row) => row.abs_diff(focused_row) <= 1,
+            Target::QuietModeToggle => false,
+        };
+        is_first_or_last || is_near_focus
+    }
+
     fn show_rows(
         &self,
         ui: &mut Ui,
@@ -192,23 +207,27 @@ impl List {
         clock: Clock,
         requested: Option<Target>,
     ) -> RowsOutput {
-        let notification_height =
-            style::appearance(ui.ctx()).length(Length::SizeNotificationHeight);
+        let height = style::appearance(ui.ctx()).length(Length::SizeNotificationHeight);
         let mut output = RowsOutput {
             focused_row: None,
             choice: None,
         };
         let entries = self.rows.iter().filter_map(|id| center.entry(*id));
         for (row, entry) in entries.enumerate() {
-            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), notification_height));
+            let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
             // A frame that adds each row of a long list is slow. A key can move the focus only to a
             // row that the frame adds, so we also add the hidden rows that the next key can reach.
             let is_visible = ui.clip_rect().intersects(rect);
-            if !is_visible && !self.is_near_focus(index) {
+            if !is_visible && !self.can_get_focus_with_next_key(row) {
                 continue;
             }
-            let Some(entry) = center.entry(*id) else {
-                continue;
+            if row > 0 {
+                paint_line_at_top(ui, rect);
+            }
+            let card = Card {
+                entry,
+                kind: CardKind::ListRow,
+                clock,
             };
             let card = card.show(ui, rect);
             if requested == Some(Target::Row(row)) {
@@ -281,17 +300,29 @@ fn show_empty_list_text(ui: &mut Ui, rect: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use egui::{Pos2, pos2};
-    use muffin_settings::Scale;
+    use std::ops::Range;
+
+    use egui::{Event, MouseWheelSource, MouseWheelUnit, Pos2, Shape, TouchPhase, pos2};
+    use muffin_settings::{Choice as _, Scale};
     use muffin_theme::Base;
 
     use super::*;
-    use crate::center::SenderId;
-    use crate::center::tests::{RULES, add, notification};
-    use crate::testing::{CLOCK, Surface, appearance, texts};
+    use crate::center::tests::{CONNECTION, RULES, add, notification};
+    use crate::testing::{CLOCK, Surface, appearance, key_event, painted_texts};
 
-    /// The first row starts below the outline and the header.
-    const FIRST_ROW: f32 = 1.0 + 44.0;
+    const OUTLINE_WIDTH: f32 = 1.0;
+    const HEADER_HEIGHT: f32 = 44.0;
+    const ROW_HEIGHT: f32 = 80.0;
+    const TITLE_MARGIN: f32 = 12.0;
+    const FIRST_ROW_TOP: f32 = OUTLINE_WIDTH + HEADER_HEIGHT;
+    const FOCUS_STOPS_PER_ROW: usize = 3;
+    const FIRST_ROW_MIDDLE: f32 = FIRST_ROW_TOP + ROW_HEIGHT / 2.0;
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct ShownRow {
+        title: String,
+        top: f32,
+    }
 
     struct OpenList {
         surface: Surface,
@@ -384,6 +415,65 @@ mod tests {
                 .collect()
         }
 
+        fn view(&self) -> Range<f32> {
+            FIRST_ROW_TOP..FIRST_ROW_TOP + ROW_HEIGHT * self.rows_in_view as f32
+        }
+
+        fn fully_visible_titles(&mut self) -> Vec<String> {
+            let view = self.view();
+            self.shown_rows()
+                .into_iter()
+                .filter(|row| row.top >= view.start && row.top + ROW_HEIGHT <= view.end)
+                .map(|row| row.title)
+                .collect()
+        }
+
+        #[track_caller]
+        fn assert_visible_row_has_focus(&mut self, title: &str) {
+            assert_eq!(self.focused_title(), Some(title));
+            let rows = self.shown_rows();
+            let row = rows.iter().find(|row| row.title == title).unwrap();
+            // The view moves only until the button with the focus is visible, so it can hide an
+            // edge of the row.
+            let middle = row.top + ROW_HEIGHT / 2.0;
+            assert!(self.view().contains(&middle), "{title}: {rows:?}");
+        }
+
+        #[track_caller]
+        fn assert_toggle_has_focus(&self) {
+            assert_eq!(self.list.focus, Focus::On(Target::QuietModeToggle));
+        }
+
+        fn press_tab(&mut self, modifiers: Modifiers) {
+            for pressed in [true, false] {
+                let mut event = key_event(Key::Tab, pressed);
+                if let Event::Key {
+                    modifiers: held, ..
+                } = &mut event
+                {
+                    *held = modifiers;
+                }
+                self.show(|surface, show| surface.frame(vec![event], show).0);
+            }
+        }
+
+        fn turn_wheel_up(&mut self, steps: f32) {
+            let wheel = Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(0.0, steps),
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            };
+            for event in [Event::PointerMoved(pos2(100.0, FIRST_ROW_MIDDLE)), wheel] {
+                self.show(|surface, show| surface.frame(vec![event], show).0);
+            }
+        }
+
+        fn turn_wheel_down(&mut self, steps: f32) {
+            self.turn_wheel_up(-steps);
+        }
+
         fn focused_title(&self) -> Option<&str> {
             let Focus::On(Target::Row(row)) = self.list.focus else {
                 return None;
@@ -399,10 +489,16 @@ mod tests {
         }
     }
 
-    fn rows(titles: &[&str]) -> Vec<(String, f32)> {
-        let place =
-            |(index, title): (usize, &&str)| ((*title).to_owned(), FIRST_ROW + 80.0 * index as f32);
-        titles.iter().enumerate().map(place).collect()
+    fn titles_from_newest(count: usize) -> Vec<String> {
+        (0..count).rev().map(|index| index.to_string()).collect()
+    }
+
+    fn rows_from_the_top(titles: &[&str]) -> Vec<ShownRow> {
+        let row = |(index, title): (usize, &&str)| ShownRow {
+            title: (*title).to_owned(),
+            top: FIRST_ROW_TOP + ROW_HEIGHT * index as f32,
+        };
+        titles.iter().enumerate().map(row).collect()
     }
 
     #[test]
@@ -490,8 +586,132 @@ mod tests {
         open.press_key(Key::ArrowDown);
         open.press_key(Key::ArrowDown);
 
-        let titles = open.titles();
-        assert!(titles.contains(&("a".to_owned(), FIRST_ROW)), "{titles:?}");
+        assert_eq!(open.fully_visible_titles(), ["a"]);
+    }
+
+    #[test]
+    fn given_many_rows_when_shown_then_only_rows_in_the_view_and_near_the_focus() {
+        let titles = titles_from_newest(102);
+        let mut open = OpenList::with_notification_count(102, 4);
+        let (row_below_view, last_row, rows_beside_focus) = (1, 1, 2);
+        let max_count = 4 + row_below_view + last_row;
+        let rows = open.shown_rows();
+        assert!(rows.len() <= max_count, "{rows:?}");
+        assert_eq!(open.fully_visible_titles(), titles[..4]);
+
+        for _ in 0..50 {
+            open.press_key(Key::ArrowDown);
+        }
+        assert_eq!(open.focused_title(), Some(titles[50].as_str()));
+        assert_eq!(open.fully_visible_titles(), titles[47..51]);
+        let first_row = 1;
+        let max_count = 4 + first_row + last_row + rows_beside_focus;
+        let rows = open.shown_rows();
+        assert!(rows.len() <= max_count, "{rows:?}");
+
+        open.turn_wheel_down(20.0);
+        assert_eq!(open.fully_visible_titles(), titles[68..72]);
+        assert_eq!(open.focused_title(), Some(titles[50].as_str()));
+        open.press_key(Key::ArrowUp);
+        assert_eq!(open.fully_visible_titles(), titles[49..53]);
+        assert_eq!(open.focused_title(), Some(titles[49].as_str()));
+    }
+
+    #[test]
+    fn given_many_rows_when_tab_pressed_then_each_row_in_its_order() {
+        let count = 12;
+        let titles = titles_from_newest(count);
+        let mut open = OpenList::with_notification_count(count, 2);
+        let stops: Vec<Target> = (0..count)
+            .flat_map(|row| [Target::Row(row); FOCUS_STOPS_PER_ROW])
+            .chain([Target::QuietModeToggle])
+            .collect();
+        let assert_focus = |open: &mut OpenList, step: usize| match stops[step % stops.len()] {
+            Target::Row(row) => open.assert_visible_row_has_focus(&titles[row]),
+            Target::QuietModeToggle => open.assert_toggle_has_focus(),
+        };
+
+        for step in 1..=2 * stops.len() {
+            open.press_tab(Modifiers::NONE);
+            assert_focus(&mut open, step);
+        }
+        for step in (0..2 * stops.len()).rev() {
+            open.press_tab(Modifiers::SHIFT);
+            assert_focus(&mut open, step);
+        }
+    }
+
+    #[test]
+    fn given_rows_moved_with_the_wheel_when_tab_pressed_then_next_place_after_the_focus() {
+        let mut open = OpenList::with_notification_count(12, 2);
+        open.turn_wheel_down(100.0);
+        assert_eq!(open.fully_visible_titles(), ["1", "0"]);
+        open.press_tab(Modifiers::NONE);
+        open.assert_visible_row_has_focus("11");
+
+        for _ in 0..FOCUS_STOPS_PER_ROW {
+            open.press_tab(Modifiers::NONE);
+        }
+        open.assert_visible_row_has_focus("10");
+        open.press_tab(Modifiers::NONE);
+        open.turn_wheel_down(100.0);
+        open.press_tab(Modifiers::NONE);
+        open.assert_visible_row_has_focus("9");
+        open.turn_wheel_down(100.0);
+        open.press_tab(Modifiers::SHIFT);
+        open.assert_visible_row_has_focus("10");
+
+        for _ in 0..3 {
+            open.press_key(Key::ArrowUp);
+        }
+        open.assert_toggle_has_focus();
+        open.press_tab(Modifiers::SHIFT);
+        open.assert_visible_row_has_focus("0");
+        open.press_tab(Modifiers::NONE);
+        open.assert_toggle_has_focus();
+        open.press_tab(Modifiers::NONE);
+        open.assert_visible_row_has_focus("11");
+    }
+
+    #[test]
+    fn given_page_keys_when_pressed_then_rows_move_and_focus_stays() {
+        let titles = titles_from_newest(12);
+        let mut open = OpenList::with_notification_count(12, 4);
+        let rows = open.shown_rows();
+        open.press_key(Key::PageDown);
+        assert!(!open.fully_visible_titles().contains(&titles[0]));
+        assert_eq!(open.focused_title(), Some(titles[0].as_str()));
+        open.press_key(Key::PageUp);
+        assert_eq!(open.shown_rows(), rows);
+    }
+
+    #[test]
+    fn given_moved_rows_when_notifications_come_and_go_then_place_and_focus_stay() {
+        let titles = titles_from_newest(20);
+        let mut open = OpenList::with_notification_count(20, 4);
+        for _ in 0..10 {
+            open.press_key(Key::ArrowDown);
+        }
+        open.turn_wheel_up(20.0);
+        assert_eq!(open.fully_visible_titles(), titles[..4]);
+        add(&mut open.center, notification("new"));
+        open.run_frame();
+        assert_eq!(open.fully_visible_titles(), titles[..4]);
+        assert_eq!(open.focused_title(), Some(titles[10].as_str()));
+
+        for title in &titles[..3] {
+            open.center.close(open.id(title));
+        }
+        open.run_frame();
+        assert_eq!(open.fully_visible_titles(), titles[3..7]);
+        assert_eq!(open.focused_title(), Some(titles[10].as_str()));
+        open.press_key(Key::ArrowDown);
+        assert_eq!(open.focused_title(), Some(titles[11].as_str()));
+
+        for _ in 0..20 {
+            open.press_key(Key::ArrowDown);
+        }
+        assert_eq!(open.focused_title(), Some("new"));
     }
 
     #[test]
@@ -504,7 +724,7 @@ mod tests {
         let close = ListChoice::Notification(a, Choice::Close);
         assert_eq!(open.click(pos2(335.0, FIRST_ROW_TOP + 20.0)), Some(close));
         let source = ListChoice::Notification(a, Choice::OpenSource);
-        assert_eq!(open.click(pos2(100.0, FIRST_ROW + 40.0)), Some(source));
+        assert_eq!(open.click(pos2(100.0, FIRST_ROW_MIDDLE)), Some(source));
     }
 
     #[test]

@@ -107,7 +107,6 @@ pub enum TimeOnScreen {
 #[derive(Debug)]
 pub struct Center {
     rules: Rules,
-    /// The newest notification is at the end.
     entries: Vec<Entry>,
     last_id: u64,
 }
@@ -136,7 +135,19 @@ impl Center {
 
     #[must_use]
     pub fn entry(&self, id: NotificationId) -> Option<&Entry> {
-        self.entries.iter().find(|entry| entry.id == id)
+        self.index_of(id).map(|index| &self.entries[index])
+    }
+
+    fn index_of(&self, id: NotificationId) -> Option<usize> {
+        // `add` gives each notification a higher id than the one before it.
+        self.entries
+            .binary_search_by_key(&id, |entry| entry.id)
+            .ok()
+    }
+
+    #[must_use]
+    pub fn is_on_screen(&self, id: NotificationId) -> bool {
+        self.entry(id).is_some_and(Entry::is_on_screen)
     }
 
     pub fn add(
