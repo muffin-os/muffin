@@ -41,8 +41,8 @@ A theme must obey these rules. The system refuses a theme that does not obey the
 | `on-accent` must have this minimum ratio on `accent`, `accent-hover`, and `accent-pressed`. | 4.5:1 |
 | `accent-border` and `border-strong` must have this minimum ratio against `surface`, `surface-raised`, and `surface-sunken`. | 3:1 |
 | `accent-border` must have this minimum ratio against `desktop`. | 3:1 |
-| `size.row` | 24 px |
-| `text.caption` | 11 px |
+| `size.row` | The value is 24 px or more. |
+| `text.caption` | The size is 11 px or more. |
 | `time.fade` | The value is 100 ms or less. |
 | `time.tooltip-delay` and `time.progress-delay` | The value is from 0 ms to 1000 ms. |
 | `time.caret-blink` | The value is 0 ms, or it is 500 ms or more. |
