@@ -1,0 +1,53 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_binary(
+    name = "bar",
+    srcs = ["bar.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "window",
+    srcs = ["window.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/theme",
+        "//userspace/libs/ui",
+        "@user_crates//egui",
+    ],
+)
+
+PLAIN_THEME = "{ name: plain, base: light, tokens: { desktop.pattern: none } }"
+
+ui_test(
+    name = "desktop",
+    contents = {
+        "etc/muffin/themes/plain.yaml": PLAIN_THEME,
+    },
+    files = {
+        "bin/desktop": "//userspace/system/desktop",
+        "bin/desktop-bar": ":bar",
+        "bin/desktop-one": ":window",
+        "bin/desktop-two": ":window",
+    },
+    rustc_env = {"PLAIN_THEME": PLAIN_THEME},
+    services = [
+        "desktop",
+        "desktop-bar",
+    ],
+    deps = [
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
