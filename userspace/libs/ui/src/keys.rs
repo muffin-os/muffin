@@ -40,15 +40,13 @@ use crate::states::Activity;
 /// always gets `Space` and the arrow keys.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OwnKeys {
-    /// `Enter` does not activate the primary button. This is for a list, which
-    /// opens its current row, and for a text with more than one line. A
-    /// `TextEdit::singleline` also needs `return_key(None)`. Without it, the
-    /// input loses the focus after `Enter`.
-    pub enter: bool,
-    /// `Tab` does not move the focus. This is for a terminal. `Shift`+`Tab`
-    /// still moves the focus if the window has a different stop, so the user can
-    /// leave the control.
-    pub tab: bool,
+    /// `Enter` does not activate the primary button. A `TextEdit::singleline` also
+    /// needs `return_key(None)`. Without it, the input loses the focus after
+    /// `Enter`.
+    pub uses_enter: bool,
+    /// `Tab` does not move the focus. `Shift`+`Tab` still moves the focus if the
+    /// window has a different stop, so the user can leave the control.
+    pub uses_tab: bool,
 }
 
 /// The key that moved the focus to a control.
