@@ -152,35 +152,49 @@ impl InputMapper {
 /// `frame_end` returns the number of events at the start of `events` that go
 /// into one frame. The other events go into the next frames.
 ///
-/// A frame ends after the first press of Enter, and after the first copy or cut.
-/// A frame also ends before the window loses the focus, unless that loss is the
-/// first event.
+/// Each press or release of a key or of a mouse button is the first event of its
+/// frame. Each copy, each cut, each paste, and each loss of the window focus also
+/// is the first event of its frame. A motion of the pointer starts a new frame if
+/// the event before it is in the frame of a mouse button. All other events, for
+/// example text, go into the frame of the event before them.
 #[cfg(any(target_os = "muffin", test))]
 pub(crate) fn frame_end(events: &[EguiEvent]) -> usize {
-    events
-        .iter()
-        .enumerate()
-        .find_map(|(index, event)| match event {
-            // A single-line `TextEdit` loses the focus at Enter and ignores the
-            // remaining events of the frame. Thus the text that the user types
-            // after Enter must go into the next frame.
-            EguiEvent::Key {
-                key: Key::Enter,
-                pressed: true,
-                ..
-            } => Some(index + 1),
-            // egui gives the copied text at the end of the frame. A paste reads the
-            // clipboard before its frame, so it must be in a later frame.
-            EguiEvent::Copy | EguiEvent::Cut => Some(index + 1),
-            // The last focus event of a frame sets the window focus for the full
-            // frame. A `Slider` ignores its arrow keys in a frame without the
-            // window focus. Thus an arrow key from before the loss of the focus
-            // must go into an earlier frame. A split at index 0 makes an empty
-            // frame, and the queue then never gets shorter.
-            EguiEvent::WindowFocused(false) if index > 0 => Some(index),
-            _ => None,
-        })
+    // The first event is always in this frame. If the frame is empty, the queue never gets
+    // shorter.
+    (1..events.len())
+        .find(|&index| must_follow_frame(&events[index], &events[..index]))
         .unwrap_or(events.len())
+}
+
+#[cfg(any(target_os = "muffin", test))]
+fn must_follow_frame(event: &EguiEvent, frame: &[EguiEvent]) -> bool {
+    match event {
+        // Tab, Esc, Enter, and a click can change the control that gets the next event, and
+        // the change is complete only at the end of the frame. A control also does its action
+        // at most one time in a frame, so two clicks need two frames.
+        EguiEvent::Key { .. } | EguiEvent::PointerButton { .. } => true,
+        // For a press and for a release, egui uses the last position of the pointer
+        // in the frame. With a later motion in the same frame, a press could reach
+        // a neighbor, and a `Slider` could change its value after the release. A
+        // mouse button is always the first event of its frame, so the first event
+        // tells if the frame has a mouse button.
+        EguiEvent::PointerMoved(_) => matches!(frame, [EguiEvent::PointerButton { .. }, ..]),
+        // The mapper puts these events before the press of their key. A paste
+        // reads the clipboard before its frame, and egui gives the copied text at
+        // the end of a frame. Thus a paste must be in a later frame than a copy.
+        EguiEvent::Copy | EguiEvent::Cut | EguiEvent::Paste(_) => true,
+        // The last focus event of a frame sets the window focus for the full frame, and a
+        // `Slider` ignores its arrow keys without the window focus. Thus an arrow key from
+        // before the loss of the focus must be in an earlier frame.
+        EguiEvent::WindowFocused(false) => true,
+        _ => false,
+    }
+}
+
+#[cfg(any(target_os = "muffin", test))]
+fn has_pointer_button(frame: &[EguiEvent]) -> bool {
+    // A mouse button is always the first event of its frame.
+    matches!(frame, [EguiEvent::PointerButton { .. }, ..])
 }
 
 fn pointer_button(button: MouseButton) -> egui::PointerButton {
@@ -369,6 +383,14 @@ mod tests {
         SeatEvent::PointerMotion(PointerMotionEvent { x, y })
     }
 
+    fn button(state: ButtonState) -> SeatEvent {
+        SeatEvent::PointerButton(PointerButtonEvent {
+            button: MouseButton::Left,
+            state,
+            modifiers: NO_MODIFIERS,
+        })
+    }
+
     fn focus(has_focus: bool) -> SeatEvent {
         SeatEvent::Focus(FocusEvent { has_focus })
     }
@@ -540,27 +562,212 @@ mod tests {
 
         let frames = frames_of([
             typed(KEY_A, 'a'),
-            enter(KeyState::Pressed),
-            enter(KeyState::Released),
+            press(KeyCode::TAB),
             typed(KEY_C, 'c'),
-            enter(KeyState::Pressed),
+            press(KeyCode::ENTER),
+            release(KeyCode::ENTER),
+            motion(10, 20),
+            press(KeyCode::ESC),
         ]);
-        // Each typed key gives a key event and a text event.
-        assert_eq!(frames.iter().map(Vec::len).collect::<Vec<_>>(), [3, 4]);
+
+        let none = Modifiers::NONE;
+        assert_eq!(
+            frames,
+            [
+                vec![egui_press(Key::A, none), text("a")],
+                vec![egui_press(Key::Tab, none)],
+                vec![egui_press(Key::C, none), text("c")],
+                vec![egui_press(Key::Enter, none)],
+                vec![
+                    egui_release(Key::Enter),
+                    EguiEvent::PointerMoved(Pos2::new(10.0, 20.0)),
+                ],
+                vec![egui_press(Key::Escape, none)],
+            ]
+        );
         assert_eq!(frame_end(&[]), 0);
     }
 
     #[test]
-    fn a_paste_is_in_a_later_frame_than_the_copy() {
+    fn each_press_and_release_of_a_mouse_button_is_the_first_event_of_its_frame() {
+        let (down, up) = (ButtonState::Pressed, ButtonState::Released);
+        let frames = frames_of([
+            motion(1, 1),
+            motion(2, 2),
+            button(down),
+            motion(3, 3),
+            button(up),
+            button(down),
+            button(up),
+        ]);
+        let button_presses: Vec<Vec<Option<bool>>> = frames
+            .iter()
+            .map(|events| {
+                let is_pressed = |event: &EguiEvent| match event {
+                    EguiEvent::PointerButton { pressed, .. } => Some(*pressed),
+                    _ => None,
+                };
+                events.iter().map(is_pressed).collect()
+            })
+            .collect();
+        assert_eq!(
+            button_presses,
+            [
+                vec![None, None],
+                vec![Some(true)],
+                vec![None],
+                vec![Some(false)],
+                vec![Some(true)],
+                vec![Some(false)],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_motion_is_in_a_later_frame_than_the_mouse_button_before_it() {
+        // The wheel gives an event that does not start a frame.
+        let wheel = SeatEvent::PointerWheel(PointerWheelEvent {
+            steps: 1,
+            modifiers: NO_MODIFIERS,
+        });
+        let frames = frames_of([
+            motion(1, 0),
+            button(ButtonState::Pressed),
+            shift(KeyState::Pressed, true),
+            motion(2, 0),
+            shift(KeyState::Released, false),
+            motion(3, 0),
+            button(ButtonState::Released),
+            motion(4, 0),
+            motion(5, 0),
+        ]);
+
+        let motion_xs: Vec<Vec<f32>> = frames
+            .iter()
+            .map(|events| {
+                let x = |event: &EguiEvent| match event {
+                    EguiEvent::PointerMoved(position) => Some(position.x),
+                    _ => None,
+                };
+                events.iter().filter_map(x).collect()
+            })
+            .collect();
+        assert_eq!(
+            motion_xs,
+            [vec![1.0], vec![], vec![2.0, 3.0], vec![], vec![4.0, 5.0]],
+            "{frames:?}"
+        );
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct TextsAndSlider {
+        texts: [String; 2],
+        slider_value: i32,
+    }
+
+    impl TextsAndSlider {
+        fn new() -> Self {
+            Self {
+                texts: ["one two".to_owned(), String::new()],
+                slider_value: 0,
+            }
+        }
+
+        fn show(&mut self, context: &egui::Context, events: Vec<EguiEvent>) -> [egui::Rect; 3] {
+            let Self {
+                texts,
+                slider_value,
+            } = self;
+            let mut places = [egui::Rect::NOTHING; 3];
+            let input = egui::RawInput {
+                focused: true,
+                events,
+                ..egui::RawInput::default()
+            };
+            let output = context.run_ui(input, |ui| {
+                let [first, second] = texts.each_mut();
+                let slider = egui::Slider::new(&mut *slider_value, 0..=100).show_value(false);
+                places = [
+                    ui.text_edit_singleline(first).rect,
+                    ui.text_edit_singleline(second).rect,
+                    ui.add(slider).rect,
+                ];
+            });
+            output.drop_without_applying_deltas();
+            places
+        }
+
+        fn after(events: &[SeatEvent], events_per_read: usize) -> Self {
+            let context = egui::Context::default();
+            let mut controls = Self::new();
+            controls.show(&context, vec![]);
+            let mut mapper = InputMapper::new();
+            let mut pending = Vec::new();
+            for read in events.chunks(events_per_read) {
+                for &event in read {
+                    mapper.map(event, &mut pending);
+                }
+                while !pending.is_empty() {
+                    let end = frame_end(&pending);
+                    controls.show(&context, pending.drain(..end).collect());
+                }
+            }
+            controls
+        }
+    }
+
+    #[test]
+    fn a_motion_after_a_press_or_a_release_does_not_change_its_result() {
+        let [input, _, slider] = TextsAndSlider::new().show(&egui::Context::default(), vec![]);
+        let at = |position: Pos2| motion(position.x as i32, position.y as i32);
+        let right = |distance| Vec2::new(distance, 0.0);
+        let down = button(ButtonState::Pressed);
+        let up = button(ButtonState::Released);
+
+        let edge = input.left_bottom() + Vec2::new(20.0, -2.0);
+        let below = edge + Vec2::new(0.0, 14.0);
+        let press_that_leaves_the_input = [at(edge), down, at(below), up, typed(KEY_A, 'a')];
+
+        let start = input.left_center() + right(4.0);
+        let end = start + right(40.0);
+        let text_selection = [at(start), down, at(end), up, typed(KEY_A, 'a')];
+
+        let start = slider.left_center() + right(20.0);
+        let end = start + right(30.0);
+        let slider_drag_and_motion = [at(start), down, at(end), up, at(end + right(8.0))];
+
+        for events in [
+            press_that_leaves_the_input,
+            text_selection,
+            slider_drag_and_motion,
+        ] {
+            let after_single_reads = TextsAndSlider::after(&events, 1);
+            let after_one_read = TextsAndSlider::after(&events, events.len());
+            assert_ne!(after_single_reads, TextsAndSlider::new());
+            assert_eq!(after_single_reads, after_one_read);
+        }
+    }
+
+    #[test]
+    fn a_paste_is_in_a_later_frame_than_the_copy_and_than_enter() {
         let with_ctrl = |code| {
             SeatEvent::Key(KeyEvent {
                 modifiers: CTRL,
                 ..key(code, KeyState::Pressed)
             })
         };
-        let frames = frames([with_ctrl(KEY_C), with_ctrl(KEY_V)]);
-        assert_eq!(frames[0].last(), Some(&EguiEvent::Copy));
-        assert!(frames[1].contains(&EguiEvent::Paste(String::new())));
+        let enter = SeatEvent::Key(key(KeyCode::ENTER, PRESSED));
+        let frames = frames_of([press_with_ctrl(KEY_C), enter, press_with_ctrl(KEY_V)]);
+        let frame_of = |event| {
+            frames
+                .iter()
+                .position(|events| events.contains(&event))
+                .unwrap()
+        };
+        let copy = frame_of(EguiEvent::Copy);
+        let enter = frame_of(egui_press(Key::Enter, Modifiers::NONE));
+        let paste = frame_of(EguiEvent::Paste(String::new()));
+        assert!(copy < enter && enter < paste, "{frames:?}");
     }
 
     #[test]
