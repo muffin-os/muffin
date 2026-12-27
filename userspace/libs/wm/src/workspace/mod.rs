@@ -13,7 +13,8 @@
 //! };
 //! let mut workspaces = Workspaces::new(DisplayId(0), LayoutKind::Dwindle, geometry);
 //! workspaces.open_window(WindowId(1))?;
-//! workspaces.go_to(WorkspaceNumber::new(2).unwrap());
+//! let second = WorkspaceNumber::new(2).unwrap();
+//! workspaces.move_focused_window(second);
 //!
 //! assert_eq!(workspaces.focused_window(), None);
 //! workspaces.go_to(second);
@@ -329,9 +330,10 @@ impl Workspaces {
         }
     }
 
-    /// Moves the focused window to the workspace `number`. It splits the focused
-    /// window there and gets the focus of that workspace. The active workspace
-    /// stays on the screen.
+    /// Moves the focused window to the workspace `number` and gives it the focus
+    /// of that workspace. [`Layout::insert`] gives its place, with the window
+    /// that had the focus there as the target. The active workspace stays on the
+    /// screen.
     pub fn move_focused_window(&mut self, number: WorkspaceNumber) {
         if number == self.active_number {
             return;

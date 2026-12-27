@@ -148,6 +148,54 @@ fn focus_on_a_hidden_window_shows_its_workspace() {
 }
 
 #[test]
+fn moved_window_goes_to_the_other_workspace_and_the_screen_stays() {
+    let mut workspaces = with_windows_of_user(&[A, B, C]);
+    workspaces.focus_window(B).unwrap();
+
+    workspaces.move_focused_window(number(10));
+
+    assert_eq!(workspaces.active_number(), number(1));
+    assert_eq!(
+        windows_by_number(&workspaces),
+        [(1, vec![A, C]), (10, vec![B])]
+    );
+    assert_eq!(focused(&workspaces), Some(C));
+}
+
+#[test]
+fn moved_window_splits_the_focused_window_of_the_other_workspace() {
+    let mut workspaces = with_windows_of_user(&[A, B]);
+    workspaces.focus_window(A).unwrap();
+    workspaces.go_to(number(2));
+    open_by_user(&mut workspaces, C);
+
+    workspaces.move_focused_window(number(1));
+
+    assert_eq!(
+        windows_by_number(&workspaces),
+        [(1, vec![A, C, B]), (2, vec![])]
+    );
+    assert_eq!(workspaces.focused_window(), None);
+    workspaces.go_to(number(1));
+    assert_eq!(workspaces.focused_window(), Some(C));
+}
+
+#[test]
+fn move_needs_a_focused_window_and_a_different_workspace() {
+    let mut workspaces = with_windows_of_user(&[A, B]);
+    workspaces.move_focused_window(number(1));
+    assert_eq!(windows_by_number(&workspaces), [(1, vec![A, B])]);
+    assert_eq!(workspaces.focused_window(), Some(B));
+
+    workspaces.go_to(number(2));
+    workspaces.move_focused_window(number(3));
+    assert_eq!(
+        windows_by_number(&workspaces),
+        [(1, vec![A, B]), (2, vec![])]
+    );
+}
+
+#[test]
 fn window_of_the_user_splits_the_focused_window_and_gets_the_focus() {
     let mut workspaces = with_windows_of_user(&[A, B]);
     workspaces.focus_window(A).unwrap();
@@ -241,11 +289,133 @@ fn window_is_known_on_each_workspace() {
 }
 
 #[test]
-fn each_workspace_is_on_the_display_of_the_model() {
-    let mut workspaces = with_windows(&[A]);
+fn neighbor_gets_the_focus() {
+    let mut workspaces = with_windows(&[A, B, C]);
 
-    for number in WorkspaceNumber::all() {
-        workspaces.go_to(number);
-        assert_eq!(workspaces.active().display(), DISPLAY);
+    workspaces.focus_neighbor(Direction::Up);
+    assert_eq!(focused(&workspaces), Some(B));
+    workspaces.focus_neighbor(Direction::Left);
+    assert_eq!(focused(&workspaces), Some(A));
+    workspaces.focus_neighbor(Direction::Left);
+    assert_eq!(focused(&workspaces), Some(A), "A is at the left edge");
+}
+
+#[test]
+fn window_that_changes_its_place_with_its_neighbor_keeps_the_focus() {
+    let mut workspaces = with_windows(&[A, B, C]);
+
+    workspaces.exchange_with_neighbor(Direction::Left);
+    assert_eq!(windows(&workspaces), [C, B, A]);
+    assert_eq!(focused(&workspaces), Some(C));
+
+    workspaces.exchange_with_neighbor(Direction::Up);
+    assert_eq!(windows(&workspaces), [C, B, A], "C is at the top edge");
+}
+
+#[test]
+fn window_that_gets_the_focus_fills_the_workspace_in_the_fill_state() {
+    let mut workspaces = with_windows(&[A, B, C]);
+    let filled = |workspaces: &Workspaces| workspaces.active().layout().filled_window();
+
+    workspaces.toggle_fill();
+    assert_eq!(filled(&workspaces), Some(C));
+    workspaces.focus_neighbor(Direction::Right);
+    assert_eq!(filled(&workspaces), Some(A));
+    workspaces.focus_window(B).unwrap();
+    assert_eq!(filled(&workspaces), Some(B));
+    assert_eq!(focused(&workspaces), Some(B));
+
+    workspaces.toggle_fill();
+    assert_eq!(filled(&workspaces), None);
+    assert_eq!(focused(&workspaces), Some(B));
+}
+
+#[test]
+fn full_screen_ends_when_the_window_loses_the_focus_of_its_workspace() {
+    let operations: [fn(&mut Workspaces); 6] = [
+        |w| w.focus_neighbor(Direction::Left),
+        |w| open_by_user(w, C),
+        |w| w.close_window(B).unwrap(),
+        |w| w.move_focused_window(number(2)),
+        |w| w.set_full_screen(B, false).unwrap(),
+        Workspaces::toggle_fill,
+    ];
+    for operation in operations {
+        let mut workspaces = with_windows(&[A, B]);
+        workspaces.set_full_screen(B, true).unwrap();
+        assert_eq!(workspaces.active().full_screen_window(), Some(B));
+
+        operation(&mut workspaces);
+
+        for (_, workspace) in workspaces.numbered_workspaces() {
+            assert_eq!(workspace.full_screen_window(), None, "{workspace:?}");
+            assert_eq!(workspace.layout.filled_window(), None, "{workspace:?}");
+        }
     }
+}
+
+#[test]
+fn full_screen_continues_when_its_workspace_appears_again() {
+    let mut workspaces = with_windows(&[A, B]);
+    workspaces.set_full_screen(B, true).unwrap();
+
+    open_by_application(&mut workspaces, C, gallery());
+    workspaces.go_to(number(2));
+    assert_eq!(workspaces.active().full_screen_window(), None);
+    workspaces.close_window(A).unwrap();
+    workspaces.go_to(number(1));
+
+    assert_eq!(workspaces.active().full_screen_window(), Some(B));
+}
+
+#[test]
+fn full_screen_needs_the_focus_of_the_workspace() {
+    let mut workspaces = with_windows(&[A, B]);
+
+    workspaces.set_full_screen(A, true).unwrap();
+    assert_eq!(workspaces.active().full_screen_window(), None);
+
+    workspaces.go_to(number(2));
+    workspaces.set_full_screen(B, true).unwrap();
+    workspaces.go_to(number(1));
+    assert_eq!(workspaces.active().full_screen_window(), Some(B));
+    assert_eq!(
+        workspaces.set_full_screen(C, true),
+        Err(LayoutError::UnknownWindow(C))
+    );
+}
+
+#[test]
+fn new_geometry_and_new_kind_change_each_workspace() {
+    let geometry = Geometry {
+        work_area: rect(0, 0, 1000, 500),
+        gap: 10,
+        border: 1,
+    };
+    let mut workspaces = with_windows(&[A, B, C]);
+    workspaces.go_to(number(2));
+    open_by_user(&mut workspaces, D);
+
+    workspaces.set_geometry(geometry);
+    workspaces.set_layout_kind(LayoutKind::LargeAndColumn);
+
+    assert_eq!(bounds(&workspaces), [rect(10, 10, 980, 480)]);
+    workspaces.go_to(number(1));
+    let expected = [
+        rect(10, 10, 582, 480),
+        rect(602, 10, 388, 235),
+        rect(602, 255, 388, 235),
+    ];
+    assert_eq!(bounds(&workspaces), expected);
+
+    workspaces.go_to(number(3));
+    for window in [5, 6, 7].map(WindowId) {
+        open_by_user(&mut workspaces, window);
+    }
+    assert_eq!(bounds(&workspaces), expected, "workspace 3 is new");
+}
+
+#[test]
+fn workspaces_are_on_their_display() {
+    assert_eq!(without_windows().display(), DISPLAY);
 }
