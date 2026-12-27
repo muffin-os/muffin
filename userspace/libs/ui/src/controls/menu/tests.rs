@@ -1966,6 +1966,39 @@ fn given_open_menu_when_cursor_rests_on_a_disabled_title_then_reason_until_a_key
 }
 
 #[test]
+fn given_reason_that_a_key_hid_when_menu_used_with_keys_then_hidden_until_the_cursor_comes_back() {
+    let keys = [Key::ArrowDown, Key::ArrowUp, Key::Space]
+        .into_iter()
+        .flat_map(|open| [Key::Escape, Key::Enter].map(|close| (open, close)));
+    let cases = keys.flat_map(|(open, close)| MenuHost::ALL.map(|host| (open, close, host)));
+    for (open, close, host) in cases {
+        let case = format!("{open:?}, {close:?}, {host:?}");
+        let mut menus = menus();
+        menus[1].disabled_reason = Some(REASON.to_owned());
+        let mut window = Window::with_menus_in(host, menus);
+        let title = window.title(1);
+        window.move_to(title.center());
+        window.let_cursor_rest();
+        assert!(window.has_text(REASON), "{case}");
+
+        window.tap_alt();
+        window.key(open);
+        assert_eq!(window.menus_on_screen().len(), 1, "{case}");
+        window.let_cursor_rest();
+        assert!(!window.has_text(REASON), "{case}");
+        window.key(close);
+        assert_eq!(window.menus_on_screen(), [], "{case}");
+        window.let_cursor_rest();
+        assert!(!window.has_text(REASON), "{case}");
+
+        window.move_to(title.center() + vec2(0.0, 200.0));
+        window.move_to(title.center());
+        window.let_cursor_rest();
+        assert!(window.has_text(REASON), "{case}");
+    }
+}
+
+#[test]
 fn given_hidden_menu_opened_with_keys_when_cursor_rests_on_more_then_no_tooltip() {
     let appearance = appearance_with("");
     let width = row_width_for_two_titles_and_more();

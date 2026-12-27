@@ -89,6 +89,8 @@ impl<'a> MenuRow<'a> {
     fn show_with_state(self, ui: &mut Ui, id: Id, state: &mut RowState) -> MenuRowOutput {
         let ctx = &ui.ctx().clone();
         let had_open_menu = state.open.is_some();
+        let had_open_menu_in_last_pass =
+            mem::replace(&mut state.had_open_menu_in_last_pass, had_open_menu);
         let top_left = ui.cursor().min;
         let is_covered_by_overlay = ctx
             .layer_id_at(top_left + Vec2::splat(1.0))
@@ -158,27 +160,32 @@ impl<'a> MenuRow<'a> {
         let disabled_title_at_cursor = ui
             .input(|input| input.pointer.hover_pos())
             .and_then(|cursor| match &state.open {
-                Some(open) => row.other_title_at(ctx, open, cursor),
+                Some(open) => row.other_element_at(ctx, open, cursor),
                 None if had_open_menu_in_last_pass => row.element_at(cursor),
                 None => None,
             })
-            .map(|element| element.title)
+            .map(|element| element.title())
             .filter(|title| !row.is_enabled(*title));
         let selected_command = row.show_menu(ui, state);
 
         for (element, control) in row.elements.iter().zip(&controls) {
-            let is_open = open_title
-                .and_then(|title| row.element_of(title))
-                .is_some_and(|open| open.title == element.title);
-            row.paint_element(ui, element, control.state, is_open);
-            // An arrow key gives the focus to a neighbor for a moment, before the
-            // row opens a menu and gives it back.
-            if !is_opened_by_arrow && let Some(tooltip) = row.tooltip(element) {
+            let title = element.title();
+            let (kind, look) = if highlighted_title == Some(title) {
+                (Element::Accent, State::Default)
+            } else if row.is_enabled(title) {
+                (Element::NoFill, control.state)
+            } else {
+                (Element::NoFill, State::Disabled)
+            };
+            element.paint(&ui.painter_at(rect), kind, look);
+            if let Some(tooltip) = row.tooltip(title) {
                 Tooltip::new(tooltip)
-                    .has_cursor(disabled_title_at_cursor == Some(title))
-                    // `Down` and `Up` can give the focus to a neighbor for a moment, before
-                    // the row gives it back to the title.
-                    .ignores_arrival(is_opened_by_arrow)
+                    .for_menu_title(MenuTitleState {
+                        is_hovered_below_menu: disabled_title_at_cursor == Some(title),
+                        // `Down` and `Up` can give the focus to a neighbor for a moment,
+                        // before the row gives it back to the title.
+                        is_tooltip_hidden_on_arrival: arrow_press.is_some(),
+                    })
                     .show(ui, &control.response);
             }
         }
@@ -195,7 +202,8 @@ impl<'a> MenuRow<'a> {
 struct RowState {
     alt_tap_detector: AltTapDetector,
     open: Option<OpenTitle>,
-    visit: Option<Visit>,
+    had_open_menu_in_last_pass: bool,
+    focus_after_alt: Option<FocusAfterAlt>,
 }
 
 impl RowState {
@@ -455,12 +463,16 @@ impl<'a> Row<'a> {
         if open.menu.covers(ctx, position) {
             return None;
         }
+        self.element_at(position)
+            .filter(|element| element.title() != open.title)
+    }
+
+    fn element_at(&self, position: Pos2) -> Option<&RowElement> {
         self.elements
             .iter()
             // The edge between two titles is a part of the right title only.
             // `Rect::contains` is true for the two titles.
             .rfind(|element| element.rect.contains(position))
-            .filter(|element| element.title != open.title)
     }
 
     fn focused_element(&self, ctx: &Context) -> Option<&RowElement> {

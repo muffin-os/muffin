@@ -37,7 +37,12 @@ pub fn join_parts(parts: &[&str]) -> String {
 pub struct Tooltip<'a> {
     text: &'a str,
     anchor: Anchor,
-    has_cursor: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MenuTitleState {
+    pub is_hovered_below_menu: bool,
+    pub is_tooltip_hidden_on_arrival: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -86,7 +91,6 @@ impl<'a> Tooltip<'a> {
         Self {
             text,
             anchor: Anchor::Control,
-            has_cursor: false,
         }
     }
 
@@ -97,32 +101,27 @@ impl<'a> Tooltip<'a> {
         self
     }
 
-    /// Sets if the cursor is on the control while an open menu, or a menu that closed
-    /// in the last pass, takes the cursor from the controls of the window. The owner
-    /// of the menu then finds the control below the cursor itself.
-    pub(crate) const fn has_cursor(mut self, has_cursor: bool) -> Self {
-        self.has_cursor = has_cursor;
+    pub(crate) const fn for_menu_title(mut self, state: MenuTitleState) -> Self {
+        self.anchor = Anchor::MenuTitle(state);
         self
     }
 
-    /// Sets if the tooltip ignores a key that moves the focus to the control in this
-    /// frame. The owner of a group uses this for a frame in which it gives the focus
-    /// back.
-    pub(crate) const fn ignores_arrival(mut self, ignores_arrival: bool) -> Self {
-        self.ignores_arrival = ignores_arrival;
-        self
+    pub(crate) fn id_for(control: Id) -> Id {
+        control.with("tooltip")
     }
 
     /// Call this function in each frame that has the control. The tooltip appears when it
     /// is time for it, also for a disabled control.
     pub fn show(self, ui: &Ui, control: &Response) {
         let ctx = ui.ctx();
-        let is_visible = ctx
-            .plugin_or_default::<Tooltips>()
-            .lock()
-            .viewports
-            .get(ctx.viewport_id())
-            .is_visible(ctx, control, self.anchor, self.has_cursor);
+        let is_visible = {
+            let tooltips = ctx.plugin_or_default::<Tooltips>();
+            let mut tooltips = tooltips.lock();
+            let tooltip = tooltips.viewports.get_or_default(ctx.viewport_id());
+            tooltip.follow_keyboard(control, self.anchor);
+            tooltip.follow_cursor(control, self.anchor);
+            tooltip.is_visible_for(control)
+        };
         if !is_visible {
             return;
         }
@@ -244,19 +243,7 @@ enum HoverTooltip {
 }
 
 impl ViewportTooltip {
-    /// `has_cursor` is the value of [`Tooltip::has_cursor`].
-    fn is_visible(
-        &mut self,
-        ctx: &Context,
-        control: &Response,
-        anchor: Anchor,
-        has_cursor: bool,
-    ) -> bool {
-        let id = control.id;
-        let (is_menu_item, is_reached_by_key) = match anchor {
-            Anchor::Control => (false, keys::arrival(ctx, id).is_some()),
-            Anchor::MenuItem { is_reached_by_key } => (true, is_reached_by_key),
-        };
+    fn follow_keyboard(&mut self, control: &Response, anchor: Anchor) {
         let is_menu_item = matches!(anchor, Anchor::MenuItem { .. });
         if anchor.is_reached_by_key(control) {
             self.reached_by_key = Some(ReachedByKey {
@@ -282,8 +269,7 @@ impl ViewportTooltip {
             self.top_control_at_cursor = Some(id);
         }
 
-        let has_pointer = ctx.input(|input| input.pointer.has_pointer());
-        if is_hovered_below_menu || control.contains_pointer() && has_pointer {
+        if anchor.is_hovered(control) {
             self.rest_on(ctx, id);
         } else if let Some(hover) = self.hover.take_if(|hover| hover.control == id) {
             self.reached_by_key.take_if(|reached| reached.control == id);
@@ -399,7 +385,7 @@ impl ViewportTooltip {
                 } else if remaining_delay(ctx, *cursor_still_since_secs).is_zero() {
                     // We do this before the program adds its controls, so that the tooltips
                     // of two controls do not show in one frame.
-                    hover.phase = Phase::Visible;
+                    hover.tooltip = HoverTooltip::Visible;
                     self.reached_by_key = None;
                 }
             }
@@ -469,7 +455,7 @@ impl egui::Plugin for Tooltips {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::mem;
 
     use egui::{FullOutput, Key, RawInput, ScrollArea, Shape, pos2};
