@@ -84,7 +84,7 @@ The shell prints frame 1 and each frame that runs a command (fastbuild). `run` i
 | 5-9 | `cd`, `ls`, `foo` | 13.1-33.6 ms | 8.6-29.5 ms | 0.4-0.8 ms | 1.3-1.7 ms | 2.3-2.5 ms |
 | 10 | `tree /bin` | 43.0 ms | 39.0 ms | 0.5 ms | 1.4 ms | 2.1 ms |
 
-The fastbuild is fast enough for interaction. The tests use the default fastbuild.
+The fastbuild is fast enough for interaction. The disks with egui programs have `opt` binaries: the main disk, the egui test disks, and the disks of the `ui_test` macro.
 
 ### 2.3 Screenshots
 
@@ -237,7 +237,7 @@ The sections are in rank order.
 
 ### 4.1 Binary size and the disks
 
-The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 134 MB, with about 80 MB of `.debug_*`. The opt builds are about 6-7 MB. The test disks with an egui binary (`egui_smoke_disk`, `egui_demo_disk`, `shell_disk`) need `image_size = "256M"`, and `//muffinos:disk` is 1G. If you strip the debug info, the size probably decreases by a large amount. No measurement of this exists.
+The fastbuild `egui-demo` and shell are each about 140 MB, and `egui-smoke` is 134 MB, with about 80 MB of `.debug_*`. The opt builds are about 6-7 MB. Thus a disk with egui programs sets `optimized = True` in `ext2_image`, and its files are `opt` builds. The test disks with an egui binary (`egui_smoke_disk`, `egui_demo_disk`, `shell_disk`) have the default size of 64M, and `//muffinos:disk` is 256M. If you strip the debug info, the size probably decreases by a large amount. No measurement of this exists.
 
 ### 4.2 Compositor input routing and keyboard focus
 
