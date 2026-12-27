@@ -19,7 +19,7 @@ It shows where the user is, which window has the focus, and the state of the sys
 
 | Part | Size |
 |---|---|
-| Height of the bar | 28 px |
+| Height of the bar | The bar is 28 px high. This height includes the line at the bottom. |
 | Line at the bottom | 1 px |
 | Launcher button | The button is 28 px × 28 px. Its icon is 16 px. |
 | Workspace cell | The cell is 28 px high. The padding is 8 px at the left and at the right. |

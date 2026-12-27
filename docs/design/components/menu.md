@@ -11,7 +11,7 @@ Each window has a menu row with menu titles. The same menu also opens as a conte
 
 | Part | Size |
 |---|---|
-| Menu row | The menu row is 28 px high. The padding is 4 px at the left. A 1 px line is at the bottom. |
+| Menu row | The menu row is 28 px high. This height includes the 1 px line at the bottom. The padding is 4 px at the left. |
 | Menu title | The menu title is 28 px high. The padding is 8 px at the left and at the right. The text is 14 px. |
 | Command search at the right end of the menu row | A 16 px icon is first. The text `Search commands` follows it. |
 | Menu | The menu is 200 px to 360 px wide and has a 1 px outline. The padding is 4 px at the top and at the bottom. |
@@ -27,7 +27,7 @@ Each window has a menu row with menu titles. The same menu also opens as a conte
 |---|---|---|---|
 | Menu row and menu | `surface-raised` | `slate-100` | `slate-800` |
 | Outline of the menu | `border-strong` | `slate-500` | `slate-400` |
-| Line below the menu row, separator | `border` | `slate-300` | `slate-700` |
+| Line at the bottom of the menu row, separator | `border` | `slate-300` | `slate-700` |
 | Text of a menu title or a menu item | `text` | `slate-900` | `slate-100` |
 | Shortcut | `text-muted` | `slate-600` | `slate-400` |
 | Fill of the current item and of the open menu title | `accent` | `peach-300` | `peach-300` |

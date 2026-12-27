@@ -12,12 +12,12 @@ Windows do not overlap, and a window never floats.
 | Part | Size |
 |---|---|
 | Border | The border is 2 px on all sides. |
-| Title bar | The title bar is 28 px high. |
+| Title bar | The title bar is 28 px high. This height includes the line at its bottom. |
 | Application icon | The icon is 16 px. It is 8 px from the left edge. |
 | Title | The text is 14 px. It starts 32 px from the left edge. |
 | Close button | The button is 28 px × 28 px and is at the right end. Its icon is 16 px. |
-| Line below the title bar | 1 px |
-| Menu row | The menu row is 28 px high. See [menu](menu.md). |
+| Line at the bottom of the title bar | 1 px |
+| Menu row | The menu row is 28 px high. This height includes the line at its bottom. See [menu](menu.md). |
 | Smallest content that an application must support | 240 px × 160 px |
 
 ## Colors
@@ -28,7 +28,7 @@ Windows do not overlap, and a window never floats.
 | Border, without the focus | `border` | `slate-300` | `slate-700` |
 | Title bar, without the focus | `surface-raised` | `slate-100` | `slate-800` |
 | Title and icons, without the focus | `text` | `slate-900` | `slate-100` |
-| Border and line below the title bar, with the focus | `accent-border` | `peach-600` | `peach-300` |
+| Border and line at the bottom of the title bar, with the focus | `accent-border` | `peach-600` | `peach-300` |
 | Title bar, with the focus | `accent` | `peach-300` | `peach-300` |
 | Title and icons, with the focus | `on-accent` | `slate-900` | `slate-900` |
 
