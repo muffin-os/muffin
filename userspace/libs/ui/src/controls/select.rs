@@ -595,13 +595,41 @@ impl Rows {
         offset.max(bottom - self.view.height()).min(top)
     }
 
-    /// `row` if the user sees all of it, or else the first row that the user fully
-    /// sees. A drag of the scrollbar can move the current row out of the view.
-    fn visible_row(&self, row: usize, offset: f32) -> usize {
-        if self.offset_with(row, offset) == offset {
-            row
+    fn nearest_position_that_shows(&self, row: usize, offset: f32) -> ListPosition {
+        let current_row = row.min(self.last_row());
+        ListPosition {
+            current_row,
+            offset: self.nearest_offset_that_shows(current_row, self.clamp_offset(offset)),
+        }
+    }
+
+    fn position_one_page_down(&self, position: ListPosition) -> ListPosition {
+        self.nearest_position_that_shows(
+            self.first_row_of_page(position) + self.rows_per_page(),
+            position.offset + self.view.height(),
+        )
+    }
+
+    fn position_one_page_up(&self, position: ListPosition) -> ListPosition {
+        self.nearest_position_that_shows(
+            self.first_row_of_page(position)
+                .saturating_sub(self.rows_per_page()),
+            position.offset - self.view.height(),
+        )
+    }
+
+    fn first_row_of_page(&self, position: ListPosition) -> usize {
+        let ListPosition {
+            current_row,
+            offset,
+        } = position;
+        let scroll_to_current = self.nearest_offset_that_shows(current_row, offset) - offset;
+        if scroll_to_current.abs() < self.scale.half_pixel() {
+            current_row
         } else {
-            (offset / self.row_height).ceil() as usize
+            // A drag of the scrollbar moved the current row out of the view. The page
+            // starts at the first row that the user fully sees.
+            ((offset - self.scale.half_pixel()) / self.row_height).ceil() as usize
         }
     }
 
@@ -1820,6 +1848,49 @@ mod tests {
                 );
                 window.send(key_event(key, false, Modifiers::NONE));
                 assert_eq!(window.list_rect(), None);
+            }
+        }
+    }
+
+    #[test]
+    fn given_each_scale_and_row_height_when_page_key_pressed_then_ten_rows() {
+        let labels = CITIES.repeat(2);
+        for &scale in Scale::ALL {
+            for height in 24u8..=40 {
+                let mut appearance = appearance_with(&format!("size.row: {height}"));
+                appearance.settings.scale = scale;
+                let mut window =
+                    Window::with_appearance(&labels, 0, appearance).with_list_in_popup();
+                window.move_to(OUTSIDE);
+                window.focus_select();
+                window.press_and_release(Key::Space);
+                window.press_and_release(Key::PageDown);
+                window.press_and_release(Key::Enter);
+                assert_eq!(window.changes, [10], "{scale:?}, {height}");
+
+                window.selected = 0;
+                window.press_and_release(Key::Space);
+                let list = window.list_rect().unwrap();
+                let last_visible_row = list.bottom() - LIST_PADDING - f32::from(height) / 2.0;
+                window.move_to(pos2(list.center().x, last_visible_row));
+                window.press_and_release(Key::PageDown);
+                window.press_and_release(Key::Enter);
+                assert_eq!(window.changes, [10, 19], "{scale:?}, {height}");
+
+                window.selected = 0;
+                window.press_and_release(Key::Space);
+                let list = window.list_rect().unwrap();
+                let thumb = list.right_top() + vec2(-6.0, 14.0);
+                window.press(thumb);
+                window.release(thumb + vec2(0.0, 2000.0));
+                window.press_and_release(Key::PageUp);
+                window.press_and_release(Key::Enter);
+                let page_before_row_18 = 8;
+                assert_eq!(
+                    window.changes,
+                    [10, 19, page_before_row_18],
+                    "{scale:?}, {height}"
+                );
             }
         }
     }
