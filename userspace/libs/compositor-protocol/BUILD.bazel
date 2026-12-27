@@ -9,6 +9,8 @@ rust_library(
     edition = "2024",
     deps = [
         "//userspace/libs/input",
+        "//userspace/libs/settings",
+        "//userspace/libs/wm",
         "@user_crates//serde",
         "@user_crates//serde_json",
     ],

@@ -1,23 +1,16 @@
 use std::io;
 
-use compositor_protocol::Event;
 use compositor_protocol::layer::{
     ActivateEvent, HiddenEvent, LayerEvent, LayerOptions, LayerRole, Placement,
 };
+use compositor_protocol::window::ScreenRect;
 use compositor_protocol::{Event, shell};
 use egui::{Context, Rect, Ui};
 use kernel_abi::{PollEvents, PollFd};
 
 use crate::frame_loop::FrameLoop;
-use crate::{FrameTimes, LayerSurface, WindowRect};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Visibility {
-    Hidden,
-    /// The app asked for the surface. It appears with the next frame.
-    ShowsNextFrame,
-    Visible,
-}
+use crate::surface::wait_readable;
+use crate::{FrameTimes, ShellView, WindowRect};
 
 /// `LayerApp` runs an egui context in one layer surface, for example the menu bar or
 /// the launcher. It works as [`App`](crate::App) does, also with popups. It has these
@@ -27,6 +20,7 @@ enum Visibility {
 ///   while the surface is hidden.
 /// - The surface has no title and no commands.
 /// - [`LayerApp::take_activation`] tells that the user calls the surface.
+/// - [`LayerApp::subscribe_to_shell`] gives the state of the windows and the workspaces.
 ///
 /// ```ignore
 /// let mut app = LayerApp::open(options)?;
@@ -46,6 +40,7 @@ pub struct LayerApp {
     frames: FrameLoop,
     visibility: Visibility,
     activation: Option<ActivateEvent>,
+    shell: Option<ShellView>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -86,6 +81,7 @@ impl LayerApp {
             surface,
             visibility: Visibility::Hidden,
             activation: None,
+            shell: None,
         })
     }
 
@@ -156,15 +152,12 @@ impl LayerApp {
         self.frames.surface_mut().activate_role(role, activation)
     }
 
-    /// `LayerApp::subscribe_to_shell` returns the state of the windows, the workspaces, and
-    /// the status values. After that, each change starts a frame, also while the surface is
-    /// hidden. The app sends commands with a [`ShellClient`](crate::ShellClient).
-    ///
-    /// Call it one time. After a second call, the first [`ShellView`] gets no more changes.
+    /// Each later change of the state starts a frame, also while the surface is hidden. After a
+    /// second call, the first [`ShellView`] gets no more changes.
     pub fn subscribe_to_shell(&mut self) -> io::Result<ShellView> {
-        let state = shell::subscribe(&mut self.surface.surface().connection_mut())?;
+        let state = shell::subscribe(&mut self.frames.surface().connection_mut())?;
         let view = ShellView::new(state);
-        self.shell = Some(view.clone());
+        self.state.shell = Some(view.clone());
         Ok(view)
     }
 
@@ -270,6 +263,11 @@ impl LayerApp {
                 let surface = self.surface.surface();
                 self.frames
                     .run_again(&mut frame, surface, |root| wanted = ui(root));
+            }
+            Event::Shell(event) => {
+                if let Some(shell) = &self.shell {
+                    shell.apply(event);
+                }
             }
             _ => {}
         };

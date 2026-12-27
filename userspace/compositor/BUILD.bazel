@@ -78,7 +78,6 @@ rust_test(
     size = "small",
 )
 
-# The data for the system clients has no device code, so it builds and tests on the host.
 rust_library(
     name = "shell",
     srcs = glob(["src/shell/*.rs"]),
@@ -198,6 +197,7 @@ rust_binary(
         ":popups",
         ":scene",
         ":seat",
+        ":shell",
         ":wm",
         "//kernel/abi",
         "//userspace/libs/compositor-protocol",

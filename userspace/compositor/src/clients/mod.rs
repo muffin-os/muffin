@@ -3,6 +3,7 @@ mod layer;
 mod opened_surface;
 mod outbox;
 mod popup;
+mod shell;
 mod socket;
 mod surface;
 mod window;
@@ -219,7 +220,6 @@ pub struct Clients {
     /// This window covers the full screen.
     full_screen: Option<ClientId>,
     frames: Frames,
-    /// This has the snapshot, the status values, and the subscribers of the `shell` area.
     shell: Shell<ClientId>,
     seat: Seat<ClientId>,
     /// These keys come after the activation of a hidden layer surface, or after the start of a
@@ -237,7 +237,7 @@ impl Clients {
         select_keyboard_layout(&mut seat, &config);
         let clients = BTreeMap::new();
         let frames = Frames::new(screen, &config)?;
-        let windows = WindowManager::new(bounds, layers.work_area(), config);
+        let windows = WindowManager::new(screen.bounds(), layers.work_area(), config);
         Ok(Self {
             shell: Shell::new(shell::snapshot(&windows, &clients)),
             clients,
@@ -388,8 +388,6 @@ impl Clients {
         self.close_overlays(screen);
     }
 
-    /// This function closes the open menus and hides each surface with the exclusive
-    /// keyboard.
     fn close_overlays(&mut self, screen: &mut Screen) {
         self.close_menus(screen);
         while let Some(id) = self.layers.exclusive_keyboard() {
@@ -552,6 +550,10 @@ impl Clients {
             Request::Window(request) => self.serve_window(id, request, screen),
             Request::Layer(request) => self.serve_layer(id, request, screen),
             Request::Popup(request) => self.serve_popup(id, request, screen),
+            Request::Shell(request) => {
+                self.serve_shell(id, request, screen);
+                Ok(())
+            }
             Request::Seat(request) => {
                 let response = client.serve_seat(request, &mut self.clipboard)?;
                 let is_config_changed = matches!(response, SeatResponse::NotifyConfigChanged(_));
@@ -812,14 +814,18 @@ impl Clients {
         }
     }
 
-    /// This function writes the messages for which the streams of the clients
-    /// have space. A client that fails ends.
-    pub fn flush(&mut self, screen: &mut Screen) -> io::Result<()> {
-        while let Some((id, e)) = self
-            .clients
-            .iter_mut()
-            .find_map(|(&id, client)| Some((id, client.outbox.flush().err()?)))
-        {
+    pub fn publish_snapshot_and_flush(&mut self, screen: &mut Screen) -> io::Result<()> {
+        loop {
+            if self.shell.has_subscribers() {
+                self.publish_snapshot();
+            }
+            let failed = self
+                .clients
+                .iter_mut()
+                .find_map(|(&id, client)| Some((id, client.outbox.flush().err()?)));
+            let Some((id, e)) = failed else {
+                return Ok(());
+            };
             self.disconnect(id, &e, screen)?;
         }
     }
@@ -838,11 +844,16 @@ impl Clients {
         self.remove(id, screen)
     }
 
-    /// This function removes a client and its surface. It has no effect after
-    /// the first call for `id`.
     fn remove(&mut self, id: ClientId, screen: &mut Screen) -> io::Result<()> {
-        match self.clients.remove(&id).and_then(|client| client.top_level) {
-            Some(top_level) => self.close_top_level(id, top_level, screen),
+        // The socket thread also reports the end of a client that we disconnected.
+        let Some(client) = self.clients.remove(&id) else {
+            return Ok(());
+        };
+        for event in self.shell.remove_client(id) {
+            self.send_to_subscribers(&event);
+        }
+        match client.opened_surface {
+            Some(opened) => self.remove_surface(id, opened, screen),
             None => Ok(()),
         }
     }

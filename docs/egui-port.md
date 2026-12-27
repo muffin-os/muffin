@@ -90,6 +90,7 @@ The frame flow is as follows:
 | `//userspace/compositor:heartbeat_test` | host | It checks that a client gets the flag `no answer` 2 seconds after a `Ping` that it does not answer. |
 | `//userspace/compositor:seat_test` | host | It checks the rules for the pointer focus, the keyboard focus of windows, layer surfaces and popups, the keys that are down, and the hidden cursor. |
 | `//userspace/compositor:wm_test` | host | It checks how the compositor reads the settings and the theme, and which sizes and colors it takes from them. It also checks the key of each system shortcut, the size change mode, the drag of a gap, and the focus below the pointer. |
+| `//userspace/compositor:shell_test` | host | It checks the snapshot of the windows and the workspaces, and which change of the snapshot and of a status value a subscriber gets. |
 | `//userspace/compositor:scene_test`, `//userspace/compositor:cursor_test` | host | They check the order, the changes, and the fade of the surfaces, and the pixels and the position of the cursor sprite. |
 | `//userspace/libs/compositor-protocol:test` | host | It checks the message frames, the sequence of the events around a response, the events that a client drops, and the longest clipboard text. |
 | `//tests:compositor`, `//tests:gpu_nodes`, `//tests:input_nodes` | QEMU | It checks that the compositor, the GPU nodes and the input nodes work with the gfx and kernel code of the port. |
@@ -216,6 +217,8 @@ The cursor gets the shape that agrees with the cursor icon of egui. `request_pro
 
 `LayerApp` runs the same event loop for a layer surface. Section 3.8 describes it.
 
+`LayerApp::subscribe_to_shell()` gives the state of the windows and the workspaces, and `ShellClient` sends commands for them. Section 3.10 describes the two.
+
 `Popup::show(ctx, contents)` shows a menu or a tooltip next to a rectangle of the surface. The UI code of `App` and of `LayerApp` calls it. Section 3.9 describes it.
 
 #### Files
@@ -232,6 +235,7 @@ The files in `userspace/libs/egui_muffin/src` are as follows:
 - `app.rs` has `App`, and `layer_app.rs` has `LayerApp`.
 - `viewport.rs` has `ViewportInput`. It sets the focus state of egui from `Focus` and builds the `RawInput` of one surface.
 - `textures.rs` collects the texture changes of all passes of a frame, in the sequence of the passes.
+- `shell_view.rs` has `ShellView`, the state of the windows and the workspaces that the UI code of a layer surface reads.
 - `popup.rs` has `Popup` and the list of the open popups of an app. `type_ahead.rs` selects the keys that a closed menu gives to its parent.
 - `frame_loop.rs` has the loop of the two apps. When no input of an earlier wait remains, `next_frame` waits until `repaint_at` or the next event and obeys the last `Configure`. The wait includes the events of the popups. Then `next_frame` runs the UI. After that, it tessellates, draws and presents the surface and each popup.
 
@@ -325,6 +329,21 @@ In `egui_muffin`, the UI code calls `Popup::show` in each frame in which the pop
 While a menu is open, the egui viewport of its parent keeps the focus that it had. Thus a window keeps its focused look below its own menu. The compositor sends `Focus` with `false` to the window, because the window gets no key.
 
 While a button is down, the pointer stays with the surface that got the press. Thus a menu that opens at a press gets no pointer events until the release of the button. A user cannot select an item with one press, a move, and a release.
+
+### 3.10 State and commands for the system clients
+
+A system client, for example the menu bar, reads the state of the windows and the workspaces and changes it. The messages of the `shell` area are in `userspace/libs/compositor-protocol/src/shell.rs`. The rules are in `userspace/compositor/src/shell/` and `userspace/compositor/src/clients/shell.rs`.
+
+- `Subscribe` gives a `ShellState` with the response. After that, the client gets each change with an event. The state has a snapshot and the status values.
+- The snapshot has the workspaces that exist, with the title, the application id, and the icon name of each window. It also has the number of the active workspace, and the focused window with its commands. `Snapshot::fill_position()` gives the position of a window that fills the workspace.
+- The compositor sends a new snapshot when something in it changed. All changes of one request give one snapshot. A client that reads slowly can get only the last snapshot.
+- A status value is a text with a key, for example `notifications.count`. `SetStatus` sets it for all subscribers. The value goes away when the connection that set it last ends.
+- `GoToWorkspace` shows a workspace. It closes the open menus and hides a visible surface with the keyboard mode `Exclusive`. An activated bar keeps the keyboard, so the user can go to one more workspace from there.
+- `FocusWindow` shows the workspace of a window and gives the keyboard to the window. It closes the same overlays, and it ends the activation of a layer surface.
+- `CloseWindow` sends `CloseRequested` to the client of the window, also on a different workspace.
+- A command with the id of a window that does not exist has no effect.
+
+In `egui_muffin`, `LayerApp::subscribe_to_shell()` returns a `ShellView`. The UI code reads the current state with `ShellView::state()`, and each change starts a frame. `ShellClient` has its own connection. The UI code can send a command with it during a frame, so a press on a workspace cell changes the workspace at the press.
 
 ## 4. Open problems and follow-up work
 

@@ -15,6 +15,7 @@
 pub mod layer;
 pub mod popup;
 pub mod seat;
+pub mod shell;
 pub mod window;
 
 use std::collections::VecDeque;
@@ -31,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::layer::{LayerEvent, LayerRequest, LayerResponse};
 use crate::popup::{PopupEvent, PopupRequest, PopupResponse};
 use crate::seat::{SeatEvent, SeatRequest, SeatResponse};
+use crate::shell::{ShellEvent, ShellRequest, ShellResponse};
 use crate::window::{ConfigureEvent, WindowEvent, WindowRequest, WindowResponse};
 
 pub const SOCKET_PATH: &str = "/var/run/compositor.sock";
@@ -48,6 +50,7 @@ pub enum Request {
     Layer(LayerRequest),
     Popup(PopupRequest),
     Seat(SeatRequest),
+    Shell(ShellRequest),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,11 +59,35 @@ pub enum Response {
     Layer(LayerResponse),
     Popup(PopupResponse),
     Seat(SeatResponse),
+    Shell(ShellResponse),
 }
 
 fn unexpected_response(response: &impl fmt::Debug) -> io::Error {
     io::Error::other(format!("unexpected response {response:?}"))
 }
+
+macro_rules! impl_try_from_response {
+    ($($area:ident($response:ty)),* $(,)?) => {$(
+        impl TryFrom<Response> for $response {
+            type Error = io::Error;
+
+            fn try_from(response: Response) -> io::Result<Self> {
+                match response {
+                    Response::$area(response) => Ok(response),
+                    other => Err(unexpected_response(&other)),
+                }
+            }
+        }
+    )*};
+}
+
+impl_try_from_response!(
+    Window(WindowResponse),
+    Layer(LayerResponse),
+    Popup(PopupResponse),
+    Seat(SeatResponse),
+    Shell(ShellResponse),
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
@@ -68,6 +95,32 @@ pub enum Event {
     Layer(LayerEvent),
     Popup(PopupEvent),
     Seat(SeatEvent),
+    Shell(ShellEvent),
+}
+
+impl Event {
+    /// Tells whether a client needs only `self` when it gets `self` directly after `earlier`. An
+    /// event between the two can depend on `earlier`. For example, a button changes at the
+    /// position of the last pointer motion.
+    #[must_use]
+    pub fn replaces(&self, earlier: &Self) -> bool {
+        matches!(
+            (earlier, self),
+            (
+                Self::Seat(SeatEvent::PointerMotion(_)),
+                Self::Seat(SeatEvent::PointerMotion(_)),
+            ) | (
+                Self::Seat(SeatEvent::ConfigChanged(_)),
+                Self::Seat(SeatEvent::ConfigChanged(_)),
+            ) | (
+                Self::Window(WindowEvent::Configure(_)),
+                Self::Window(WindowEvent::Configure(_)),
+            ) | (
+                Self::Shell(ShellEvent::Snapshot(_)),
+                Self::Shell(ShellEvent::Snapshot(_)),
+            )
+        )
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,8 +299,11 @@ mod tests {
     use super::*;
     use crate::layer::{HiddenEvent, ShowRequest, ShowResponse};
     use crate::seat::{
-        FocusEvent, GetClipboardResponse, InputSerial, KeyChange, KeyEvent, MAX_CLIPBOARD_BYTES,
+        ConfigChangedEvent, FocusEvent, GetClipboardResponse, InputSerial, KeyChange, KeyEvent,
+        MAX_CLIPBOARD_BYTES, PointerMotionEvent,
     };
+    use crate::shell::StatusChangedEvent;
+    use crate::shell::tests::snapshot;
     use crate::window::{
         DamageRequest, DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse,
         ScreenRect,
@@ -259,11 +315,7 @@ mod tests {
             Event::Seat(SeatEvent::PointerMotion(PointerMotionEvent { x: 1, y: 2 })),
             Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})),
             Event::Window(WindowEvent::Configure(configure(3))),
-            Event::Shell(ShellEvent::Snapshot(Snapshot {
-                workspaces: Vec::new(),
-                active_workspace: WorkspaceNumber::new(1).unwrap(),
-                focused_window: None,
-            })),
+            Event::Shell(ShellEvent::Snapshot(snapshot(1))),
         ];
         let irreplaceable = [
             focus(true),

@@ -7,8 +7,6 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::Duration;
 
-use compositor_protocol::seat::SeatEvent;
-use compositor_protocol::window::WindowEvent;
 use compositor_protocol::{Event, Response, ServerMessage, write_message};
 use kernel_abi::{IoVec, MsgHdr, PollEvents, PollFd};
 
@@ -43,9 +41,16 @@ impl Outbox {
             .push_back(Item::Message(ServerMessage::Response(response)));
     }
 
-    /// The new event replaces the last message that waits, if the client then needs only
-    /// the new one. Thus a slow client gets, for example, the last position of the pointer
-    /// and not each one.
+    /// The outbox keeps its own duplicate of `fd`, so the caller can close `fd` at once.
+    pub fn push_response_with_fd(&mut self, response: Response, fd: c_int) -> io::Result<()> {
+        let duplicate = muffin_sys::dupfd(fd, 0).map_err(|e| errno_error("dupfd", e))?;
+        // SAFETY: `dupfd` returns a new descriptor that has no other owner.
+        let duplicate = unsafe { OwnedFd::from_raw_fd(duplicate) };
+        self.push_response(response);
+        self.waiting.push_back(Item::Fd(duplicate));
+        Ok(())
+    }
+
     pub fn push_event(&mut self, event: Event) {
         // A slow client would otherwise get each old state, for example each old position of the
         // pointer, before the current one.

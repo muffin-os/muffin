@@ -23,9 +23,10 @@ impl From<ClientId> for WindowId {
     }
 }
 
-/// A client has one window at most, so the window has the id of its client.
-fn client_of(WindowId(id): WindowId) -> ClientId {
-    ClientId(id)
+impl From<WindowId> for ClientId {
+    fn from(WindowId(id): WindowId) -> Self {
+        Self(id)
+    }
 }
 
 impl Clients {
@@ -96,12 +97,7 @@ impl Clients {
 
     fn apply_effect(&mut self, effect: Effect, screen: &mut Screen) {
         match effect {
-            Effect::RequestClose(window) => {
-                if let Some(client) = self.clients.get_mut(&client_of(window)) {
-                    let event = WindowEvent::CloseRequested(CloseRequestedEvent {});
-                    client.outbox.push_event(Event::Window(event));
-                }
-            }
+            Effect::RequestClose(window) => self.request_close(window.into()),
             Effect::Hide(window) => {
                 let id = ClientId::from(window);
                 if let Some(window) = self.window_mut(id) {
@@ -141,10 +137,21 @@ impl Clients {
                     self.close_popup_tree(id, screen);
                 }
             }
+            Effect::Snapshot(_) => self.shell.mark_snapshot_old(),
             // `WindowManager::cursor` gives the shape of the cursor. No part of the
-            // compositor asks the controller for the drag of a window, and no client reads
-            // the snapshot.
-            Effect::Cursor(_) | Effect::DropOutline(_) | Effect::Snapshot(_) => {}
+            // compositor asks the controller for the drag of a window.
+            Effect::Cursor(_) | Effect::DropOutline(_) => {}
+        }
+    }
+
+    /// This function tells the client `id` that the user wants to close its window. It has no
+    /// effect when the client has no window or no longer exists.
+    pub(super) fn request_close(&mut self, id: ClientId) {
+        if let Some(client) = self.clients.get_mut(&id)
+            && client.window().is_some()
+        {
+            let event = WindowEvent::CloseRequested(CloseRequestedEvent {});
+            self.push_event(id, Event::Window(event));
         }
     }
 

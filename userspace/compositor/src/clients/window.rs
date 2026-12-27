@@ -97,6 +97,43 @@ impl Window {
         &self.data.title
     }
 
+    fn set_title(&mut self, title: String, has_unsaved_changes: bool) {
+        if self.data.title == title && self.data.has_unsaved_changes == has_unsaved_changes {
+            return;
+        }
+        self.data.title = title;
+        self.data.has_unsaved_changes = has_unsaved_changes;
+        self.data.print();
+        self.frame.invalidate_picture();
+    }
+
+    pub fn commands(&self) -> &[WindowCommand] {
+        &self.data.commands
+    }
+
+    /// Returns `true` when the window has the command `id` and the user can start it now.
+    pub fn can_run_command(&self, id: &str) -> bool {
+        self.data
+            .commands
+            .iter()
+            .any(|command| command.id == id && command.disabled_reason.is_none())
+    }
+
+    pub fn describe(&self, id: shell::WindowId) -> shell::ShellWindow {
+        let WindowData {
+            title,
+            app_id,
+            icon,
+            ..
+        } = &self.data;
+        shell::ShellWindow {
+            id,
+            title: title.clone(),
+            app_id: app_id.clone(),
+            icon: icon.clone(),
+        }
+    }
+
     pub fn surface(&self) -> &ClientSurface {
         &self.surface
     }
@@ -155,9 +192,8 @@ impl Clients {
                 self.windows
                     .set_title(id.into(), title)
                     .map_err(io::Error::other)?;
-                // The snapshot of the controller has only the title of the focused window, so
-                // the controller does not tell when a different window gets a new title. The
-                // snapshot for the system clients has the title of each window.
+                // The window management reports only a new title of the focused window, but
+                // the system clients show the title of each window.
                 self.shell.mark_snapshot_old();
                 if self.windows.has_effects() {
                     self.update_screen_and_seat(screen);
@@ -166,6 +202,7 @@ impl Clients {
             WindowRequest::SetCommands(SetCommandsRequest { commands }) => {
                 self.require_window(id)?.set_commands(commands);
                 self.respond_window(id, WindowResponse::SetCommands(SetCommandsResponse {}));
+                self.shell.mark_snapshot_old();
             }
             WindowRequest::SetFullScreen(SetFullScreenRequest { is_full_screen }) => {
                 self.require_window(id)?;

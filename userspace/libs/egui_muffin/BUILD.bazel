@@ -23,5 +23,6 @@ rust_library(
 rust_test(
     name = "test",
     crate = ":egui_muffin",
+    deps = ["//userspace/libs/settings"],
     size = "small",
 )

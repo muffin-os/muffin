@@ -37,6 +37,8 @@ mod popup;
 #[cfg(any(target_os = "muffin", test))]
 mod shell_view;
 #[cfg(target_os = "muffin")]
+mod shell_view;
+#[cfg(target_os = "muffin")]
 mod surface;
 #[cfg(any(target_os = "muffin", test))]
 mod textures;
@@ -56,8 +58,8 @@ pub use compositor_protocol::layer::{
 pub use compositor_protocol::popup::{PopupKind, Side};
 pub use compositor_protocol::seat::InputSerial;
 pub use compositor_protocol::shell::{
-    FillPosition, FocusedWindow, ShellClient, ShellState, ShellWindow, Snapshot, WindowId,
-    Workspace,
+    FillPosition, FocusedWindow, NOTIFICATION_COUNT_KEY, ShellClient, ShellState, ShellWindow,
+    Snapshot, WindowId, Workspace,
 };
 pub use compositor_protocol::window::{ScreenRect, WindowCommand};
 pub use cursor::request_progress_cursor;

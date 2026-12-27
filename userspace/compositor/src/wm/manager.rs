@@ -198,18 +198,18 @@ impl WindowManager {
         Ok(())
     }
 
-    /// Gives the focus to `window` and shows its workspace.
-    pub fn focus_window(&mut self, window: WindowId) {
-        let effects = self.controller.focus_window(window);
-        self.add(effects.expect("the window is open"));
+    /// See [`Controller::focus_window`].
+    pub fn focus_window(&mut self, window: WindowId) -> Result<(), LayoutError> {
+        let effects = self.controller.focus_window(window)?;
+        self.receive_effects(effects);
+        Ok(())
     }
 
     pub fn go_to_workspace(&mut self, number: WorkspaceNumber) {
-        let effects = self.controller.run_action(Action::GoToWorkspace(number));
-        self.add(effects.expect("the action is for a workspace"));
+        let effects = self.controller.go_to_workspace(number);
+        self.receive_effects(effects);
     }
 
-    /// Returns the data of the windows and the workspaces for the system clients.
     #[must_use]
     pub fn snapshot(&self) -> &Snapshot {
         self.controller.snapshot()
@@ -323,8 +323,8 @@ impl<Id: Into<WindowId>> WindowManagement<Id> for WindowManager {
     }
 
     fn press_window(&mut self, window: Id) {
-        let effects = self.controller.focus_window(window.into());
-        self.add(effects.expect("the window is open"));
+        self.focus_window(window.into())
+            .expect("the user pressed an open window");
     }
 
     fn start_drag(&mut self, (x, y): (u32, u32)) -> bool {
@@ -563,6 +563,27 @@ mod tests {
         let mut desk = Desk::with_windows(2, Config::default());
         desk.move_pointer((301, 300), window);
         assert_eq!(desk.focused, Some(2));
+    }
+
+    #[test]
+    fn the_functions_for_the_system_clients_change_the_focus_and_the_workspace() {
+        let mut desk = Desk::with_windows(2, Config::default());
+        desk.windows.focus_window(WindowId(1)).unwrap();
+        desk.apply_effects();
+        assert_eq!(desk.focused, Some(1));
+
+        desk.windows
+            .go_to_workspace(WorkspaceNumber::new(3).unwrap());
+        desk.apply_effects();
+        assert_eq!(desk.focused, None);
+        let cells = desk.windows.snapshot().workspaces();
+        let numbers: Vec<_> = cells.iter().map(|cell| cell.number.get()).collect();
+        assert_eq!(numbers, [1, 3]);
+
+        desk.windows.focus_window(WindowId(2)).unwrap();
+        desk.apply_effects();
+        assert_eq!(desk.focused, Some(2));
+        assert_eq!(desk.windows.snapshot().active_workspace().get(), 1);
     }
 
     #[test]
