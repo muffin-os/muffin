@@ -1,0 +1,128 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+load("//tests/ui:defs.bzl", "ui_test")
+
+rust_library(
+    name = "clients",
+    srcs = glob(["clients/*.rs"]),
+    crate_name = "test_clients",
+    crate_root = "clients/lib.rs",
+    edition = "2024",
+    target_compatible_with = ["@platforms//os:none"],
+    visibility = ["//tests/ui/shell_state:__pkg__"],
+    deps = [
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "//userspace/libs/theme",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "tile",
+    srcs = ["tile.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":clients",
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+        "@user_crates//egui",
+    ],
+)
+
+rust_binary(
+    name = "bar",
+    srcs = ["bar.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":clients",
+        "//tests/support/guest",
+        "//userspace/libs/theme",
+    ],
+)
+
+rust_binary(
+    name = "launcher",
+    srcs = ["launcher.rs"],
+    edition = "2024",
+    platform = "//platforms:x86_64-unknown-muffin",
+    deps = [
+        ":clients",
+        "//tests/support/guest",
+        "//userspace/libs/egui_muffin",
+    ],
+)
+
+rust_library(
+    name = "steps",
+    testonly = True,
+    srcs = ["steps.rs"],
+    crate_name = "wm_steps",
+    edition = "2024",
+    visibility = ["//tests/ui/shell_state:__pkg__"],
+    deps = [
+        "//tests/support",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+# `wm-one` starts `wm-two`, and `wm-two` starts `wm-three`, so these two are not services.
+TILES = {
+    "bin/wm-one": ":tile",
+    "bin/wm-three": ":tile",
+    "bin/wm-two": ":tile",
+}
+
+ui_test(
+    name = "window_management",
+    files = TILES,
+    services = ["wm-one"],
+    deps = [
+        ":steps",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+ui_test(
+    name = "overlays",
+    files = TILES | {
+        "bin/wm-bar": ":bar",
+        "bin/wm-launcher": ":launcher",
+    },
+    services = [
+        "wm-bar",
+        "wm-launcher",
+        "wm-one",
+    ],
+    deps = [
+        ":steps",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+ui_test(
+    name = "settings",
+    files = TILES,
+    services = ["wm-one"],
+    deps = [
+        ":steps",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
+
+ui_test(
+    name = "stored_theme",
+    contents = {"etc/muffin/settings.yaml": "theme: dark\n"},
+    files = {"bin/wm-one": ":tile"},
+    services = ["wm-one"],
+    deps = [
+        ":steps",
+        "//tests/support/look",
+        "//userspace/libs/theme",
+    ],
+)
