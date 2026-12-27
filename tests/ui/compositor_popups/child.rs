@@ -62,51 +62,12 @@ fn esc_closes_one_level_of_the_menus_and_a_press_outside_closes_all() {
     UiRun::new("child", host_env!())
         .run(|ui| {
             type_a_into_ready_window(ui)?;
-            let title = ui.widget("title")?;
-            let menu = menu_at((title.x, title.y_end()));
-            let child = menu_at((menu.x_end(), menu.y));
-            open_menu(ui, "title", menu)?;
-            press_key(ui, "right", &[&place_line("child", child)])?;
-            type_text(ui, "child", "", "b")?;
-            let image = ui.shot("popups-child")?;
-            let probe = ScreenProbe::new(&image);
-            check_menu(&probe, menu)?;
-            check_menu(&probe, child)?;
-
-            let line_count = ui.transcript().len();
-            close_with_esc(ui, "child")?;
-            type_text(ui, "menu", "", "c")?;
-            check_absent(ui, line_count, "menu: closed")?;
-            let image = ui.shot("popups-child-closed")?;
-            let probe = ScreenProbe::new(&image);
-            check_menu(&probe, menu)?;
-            probe.fill(child, color(Role::Accent, Focus::Focused))?;
-
-            close_with_esc(ui, "menu")?;
-            type_text(ui, "window", "a", "d")?;
-
-            open_menu(ui, "title", menu)?;
-            press_key(ui, "right", &[&place_line("child", child)])?;
-            // The parent menu gets the press, because the child is a part of it.
-            let line_count = ui.transcript().len();
-            ui.move_to(menu.center())?;
-            ui.click(MouseButton::Left)?;
-            wait_for_all(ui, line_count, &["menu: press"])?;
-            type_text(ui, "child", "", "e")?;
-            check_absent(ui, line_count, "closed by")?;
-
-            ui.move_to(SCREEN.center())?;
-            ui.click(MouseButton::Left)?;
-            wait_for_all(
-                ui,
-                line_count,
-                &[
-                    "menu: closed by the compositor",
-                    "child: closed by its parent",
-                ],
-            )?;
-            type_text(ui, "window", "ad", "f")?;
-            check_absent(ui, line_count, "window: press")
+            let parent = menu_below(ui.widget("title")?);
+            open_menu_and_child(ui, parent)?;
+            check_esc_closes_one_level(ui, parent)?;
+            open_menu_and_child(ui, parent)?;
+            check_press_in_parent_closes_no_menu(ui, parent)?;
+            check_press_outside_closes_both_menus(ui)
         })
         .unwrap_or_else(|e| panic!("{e}"));
 }
