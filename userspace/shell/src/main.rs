@@ -9,24 +9,20 @@
 //! each frame that runs a command.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::exit;
-use std::{env, fs, io, mem};
+use std::{env, io, mem};
 
 use egui::{CentralPanel, Key, Label, Panel, RichText, ScrollArea, TextEdit, TextStyle, Ui};
 use egui_muffin::{App, WindowOptions};
-use shell_core::command::Command;
-use shell_core::path::resolve;
-use shell_core::tree::{Entry, tree};
+use shell_core::session::{Line, Session};
 
 /// The output area keeps at most this number of lines. A new line beyond
 /// it removes the oldest line.
 const MAX_OUTPUT_LINES: usize = 1000;
 
 struct Shell {
-    /// `chdir` is a stub, so the shell keeps the current directory itself.
-    /// It is absolute and holds no `.` and no `..`.
-    cwd: PathBuf,
+    session: Session,
     /// This is the text of the text field.
     line: String,
     /// These are the lines of the output area, with the oldest line first.
@@ -34,19 +30,15 @@ struct Shell {
     /// `enter` sets the flag. `run` clears it before each frame, because egui
     /// can call `ui` twice in one frame.
     ran_command: bool,
-    /// The flag is `true` after a `poweroff` command. The machine stops after
-    /// the frame that shows the command.
-    is_powering_off: bool,
 }
 
 impl Shell {
     fn new() -> Self {
         Self {
-            cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+            session: Session::new(env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))),
             line: String::new(),
             output: VecDeque::new(),
             ran_command: false,
-            is_powering_off: false,
         }
     }
 
@@ -55,7 +47,7 @@ impl Shell {
     fn ui(&mut self, ui: &mut Ui) {
         Panel::bottom("input").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.monospace(self.prompt_text());
+                ui.monospace(self.session.prompt());
                 let field = ui.add(
                     TextEdit::singleline(&mut self.line)
                         .font(TextStyle::Monospace)
@@ -82,88 +74,22 @@ impl Shell {
         });
     }
 
-    fn prompt_text(&self) -> String {
-        format!("{}> ", self.cwd.display())
-    }
-
-    /// This function writes `text` as a line of the output area and to stdout.
-    fn print(&mut self, text: &str) {
-        println!("shell: {text}");
-        if self.output.len() == MAX_OUTPUT_LINES {
-            self.output.pop_front();
-        }
-        self.output.push_back(text.to_owned());
-    }
-
     fn enter(&mut self) {
         self.ran_command = true;
-        let line = mem::take(&mut self.line);
-        self.print(&format!("{}{line}", self.prompt_text()));
-        match Command::parse(&line) {
-            Command::Empty => {}
-            Command::Echo(text) => self.print(text),
-            Command::Cd(path) => self.cd(path.unwrap_or("/")),
-            Command::Ls(path) => self.ls(path.unwrap_or(".")),
-            Command::Tree(path) => self.tree(path.unwrap_or(".")),
-            Command::Poweroff => {
-                self.print("powering off");
-                self.is_powering_off = true;
-            }
-            Command::Unknown(name) => self.print(&format!("unknown command: {name}")),
-        }
-    }
-
-    fn cd(&mut self, path: &str) {
-        let target = resolve(&self.cwd, path);
-        match fs::metadata(&target) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return self.print(&format!("cd: {path}: not a directory")),
-            Err(e) => return self.print(&format!("cd: {path}: {e}")),
-        }
-        match env::set_current_dir(&target) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
-            Err(e) => return self.print(&format!("cd: {path}: {e}")),
-        }
-        self.cwd = target;
-    }
-
-    fn ls(&mut self, path: &str) {
-        match list_dir(&resolve(&self.cwd, path)) {
-            Ok(entries) => {
-                for Entry { name, is_dir } in entries {
-                    let suffix = if is_dir { "/" } else { "" };
-                    self.print(&format!("{name}{suffix}"));
-                }
-            }
-            Err(e) => self.print(&format!("ls: {path}: {e}")),
-        }
-    }
-
-    fn tree(&mut self, path: &str) {
-        let root = resolve(&self.cwd, path);
-        if let Err(e) = fs::read_dir(&root) {
-            return self.print(&format!("tree: {path}: {e}"));
-        }
-        for line in tree(&root, &mut |dir| list_dir(dir)) {
-            self.print(&line);
-        }
+        self.session.enter(mem::take(&mut self.line));
+        self.session
+            .run(|| true, |line| print(&mut self.output, &line));
     }
 }
 
-/// Returns the entries of `dir`, sorted by name.
-fn list_dir(dir: &Path) -> io::Result<Vec<Entry>> {
-    let mut entries = fs::read_dir(dir)?
-        .map(|entry| {
-            let entry = entry?;
-            Ok(Entry {
-                name: entry.file_name().to_string_lossy().into_owned(),
-                is_dir: entry.file_type().is_ok_and(|kind| kind.is_dir()),
-            })
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(entries)
+/// This function writes `line` as a line of the output area and to stdout.
+fn print(output: &mut VecDeque<String>, Line { prompt, text }: &Line) {
+    let line = format!("{prompt}{text}");
+    println!("shell: {line}");
+    if output.len() == MAX_OUTPUT_LINES {
+        output.pop_front();
+    }
+    output.push_back(line);
 }
 
 fn run() -> io::Result<()> {
@@ -187,7 +113,7 @@ fn run() -> io::Result<()> {
         if frame == 1 {
             println!("shell: ready");
         }
-        if shell.is_powering_off {
+        if shell.session.is_powering_off() {
             muffin_sys::poweroff();
         }
     }

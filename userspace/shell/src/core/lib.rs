@@ -3,4 +3,5 @@
 
 pub mod command;
 pub mod path;
+pub mod session;
 pub mod tree;

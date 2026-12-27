@@ -16,6 +16,14 @@ rust_test(
     name = "core_test",
     crate = ":core",
     size = "small",
+    deps = [":test_directory"],
+)
+
+rust_library(
+    name = "test_directory",
+    testonly = True,
+    srcs = ["src/test_directory.rs"],
+    edition = "2024",
 )
 
 rust_binary(
