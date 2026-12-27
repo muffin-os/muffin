@@ -143,15 +143,19 @@ impl<'a> Tooltip<'a> {
     }
 }
 
-/// One line of small text on `Role::SurfaceSunken` with an outline. A tooltip
-/// and a key cap have this look.
-pub(crate) struct Caption {
+/// One line of small text on `Role::SurfaceSunken` with an outline, which is the look of a
+/// tooltip and of a key cap. A program shows them with [`Tooltip`] and
+/// [`crate::controls::key_cap`]. This type is for a tooltip whose control is not in egui.
+pub struct Caption {
     text: Arc<Galley>,
-    pub size: Vec2,
+    size: Vec2,
 }
 
 impl Caption {
-    /// The caption cuts a text that is wider than the window.
+    const SIDE_PADDING: Length = Length::Space8;
+
+    /// The caption cuts the end of a text that is wider than the window.
+    #[must_use]
     pub fn new(ctx: &Context, text: &str, height: Length) -> Self {
         Self::with_max_width(ctx, text, height, ctx.content_rect().width())
     }
@@ -175,7 +179,7 @@ impl Caption {
         }
     }
 
-    pub fn paint(self, painter: &Painter, min: Pos2) {
+    pub fn paint(self, painter: &Painter, top_left: Pos2) {
         let ctx = painter.ctx();
         let appearance = style::appearance(ctx);
         painter.rect(
