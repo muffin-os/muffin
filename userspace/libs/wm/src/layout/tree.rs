@@ -1,3 +1,4 @@
+use std::mem;
 use std::num::NonZeroU32;
 
 use super::geometry::{Axis, Direction, Rect};
@@ -49,6 +50,11 @@ pub(super) struct SplitNode {
 struct Parts {
     first: Rect,
     second: Rect,
+}
+
+pub(super) struct PlacedSplit<'a> {
+    split: &'a SplitNode,
+    parts: Parts,
 }
 
 impl Node {
@@ -108,8 +114,7 @@ impl Node {
         }
     }
 
-    /// Adds each split to `splits`. A split comes before the splits inside it.
-    pub(super) fn collect_splits<'a>(
+    pub(super) fn collect_splits_outermost_first<'a>(
         &'a self,
         bounds: Rect,
         gap: u32,
@@ -119,8 +124,12 @@ impl Node {
             let parts = split.divide(bounds, gap);
             let (first, second) = (parts.first, parts.second);
             splits.push(PlacedSplit { split, parts });
-            split.first.collect_splits(first, gap, splits);
-            split.second.collect_splits(second, gap, splits);
+            split
+                .first
+                .collect_splits_outermost_first(first, gap, splits);
+            split
+                .second
+                .collect_splits_outermost_first(second, gap, splits);
         }
     }
 
@@ -142,38 +151,36 @@ impl Node {
         matches!(self, Node::Window(leaf) if *leaf == window)
     }
 
-    fn contains(&self, window: WindowId) -> bool {
+    pub(super) fn contains(&self, window: WindowId) -> bool {
         match self {
             Node::Window(leaf) => *leaf == window,
             Node::Split(split) => split.first.contains(window) || split.second.contains(window),
         }
     }
 
-    /// The first window that a line from the middle of `origin` meets when it
-    /// enters `bounds`, the area of this node, in `direction`. If the line
-    /// meets a gap, the window before the gap is the result.
-    fn first_window_from(
+    fn window_facing_middle_of(
         &self,
-        bounds: Rect,
-        gap: u32,
         origin: Rect,
         direction: Direction,
+        bounds: Rect,
+        gap: u32,
     ) -> WindowId {
         match self {
             Node::Window(window) => *window,
             Node::Split(split) => {
                 let parts = split.divide(bounds, gap);
-                let enters_first = if split.axis == direction.axis() {
+                let axis = split.movement_axis;
+                let is_first_facing = if axis == direction.axis() {
                     direction.is_forward()
                 } else {
-                    origin.middle(split.axis) < parts.second.start(split.axis)
+                    origin.middle(axis) < parts.second.start(axis)
                 };
-                let (node, bounds) = if enters_first {
+                let (node, bounds) = if is_first_facing {
                     (&split.first, parts.first)
                 } else {
                     (&split.second, parts.second)
                 };
-                node.first_window_from(bounds, gap, origin, direction)
+                node.window_facing_middle_of(origin, direction, bounds, gap)
             }
         }
     }
@@ -199,6 +206,101 @@ impl Node {
                 split.second.insert_beside(window, target, half);
             }
         }
+    }
+
+    pub(super) fn remove(&mut self, window: WindowId) {
+        let Node::Split(split) = self else {
+            return;
+        };
+        let survivor = if split.first.is_window(window) {
+            &mut split.second
+        } else if split.second.is_window(window) {
+            &mut split.first
+        } else {
+            split.first.remove(window);
+            split.second.remove(window);
+            return;
+        };
+        let placeholder = Node::Window(window);
+        *self = mem::replace(survivor, placeholder);
+    }
+
+    /// Moves the gap of `target` by `delta` pixels along the axis of the split
+    /// and stops at the edges of the split. Returns the pixels that the gap
+    /// moved, or `None` if `target` is not in the tree.
+    pub(super) fn move_split(
+        &mut self,
+        bounds: Rect,
+        gap: u32,
+        target: Split,
+        delta: i32,
+    ) -> Option<i32> {
+        let Node::Split(split) = self else {
+            return None;
+        };
+        let parts = split.divide(bounds, gap);
+        if split.id() == target {
+            return Some(split.move_gap(&parts, delta));
+        }
+        split
+            .first
+            .move_split(parts.first, gap, target, delta)
+            .or_else(|| split.second.move_split(parts.second, gap, target, delta))
+    }
+
+    pub(super) fn exchange(&mut self, one: WindowId, other: WindowId) {
+        match self {
+            Node::Window(leaf) if *leaf == one => *leaf = other,
+            Node::Window(leaf) if *leaf == other => *leaf = one,
+            Node::Window(_) => {}
+            Node::Split(split) => {
+                split.first.exchange(one, other);
+                split.second.exchange(one, other);
+            }
+        }
+    }
+}
+
+impl PlacedSplit<'_> {
+    pub(super) fn id(&self) -> Split {
+        self.split.id()
+    }
+
+    /// The area in which a press takes the gap: the gap and `border` pixels
+    /// on each side of it. The area stays inside the split.
+    pub(super) fn drag_target(&self, border: u32) -> Rect {
+        let axis = self.split.axis;
+        let before = border.min(self.parts.first.extent(axis));
+        let after = border.min(self.parts.second.extent(axis));
+        self.parts.gap.extended(axis, before, after)
+    }
+
+    pub(super) fn is_beside(&self, window: WindowId, direction: Direction) -> bool {
+        let near = if direction.is_forward() {
+            &self.split.first
+        } else {
+            &self.split.second
+        };
+        self.split.movement_axis == direction.axis() && near.contains(window)
+    }
+
+    pub(super) fn direction_to_sibling(&self, window: WindowId) -> Option<Direction> {
+        if self.split.first.is_window(window) {
+            Some(self.split.movement_axis.forward())
+        } else if self.split.second.is_window(window) {
+            Some(self.split.movement_axis.backward())
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn window_across(&self, origin: Rect, direction: Direction, gap: u32) -> WindowId {
+        let (node, bounds) = if direction.is_forward() {
+            (&self.split.second, self.parts.second)
+        } else {
+            (&self.split.first, self.parts.first)
+        };
+        node.window_facing_middle_of(origin, direction, bounds, gap)
     }
 }
 

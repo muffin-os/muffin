@@ -64,9 +64,8 @@ impl Rect {
         .coordinate(axis)
     }
 
-    /// The coordinate at half of the side along `axis`.
     pub(super) fn middle(self, axis: Axis) -> u32 {
-        self.start(axis) + self.extent(axis) / 2
+        self.start(axis).saturating_add(self.extent(axis) / 2)
     }
 
     pub(super) fn slice(self, axis: Axis, offset: u32, length: u32) -> Rect {
@@ -173,13 +172,5 @@ impl DirectionExt for Direction {
 
     fn is_forward(&self) -> bool {
         matches!(self, Direction::Right | Direction::Down)
-    }
-
-    /// The direction to the right or to the bottom.
-    pub(super) fn forward(axis: Axis) -> Direction {
-        match axis {
-            Axis::Horizontal => Direction::Right,
-            Axis::Vertical => Direction::Down,
-        }
     }
 }

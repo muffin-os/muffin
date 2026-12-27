@@ -143,6 +143,102 @@ fn splits_keep_their_proportion_in_a_new_work_area() {
 }
 
 #[test]
+fn sibling_takes_the_space_of_a_closed_window() {
+    let mut layout = dwindle(&[A, B, C, D]);
+
+    assert_eq!(layout.remove(D), Ok(C));
+    assert_eq!(bounds(&layout), bounds(&dwindle(&[A, B, C])));
+    assert_eq!(layout.remove(B), Ok(C));
+    assert_eq!(bounds(&layout), bounds(&dwindle(&[A, C])));
+    assert_eq!(layout.remove(A), Ok(C));
+    assert_eq!(bounds(&layout), bounds(&dwindle(&[C])));
+    assert_eq!(layout.remove(A), Err(LayoutError::UnknownWindow(A)));
+}
+
+#[test]
+fn layout_keeps_its_only_window() {
+    for tiling in [TilingLayout::Dwindle, TilingLayout::Column] {
+        let mut layout = layout_with(tiling, GEOMETRY, &[A]);
+
+        assert_eq!(layout.remove(A), Err(LayoutError::OnlyWindow(A)));
+
+        assert_eq!(bounds(&layout), [rect(4, 32, 1272, 764)]);
+    }
+}
+
+#[test]
+fn group_takes_the_space_of_a_closed_window() {
+    let mut layout = dwindle(&[A, B, C, D]);
+
+    assert_eq!(layout.remove(A), Ok(B));
+
+    assert_eq!(
+        bounds(&layout),
+        [
+            rect(4, 32, 1272, 380),
+            rect(4, 416, 634, 380),
+            rect(642, 416, 634, 380)
+        ]
+    );
+    assert_covers_work_area_one_time(&layout);
+}
+
+#[test]
+fn neighbor_is_next_to_the_middle_of_the_window() {
+    let layout = dwindle(&[A, B, C, D]);
+
+    let neighbors = |window| {
+        [
+            Direction::Left,
+            Direction::Right,
+            Direction::Up,
+            Direction::Down,
+        ]
+        .map(|direction| layout.neighbor(window, direction).unwrap())
+    };
+
+    assert_eq!(neighbors(A), [None, Some(B), None, None]);
+    assert_eq!(neighbors(B), [Some(A), None, None, Some(C)]);
+    assert_eq!(neighbors(C), [Some(A), Some(D), Some(B), None]);
+    assert_eq!(neighbors(D), [Some(C), None, Some(B), None]);
+    assert_eq!(
+        layout.neighbor(WindowId(9), Direction::Left),
+        Err(LayoutError::UnknownWindow(WindowId(9)))
+    );
+}
+
+#[test]
+fn middle_on_the_first_pixel_after_the_gap_selects_the_window_after_the_gap() {
+    let mut layout = dwindle(&[A, B, C]);
+    layout.set_geometry(Geometry {
+        work_area: rect(0, 0, 200, 102),
+        gap: 1,
+    });
+    let [a, b, c] = [A, B, C].map(|window| layout.tile(window).unwrap().bounds);
+    let first_row_after_the_gap = b.y + b.height + 1;
+    assert_eq!(c.y, first_row_after_the_gap);
+    assert_eq!(a.y + a.height / 2, first_row_after_the_gap);
+
+    assert_eq!(layout.neighbor(A, Direction::Right), Ok(Some(C)));
+    assert_eq!(layout.remove(A), Ok(C));
+}
+
+#[test]
+fn exchange_changes_only_the_two_windows() {
+    let mut layout = dwindle(&[A, B, C, D]);
+
+    layout.exchange(A, D).unwrap();
+
+    let windows: Vec<_> = layout.tiles().iter().map(|tile| tile.window).collect();
+    assert_eq!(windows, [D, B, C, A]);
+    assert_eq!(bounds(&layout), bounds(&dwindle(&[A, B, C, D])));
+    assert_eq!(
+        layout.exchange(A, WindowId(9)),
+        Err(LayoutError::UnknownWindow(WindowId(9)))
+    );
+}
+
+#[test]
 fn split_never_fails_in_a_small_work_area() {
     for width in 0..24 {
         for height in 0..24 {
