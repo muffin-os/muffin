@@ -51,12 +51,10 @@ fn setting(index: usize) -> Id {
     Id::unique(("setting", index))
 }
 
-/// One of the controls of [`NoteContents::Rows`].
 fn note_row(index: usize) -> Id {
     Id::unique(("note row", index))
 }
 
-/// The contents of the note.
 #[derive(Clone, Copy)]
 enum NoteContents {
     /// A form with the controls of [`Notes::show_note`].
@@ -118,6 +116,7 @@ impl Default for Notes {
             has_status_line: true,
             has_settings: true,
             has_dialog: false,
+            note: NoteContents::Form,
             has_editor: true,
             should_open_editor: false,
             has_disabled_control: false,
@@ -181,7 +180,7 @@ impl Notes {
             NoteContents::Rows(_) => Content::form(Self::show_rows).scrolled(),
         };
         let mut frame =
-            AppFrame::new(self.menus(), content).title("Shopping list", self.is_unsaved);
+            AppFrame::new(self.menus(), content).title("Shopping list", self.has_unsaved_changes);
         if self.has_toolbar {
             frame = frame.toolbar(Self::show_toolbar);
         }
@@ -293,6 +292,17 @@ impl Notes {
             SidebarOutcome::ItemOpened
         } else {
             SidebarOutcome::Stays
+        }
+    }
+
+    fn show_rows(&mut self, ui: &mut Ui) {
+        self.content = Some(ui.max_rect());
+        let NoteContents::Rows(row_count) = self.note else {
+            return;
+        };
+        for index in 0..row_count {
+            let (_, rect) = ui.allocate_space(vec2(80.0, 28.0));
+            Control::new(note_row(index), rect).act_on_release(ui);
         }
     }
 
@@ -1464,6 +1474,36 @@ fn given_window_without_toolbar_when_sidebar_item_used_then_sidebar_shown() {
     assert!(window.notes.areas.sidebar.is_none() && window.notes.areas.content.is_some());
     assert_eq!(window.focused(), Some(editor()));
     assert_eq!(window.notes.started_commands, Vec::<String>::new());
+}
+
+#[test]
+fn given_scrolled_content_when_other_content_opens_then_its_first_visible_control_has_the_focus() {
+    for row_count in [3, 12] {
+        let notes = Notes {
+            note: NoteContents::Rows { count: 40 },
+            ..Notes::default()
+        };
+        let mut window = Window::with_notes(NARROW, notes);
+        window.focus(note_row(0));
+        window.tap_keys("Shift+Tab");
+        for _ in 0..40 {
+            window.tap_keys("Tab");
+        }
+        let is_view_scrolled_down = window.notes.areas.content.unwrap().top() < -400.0;
+        assert!(is_view_scrolled_down);
+
+        window.click(SIDEBAR_BUTTON);
+        assert_eq!(window.focused(), Some(places()));
+        window.notes.note = NoteContents::Rows { count: row_count };
+        window.tap_keys("Enter");
+        let view = window.area_below_menu_row();
+        let is_visible = |index: &usize| {
+            let row = window.ctx.read_response(note_row(*index)).unwrap();
+            view.intersect(row.interact_rect).is_positive()
+        };
+        let first = (0..row_count).find(is_visible).unwrap();
+        assert_eq!(window.focused(), Some(note_row(first)), "{row_count}");
+    }
 }
 
 #[test]

@@ -551,6 +551,9 @@ struct FrameState {
     shown: Option<Shown>,
     /// The control that has the focus when no menu and no dialog is open.
     last_focus: Option<Id>,
+    /// The areas changed in the last pass, which egui discarded. The next pass moves the
+    /// focus if it is necessary, and it needs the value of `last_focus` from before.
+    waits_for_next_pass: bool,
     /// The last control that was gone, so that the frame searched for a different one.
     /// The frame does not keep the title of the command search here.
     hidden_focus: Option<Id>,
@@ -565,13 +568,16 @@ impl FrameState {
         self.focus.begin_frame(ctx);
         self.sidebar.begin_frame(ctx);
         let request: Option<GoBackRequest> = ctx.data_mut(|data| data.remove_temp(Id::NULL));
+        // The application can remove its settings while the user sees them.
+        let are_shown_settings_removed =
+            self.view == View::Page(Page::Settings) && settings.disabled_reason().is_some();
+        if request.is_some() || are_shown_settings_removed {
+            self.go_back_to_document();
+        }
+        let request: Option<GoBackRequest> = ctx.data_mut(|data| data.remove_temp(Id::NULL));
         if request.is_some() {
             self.view = View::Document;
         }
-    }
-
-    const fn go_back_to_document(&mut self) {
-        self.view = View::Document;
     }
 
     fn sidebar_command(&self, ctx: &Context) -> SidebarCommandState {
@@ -629,8 +635,17 @@ impl FrameState {
     /// document takes the place of a page, the cases 2, 3, and 4 apply. Call this function
     /// after all areas of the frame.
     fn keep_focus(&mut self, ui: &Ui, shown: Shown, new_area: Rect, space: Rect) {
+        let ctx = ui.ctx();
+        let is_changed = self.shown.is_some_and(|last| last != shown);
+        if is_changed && ctx.will_discard() {
+            // The controls do not always have their final places in this pass. For example,
+            // the user opens a different document from the sidebar of a narrow window. The
+            // scroll view of the content then still has the offset of the old document, and
+            // the first control can be outside the view.
+            self.waits_for_next_pass = true;
+            return;
+        }
         let last_shown = self.shown.replace(shown);
-        let is_changed = last_shown.is_some_and(|last| last != shown);
         let last_page = last_shown.map_or(Page::Document, |last| last.page);
         if last_page != shown.page {
             self.needs_page_focus = shown.page != Page::Document;
@@ -638,7 +653,6 @@ impl FrameState {
                 self.document_focus = None;
             }
         }
-        let ctx = ui.ctx();
         let widget_of =
             |control: Id| ctx.viewport(|viewport| viewport.this_pass.widgets.get(control).copied());
         let focused = ctx
