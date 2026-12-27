@@ -15,7 +15,7 @@ A slider sets a value in a range, for example the volume.
 | Thumb | The thumb is 12 px wide and 20 px high. It has a 1 px outline. |
 | Smallest width | 96 px |
 | Height of the control | The control is 20 px high. It is in a row that is 28 px high. |
-| Value text | When the slider shows this text, the text is 14 px and is at the right. The gap is 8 px. |
+| Value text | When the slider shows this text, the text is 14 px and is at the right. The gap between the right end of the slider and the text is 8 px. |
 
 ## Colors
 
