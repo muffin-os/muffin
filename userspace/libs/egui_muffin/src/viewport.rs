@@ -7,9 +7,9 @@ use compositor_protocol::seat::{
 use egui::viewport::ViewportIdPair;
 use egui::{Pos2, RawInput, Rect, ViewportInfo};
 
-use crate::input::frame_end;
+use crate::MAX_TEXTURE_SIDE;
+use crate::pending::{FrameEvents, PendingInput};
 use crate::surface::Surface;
-use crate::{InputMapper, MAX_TEXTURE_SIDE};
 
 #[derive(Default)]
 pub(crate) struct ViewportInput {
@@ -51,7 +51,7 @@ impl ViewportInput {
             SeatEvent::Key(key) if key.change == KeyChange::Canceled && !has_open_menu => {
                 self.pending.cancel_key(key);
             }
-            event => self.mapper.map(event, &mut self.pending),
+            event => self.pending.map(event),
         }
     }
 
@@ -60,11 +60,11 @@ impl ViewportInput {
     }
 
     pub(crate) fn push_type_ahead(&mut self, keys: Vec<egui::Event>) {
-        self.pending.extend(keys);
+        self.pending.push_mapped(keys);
     }
 
     pub(crate) fn into_pending(self) -> Vec<egui::Event> {
-        self.pending
+        self.pending.into_events()
     }
 
     pub(crate) fn end_focus_kept_below_menu(&mut self) {
@@ -73,10 +73,8 @@ impl ViewportInput {
         }
     }
 
-    /// This function adapts the events that no frame got to a new place of the surface, as
-    /// [`PendingInput::move_surface`] tells.
-    pub(crate) fn move_surface(&mut self, old: Pos2, new: Pos2) {
-        self.pending.move_surface(old, new);
+    pub(crate) fn move_surface(&mut self, old_origin: Pos2, new_origin: Pos2) {
+        self.pending.move_surface(old_origin, new_origin);
     }
 
     fn set_focus(&mut self, focus: Focus) {
@@ -98,8 +96,12 @@ impl ViewportInput {
         surface: &mut Surface,
         since_start: Duration,
     ) -> io::Result<RawInput> {
-        let end = frame_end(&self.pending);
-        for event in &mut self.pending[..end] {
+        let current_rect = surface.rect();
+        let FrameEvents {
+            mut events,
+            screen_origin,
+        } = self.pending.take_frame(current_rect.screen_origin());
+        for event in &mut events {
             match event {
                 egui::Event::WindowFocused(has_focus) => self.frame_has_focus = *has_focus,
                 egui::Event::Paste(text) => *text = surface.clipboard()?,
@@ -139,9 +141,8 @@ impl ViewportInput {
             parent: Some(ids.parent),
             // No DPI value reaches userspace.
             native_pixels_per_point: Some(1.0),
-            focused: Some(self.has_focus),
-            // This is the place on the screen, in display pixels.
-            inner_rect: Some(egui::Rect::from_min_size(rect.to_screen(Pos2::ZERO), size)),
+            focused: Some(self.frame_has_focus),
+            inner_rect: Some(rect_on_screen),
             ..ViewportInfo::default()
         };
         Ok(RawInput {

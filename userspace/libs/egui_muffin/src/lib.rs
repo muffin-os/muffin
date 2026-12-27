@@ -33,11 +33,11 @@ mod layer_app;
 mod mesh;
 #[cfg(target_os = "muffin")]
 mod painter;
+#[cfg(any(target_os = "muffin", test))]
+mod pending;
 #[cfg(target_os = "muffin")]
 mod popup;
 #[cfg(any(target_os = "muffin", test))]
-mod shell_view;
-#[cfg(target_os = "muffin")]
 mod shell_view;
 #[cfg(target_os = "muffin")]
 mod surface;

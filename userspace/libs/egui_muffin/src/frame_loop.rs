@@ -8,6 +8,7 @@ use compositor_protocol::seat::{ConfigChangedEvent, InputSerial, SeatEvent};
 use compositor_protocol::window::WindowEvent;
 use egui::viewport::ViewportIdPair;
 use egui::{Context, FullOutput, OutputCommand, RawInput, Ui, ViewportId};
+use gfx::backend::virtio::VirtioQueue;
 use kernel_abi::PollFd;
 
 use crate::cursor::{cursor_shape, take_progress_request};
@@ -242,10 +243,16 @@ impl<O: AsRef<Surface> + AsMut<Surface>> FrameLoop<O> {
         let mut events = mem::take(&mut self.event_buffer);
         surface.receive_events_and_answer_pings(&mut events)?;
         let has_events = !events.is_empty();
-        let mut configured = None;
+        let mut last_configure = None;
+        let mut origin = surface.rect().screen_origin();
         for event in events.drain(..) {
             match event {
-                Event::Window(WindowEvent::Configure(event)) => configured = Some(event),
+                Event::Window(WindowEvent::Configure(event)) => {
+                    let new_origin = WindowRect::from(event).screen_origin();
+                    self.input.move_surface(origin, new_origin);
+                    origin = new_origin;
+                    last_configure = Some(event);
+                }
                 Event::Seat(SeatEvent::ConfigChanged(ConfigChangedEvent {})) => {
                     self.is_config_changed = true;
                 }

@@ -4,6 +4,7 @@ use compositor_protocol::seat::{
     FocusEvent, KeyChange, KeyEvent, PointerButtonEvent, PointerMotionEvent, PointerWheelEvent,
     SeatEvent,
 };
+use compositor_protocol::window::{ConfigureEvent, ScreenRect};
 use egui::{
     Event as EguiEvent, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, TouchPhase, Vec2,
 };
@@ -147,6 +148,13 @@ impl InputMapper {
                 out.push(EguiEvent::PointerGone);
             }
             SeatEvent::ConfigChanged(_) => {}
+        }
+    }
+
+    #[cfg(any(target_os = "muffin", test))]
+    pub(crate) fn move_pointer(&mut self, offset: Vec2) {
+        if let Some(position) = &mut self.position {
+            *position += offset;
         }
     }
 
@@ -611,7 +619,8 @@ mod tests {
     fn each_character_of_a_us_keyboard_gives_the_key_at_its_position() {
         for code in (0..=57).map(KeyCode) {
             if let Some(unshifted) = key(code, PRESSED).unmodified_character {
-                assert_eq!(key_of(unshifted), key_at(code), "{unshifted:?}");
+                let key = key_with_character(unshifted);
+                assert_eq!(key, physical_key(code), "{unshifted:?}");
             }
         }
     }
@@ -650,7 +659,7 @@ mod tests {
     fn modifiers_change_again_after_the_window_lost_the_focus() {
         let mut mapper = InputMapper::new();
         let shift_down = SeatEvent::Key(KeyEvent {
-            modifiers: shift,
+            modifiers: SHIFT,
             ..key(KeyCode::LEFT_SHIFT, PRESSED)
         });
         let changed = [EguiEvent::ModifiersChanged(Modifiers::SHIFT)];
@@ -928,7 +937,7 @@ mod tests {
     #[test]
     fn a_paste_is_in_a_later_frame_than_the_copy_and_than_enter() {
         let enter = SeatEvent::Key(key(KeyCode::ENTER, PRESSED));
-        let frames = frames([with_ctrl(KEY_C), enter, with_ctrl(KEY_V)]);
+        let frames = frames_of([press_with_ctrl(KEY_C), enter, press_with_ctrl(KEY_V)]);
         let frame_of = |event| {
             frames
                 .iter()
@@ -947,10 +956,9 @@ mod tests {
         let mut value = 50;
         let mut has_window_focus = false;
         let right = SeatEvent::Key(key(KeyCode::RIGHT, PRESSED));
-        // The slider asks for the egui focus in the first frame and has it in the
-        // next frames.
-        let first_frame = frames([focus(true)]);
-        for events in first_frame.into_iter().chain(frames([right, focus(false)])) {
+        let frame_that_focuses_the_slider = frames_of([focus(true)]);
+        let frames = frames_of([right, focus(false)]);
+        for events in frame_that_focuses_the_slider.into_iter().chain(frames) {
             for event in &events {
                 if let EguiEvent::WindowFocused(has_focus) = event {
                     has_window_focus = *has_focus;

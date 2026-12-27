@@ -183,11 +183,7 @@ pub struct DestroyRequest {}
 pub struct DestroyResponse {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfigureEvent {
-    /// The screen column of the left edge of the content, in pixels. A client can use
-    /// the position, for example to report where a part of the content is, or to adapt
-    /// a pointer motion that arrived before this event. A press or a release that
-    /// arrived before this event is for the control at the old place.
+pub struct ScreenRect {
     pub x: u32,
     pub y: u32,
     pub width: u32,

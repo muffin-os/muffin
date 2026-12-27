@@ -57,7 +57,7 @@ The frame flow is as follows:
 | `//tests:shell` | QEMU | The egui shell runs commands that the test types, shows the output and powers off with `poweroff`. The test also takes a VNC screenshot. |
 | `//userspace/libs/gfx:test`, `//userspace/libs/gfx:doc_test` | host | It checks the dword layout of each virgl command. |
 | `//kernel/abi:test` | host | It checks the `IoctlRequest::ALL` round trip, which includes `GpuRelease`. |
-| `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends), the `progress` cursor, the keys that a closed menu gives to its parent, and the mesh conversions. |
+| `//userspace/libs/egui_muffin:test` | host | It checks the mapping of the seat events (with the clipboard keys and the frame ends), the pointer events that wait while the surface moves, the `progress` cursor, the keys that a closed menu gives to its parent, and the mesh conversions. |
 | `//userspace/shell:core_test` | host | It checks the shell command parser, the path resolution and `tree`. |
 | `//tests/support:test` | host | It checks the CRC-32 of the VNC PNG encoder. |
 | `//tests/ui/compositor_scene:compositor_scene` | QEMU | It shows two windows side by side. After a client ends and after a client destroys its window, it checks each pixel of the screen, except the pixel below the pointer and the title bars. |
@@ -239,11 +239,12 @@ The files in `userspace/libs/egui_muffin/src` are as follows:
 - `mesh.rs` has the vertex layout, the RGBA to `0xAARRGGBB` conversion and the clip rectangle to scissor conversion.
 - `painter.rs` has `Painter` with `MAX_TEXTURE_SIDE = 2048`. For each frame, it uploads the texture deltas. For each surface, it packs all meshes into one vertex buffer and one `u32` index buffer, and it records one `submit` with one `draw_indexed` for each mesh. After the last surface, it drains `TexturesDelta::free`, and the drop releases the GPU resources. `set_target` selects a new window texture and keeps the egui textures.
 - `app.rs` has `App`, and `layer_app.rs` has `LayerApp`.
+- `pending.rs` has `PendingInput`, the input events of a surface that no frame got. It has the rules for a surface that moves while they wait.
 - `viewport.rs` has `ViewportInput`. It sets the focus state of egui from `Focus` and builds the `RawInput` of one surface.
 - `textures.rs` collects the texture changes of all passes of a frame, in the sequence of the passes.
 - `shell_view.rs` has `ShellView`, the state of the windows and the workspaces that the UI code of a layer surface reads.
 - `popup.rs` has `Popup` and the list of the open popups of an app. `type_ahead.rs` selects the keys that a closed menu gives to its parent.
-- `frame_loop.rs` has the loop of the two apps. When no input of an earlier wait remains, `next_frame` waits until `repaint_at` or the next event and obeys the last `Configure`. The wait includes the events of the popups. Then `next_frame` runs the UI. After that, it tessellates, draws and presents the surface and each popup.
+- `frame_loop.rs` has the loop of the two apps. When no input of an earlier wait remains, `next_frame` waits until `repaint_at` or the next event and obeys the last `Configure`. When a `Configure` moves the window or the layer surface, the loop adapts the waiting motions of the pointer after the last waiting press or release to the new place. The events up to that press or release keep their positions, and their frames get the old place. Thus a press reaches the control that the user pressed. The loop does not adapt the positions of a popup. The wait includes the events of the popups. Then `next_frame` runs the UI. After that, it tessellates, draws and presents the surface and each popup.
 
 #### Frame end before a key, a mouse button, and the loss of the focus
 
