@@ -11,18 +11,6 @@
 //!     View::Shared => show_shared_files(ui),
 //! }
 //! ```
-//!
-//! # The keyboard
-//!
-//! The strip is one stop for `Tab`: the selected tab, or the first enabled tab
-//! if the selected tab is disabled. The arrow keys move the focus along the
-//! strip and select the tab that gets it. The close buttons and the `more` icon
-//! are a part of this sequence, so the user can also reach them. `Space`
-//! activates them.
-//!
-//! `Ctrl`+`Tab` selects the next enabled tab in the sequence of the program, also
-//! if the tab is hidden. After the last tab, it selects the first one. The focus
-//! does not have to be on the strip.
 
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -383,13 +371,13 @@ impl<'a, T: PartialEq + Clone + Hash + Debug> TabStrip<'a, T> {
         }
 
         let mut state = StripState {
-            pass,
-            members: controls.members(),
-            focus,
-            selected_index: index,
-            selected: Some(strip.tab_id(index)),
+            pass: ctx.cumulative_pass_nr(),
+            controls: controls.ids_and_states(),
+            window_focus,
+            selected_index,
+            selected_tab_id: selected_tab.id,
         };
-        if let Some(target) = state.focus_target(&last, |id| strip.is_tab(id)) {
+        if let Some(target) = state.focus_target(previous.as_ref(), &strip) {
             ctx.memory_mut(|memory| memory.request_focus(target));
             state.window_focus = Some(target);
         }
@@ -441,34 +429,43 @@ struct StripState {
     controls: Vec<(Id, State)>,
     window_focus: Option<Id>,
     selected_index: usize,
-    /// The control of the selected tab.
-    selected: Option<Id>,
+    selected_tab_id: Id,
 }
 
 impl StripState {
-    /// The control that gets the focus in this frame, if the focus must move. It is
-    /// the stop for `Tab`. The focus moves only if it is on the strip, and only in
-    /// these cases: the control with the focus is gone or disabled, a tab with the
-    /// focus is not the selected one, or the selected tab changed. `is_tab` tells
-    /// if a control is a tab of the strip.
-    ///
-    /// After a choice in the menu, the selected tab has no control in this frame,
-    /// because it was hidden. Thus the `more` icon keeps the focus.
-    fn focus_target(&self, last: &Self, is_tab: impl Fn(Id) -> bool) -> Option<Id> {
-        let focus = self.focus?;
-        let is_member = |id: &Id| self.members.contains(id);
-        // The selected tab is not a member if it is disabled or if it has no
-        // control in this frame.
-        let selected = self.selected.filter(is_member);
-        let is_lost = last.members.contains(&focus) && !is_member(&focus);
-        let is_selection_new = last.selected.is_some() && last.selected != self.selected;
-        let follows = is_member(&focus)
-            && selected.is_some_and(|selected| selected != focus)
-            && (is_tab(focus) || is_selection_new);
-        if is_lost || follows {
-            selected.or(self.members.first().copied())
-        } else {
-            None
+    fn of_previous_pass(ctx: &Context, strip: Id) -> Option<Self> {
+        ctx.data(|data| data.get_temp::<Self>(strip))
+            .filter(|state| state.pass + 1 == ctx.cumulative_pass_nr())
+    }
+
+    fn enabled_control_ids(&self) -> impl Iterator<Item = Id> {
+        self.controls
+            .iter()
+            .filter(|(_, state)| *state != State::Disabled)
+            .map(|&(id, _)| id)
+    }
+
+    fn is_enabled(&self, control: Id) -> bool {
+        self.enabled_control_ids().any(|id| id == control)
+    }
+
+    fn is_selected_tab_waiting_for_control(&self) -> bool {
+        self.controls
+            .iter()
+            .all(|&(id, _)| id != self.selected_tab_id)
+    }
+
+    fn focus_target<T>(&self, previous: Option<&Self>, strip: &Strip<'_, T>) -> Option<Id> {
+        let focus = self.window_focus?;
+        let is_selected_tab_enabled = self.is_enabled(self.selected_tab_id);
+        if !self.is_enabled(focus) {
+            let was_on_strip = previous.is_some_and(|previous| previous.is_enabled(focus));
+            let tab_stop = if is_selected_tab_enabled {
+                Some(self.selected_tab_id)
+            } else {
+                self.enabled_control_ids().next()
+            };
+            return tab_stop.filter(|_| was_on_strip);
         }
         if focus == self.selected_tab_id || !is_selected_tab_enabled {
             return None;
@@ -612,10 +609,7 @@ impl<'a, T: Hash + Debug> Strip<'a, T> {
     }
 }
 
-    fn more_id(&self) -> Id {
-        self.id.with("more")
-    }
-
+impl<T> Strip<'_, T> {
     fn is_tab(&self, control: Id) -> bool {
         self.tabs.iter().any(|tab| tab.id == control)
     }
@@ -711,35 +705,8 @@ impl<'a, T: Hash + Debug> Strip<'a, T> {
                 };
                 scale.fits(first_tabs_width + selected_width, area_width)
             })
-            .collect();
-
-        let more = layout.overflow.as_ref().map(|overflow| {
-            let icon = Control::new(self.id.with("more"), overflow.icon)
-                .in_group(group, false)
-                .act_on_press(ui);
-            Tooltip::new(MORE_TOOLTIP).show(ui, &icon.response);
-            let menu = menu_below(ui, &icon, "hidden-tabs", || {
-                let commands = overflow.hidden.iter().map(|&index| {
-                    let tab = &self.tabs[index];
-                    let command = Command::new(tab_name(index), tab.label).view();
-                    match tab.disabled_reason {
-                        Some(reason) => command.disabled(reason).into(),
-                        None => command.into(),
-                    }
-                });
-                commands.collect()
-            });
-            let chosen = menu.selected_command().and_then(|command| {
-                let mut hidden = overflow.hidden.iter().copied();
-                hidden.find(|&index| tab_name(index) == command.as_str())
-            });
-            MoreControls {
-                icon,
-                is_menu_open: menu.is_open(),
-                chosen,
-            }
-        });
-        Controls { tabs, more }
+            .last()
+            .unwrap_or(0)
     }
 
     fn add_controls(&self, ui: &Ui, layout: &Layout) -> Controls {
@@ -2190,6 +2157,22 @@ mod tests {
             (window.selected, window.labels_from_left()),
             ('F', "ABCF".into())
         );
+        assert_eq!(window.focused_control(), "tab F");
+    }
+
+    #[test]
+    fn given_focus_on_a_close_button_when_hidden_tab_chosen_in_the_menu_then_focus_follows() {
+        let mut tabs = one_letter_tabs(6);
+        tabs[0] = tabs[0].closable();
+        let mut window = Window::narrow(tabs, 'A');
+        window.use_popups();
+        window.key(Key::Tab);
+        window.key(Key::ArrowRight);
+        assert_eq!(window.focused_control(), "close A");
+
+        window.click(window.more_icon().center());
+        window.click_menu_item(1);
+        assert_eq!(window.selected, 'F');
         assert_eq!(window.focused_control(), "tab F");
     }
 
