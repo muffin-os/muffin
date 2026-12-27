@@ -53,6 +53,7 @@ impl Widget {
 
 #[derive(Debug, Clone, PartialEq)]
 struct State {
+    has_window_focus: bool,
     clicks: u32,
     checked: bool,
     slider: i32,
@@ -64,6 +65,9 @@ struct State {
 
 impl State {
     fn report_changes(&self, before: &State) {
+        if self.has_window_focus != before.has_window_focus {
+            println!("egui-demo: window_focus={}", self.has_window_focus);
+        }
         if self.clicks != before.clicks {
             println!("egui-demo: clicks={}", self.clicks);
         }
@@ -93,6 +97,7 @@ struct Demo {
 
 impl Demo {
     fn ui(&mut self, ui: &mut Ui) {
+        self.state.has_window_focus = ui.input(|input| input.focused);
         CentralPanel::default().show(ui, |ui| {
             ui.heading("egui on Muffin OS");
             ui.label("Click the button, type into the field, scroll the list.");
@@ -152,6 +157,7 @@ fn run() -> io::Result<()> {
     println!("egui-demo: window {window}");
     let mut demo = Demo {
         state: State {
+            has_window_focus: false,
             clicks: 0,
             checked: false,
             slider: 50,

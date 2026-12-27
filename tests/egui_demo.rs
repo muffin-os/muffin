@@ -3,7 +3,8 @@
 //! It clicks the button and the checkbox, and turns the wheel over the scroll
 //! area. Then it types into the text field and presses Esc. Esc reaches egui,
 //! which removes the focus from the text field. Then the host captures the screen through VNC
-//! and ends the run with a QMP `quit`.
+//! and ends the run with a QMP `quit`. The compositor sends all this input to
+//! the window of the demo, which has the focus because it is the only window.
 //!
 //! The serial lines of the demo show that each input reaches the widget.
 //! The test writes the screen as `egui-demo.png` into the undeclared test
@@ -228,6 +229,12 @@ fn egui_demo() {
     assert!(
         !transcript.iter().any(|line| line.contains("FAIL")),
         "a line contains FAIL"
+    );
+    assert!(
+        transcript
+            .iter()
+            .any(|line| line.contains("egui-demo: window_focus=true")),
+        "the window got no focus"
     );
     let mut lines = transcript.iter();
     for marker in [
