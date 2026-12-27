@@ -18,6 +18,8 @@
 //! }
 //! ```
 
+mod arc;
+
 pub mod app;
 pub mod audit;
 pub mod controls;
