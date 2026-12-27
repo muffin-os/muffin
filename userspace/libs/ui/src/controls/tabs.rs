@@ -334,25 +334,17 @@ impl<'a, T: PartialEq + Clone + Hash + Debug> TabStrip<'a, T> {
             };
         }
 
-        let pass = ctx.cumulative_pass_nr();
-        // A strip that was not in the last pass starts again.
-        let last = ctx
-            .data_mut(|data| data.remove_temp::<StripState>(id))
-            .filter(|state| state.pass + 1 == pass)
-            .unwrap_or_default();
-        let strip = Strip {
-            tabs: self.tabs,
-            id,
-            rect,
-            widths: self.tabs.iter().map(|tab| tab.width(ctx)).collect(),
-            more_width: height.min(rect.width()),
-        };
-
-        let known = self.tabs.iter().position(|tab| tab.value == *selected);
-        let index = known.unwrap_or_else(|| strip.replacement(last.selected_index));
-        let index = (0..take_next_tab_presses(ui)).fold(index, |index, _| strip.next(index));
-        // While an overlay has the keyboard, the host keeps the focus of the window.
-        let focus = if has_keyboard(ui) {
+        let strip = Strip::new(ui, id, rect, self.tabs);
+        let previous = StripState::of_previous_pass(ctx, id);
+        let known_index = self.tabs.iter().position(|tab| tab.value == *selected);
+        let mut selected_index = known_index.unwrap_or_else(|| {
+            let removed_index = previous.as_ref().map_or(0, |state| state.selected_index);
+            strip.replacement_for_removed(removed_index)
+        });
+        for _ in 0..take_ctrl_tab_press_count(ui) {
+            selected_index = strip.next_enabled(selected_index);
+        }
+        let window_focus = if has_keyboard(ui) {
             ctx.memory(|memory| memory.focused())
         } else {
             // An open overlay has the focus. When the overlay closes, it gives the focus
@@ -485,9 +477,14 @@ impl StripState {
 struct Strip<'a, T> {
     id: Id,
     rect: Rect,
-    /// The width of each tab, if there is space for it.
-    widths: Vec<f32>,
-    more_width: f32,
+    tabs: Vec<StripTab<'a, T>>,
+    appearance: Arc<Appearance>,
+}
+
+struct StripTab<'a, T> {
+    tab: &'a Tab<'a, T>,
+    id: Id,
+    natural_width: f32,
 }
 
 #[derive(Debug)]
@@ -634,32 +631,13 @@ impl<T> Strip<'_, T> {
             .unwrap_or(index)
     }
 
-    /// The first tabs that fit are visible, and also the selected tab. The places
-    /// of the first tabs do not depend on the selected tab. Thus a tab does not
-    /// move away from the cursor when the user presses it.
-    fn layout(&self, selected: usize) -> Layout {
-        let count = self.tabs.len();
-        let all_width: f32 = self.widths.iter().sum();
-        let has_more = count > 1 && all_width > self.rect.width();
-        let more = has_more.then(|| self.rect.with_min_x(self.rect.right() - self.more_width));
-        let end = more.map_or(self.rect.right(), |more| more.left());
-        let first_count = if has_more {
-            let mut width = 0.0;
-            (1..count)
-                .take_while(|&first_count| {
-                    width += self.widths[first_count - 1];
-                    let selected_width = if selected < first_count {
-                        0.0
-                    } else {
-                        self.widths[selected]
-                    };
-                    width + selected_width <= end - self.rect.left()
-                })
-                .last()
-                .unwrap_or(0)
-        } else {
-            count
-        };
+    fn layout(&self, selected_index: usize) -> Layout {
+        let tab_count = self.tabs.len();
+        let all_width: f32 = self.tabs.iter().map(|tab| tab.natural_width).sum();
+        let all_fit = self.appearance.scale().fits(all_width, self.rect.width());
+        let more_icon =
+            (tab_count > 1 && !all_fit).then(|| icon_button_target(&self.appearance, self.rect));
+        let tab_area = more_icon.map_or(self.rect, |icon| self.rect.with_max_x(icon.left()));
 
         // The selected tab comes after the first tabs that fit. Thus a first tab does
         // not move away from the cursor when the user presses it.
@@ -2174,6 +2152,46 @@ mod tests {
         window.click_menu_item(1);
         assert_eq!(window.selected, 'F');
         assert_eq!(window.focused_control(), "tab F");
+    }
+
+    #[test]
+    fn given_strip_as_wide_as_its_tabs_when_drawn_then_no_tab_is_hidden() {
+        let words = ["Bin", "Music", "Pictures", "Archive", "Projects"];
+        for &scale in Scale::ALL {
+            for start in 0..words.len() {
+                for count in 2..=6 {
+                    let mut tabs: Vec<TestTab> = ('A'..='G')
+                        .zip(words.iter().cycle().skip(start))
+                        .take(count + 1)
+                        .map(|(value, &word)| Tab::new(value, word))
+                        .collect();
+                    let last = tabs[count - 1].value;
+                    let window_with = |tabs: &[TestTab], pixels: f32| {
+                        let width = pixels / scale.factor();
+                        Window::with(context_with_scale(scale), tabs.to_vec(), 'A', width)
+                    };
+                    let right = window_with(&tabs, 4000.0).tab(last).right();
+                    let pixels = (right * scale.factor()).round();
+                    let case = format!("{count} tabs in {pixels} px at {scale:?}");
+
+                    let more_width = (MORE_ICON_WIDTH * scale.factor()).round();
+                    let window_with_hidden_tab = window_with(&tabs, pixels + more_width);
+                    let last_id = window_with_hidden_tab.tab_id(last);
+                    assert!(
+                        window_with_hidden_tab.has_control(last_id),
+                        "{case} and the icon"
+                    );
+                    tabs.pop();
+                    let has_more_icon =
+                        |window: Window| window.has_control(more_icon_id(window.strip_id));
+                    assert!(!has_more_icon(window_with(&tabs, pixels)), "{case}");
+                    assert!(
+                        has_more_icon(window_with(&tabs, pixels - 1.0)),
+                        "less than {case}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
