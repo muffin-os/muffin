@@ -1,8 +1,18 @@
-use muffin_theme::{Length, Role};
-use shell_common::{BAR, NOTIFICATION, NOTIFICATION_COUNT, ONE, TWO, command};
+use muffin_theme::{Focus, Length, Role};
+use shell_common::{
+    BAR, NOTIFICATION, NOTIFICATION_COUNT_STATUS_KEY, OBSERVER, ONE, TWO, command_id,
+};
 use shell_steps::{
-    BAR, NOTIFICATION, ONE, SCREEN, TWO, after, check_absent, color, focus_line, key, length,
-    only_window, place_line, shortcut, wait_for_all, wait_for_clients,
+    WorkspaceCell, bar_key, focus_the_bar, move_focus_with_esc, only_window_content,
+    open_the_second_window, wait_for_first_window_and_layers, wait_for_focus_state, window_key,
+};
+use test_look::check_shot;
+use test_support::ui::{DEFAULT_SCREEN, MouseButton, UiRun, UiSession};
+use test_support::{check_eq, host_env};
+use wm_steps::{
+    TEXT_FREE_EDGE, any_client, any_surface_line, any_widget_line, closed_line, focus_line,
+    focus_moves, key_and_wait, light, move_above, shortcut, shortcut_and_wait, surface_line,
+    text_line, window_fill,
 };
 
 const TWO_NEW: &str = "shell-two-new";
@@ -54,17 +64,8 @@ fn snapshot_without_fill(workspaces: &str, Window { title, program }: Window) ->
 fn open_two_windows(ui: &mut UiSession) -> Result<(), String> {
     wait_for_first_window_and_layers(ui, &[BAR, NOTIFICATION])?;
     ui.wait_for_lines(0, &[snapshot_line("1*[shell-one]", FIRST)])?;
-    let [lost, got] = focus_moves(ONE, TWO);
-    key_and_wait(
-        ui,
-        window_key::START_SECOND_PROGRAM,
-        &[
-            focus_line(TWO, true),
-            format!("{TWO}: widget"),
-            two_windows.clone(),
-        ],
-    )?;
-    Ok(())
+    open_the_second_window(ui)?;
+    ui.wait_for_lines(0, &[snapshot_line("1*[shell-one,shell-two]", SECOND)])
 }
 
 fn a_new_title_is_in_the_snapshot(ui: &mut UiSession) -> Result<(), String> {
@@ -117,10 +118,11 @@ fn move_the_second_window_to_workspace_two(ui: &mut UiSession) -> Result<(), Str
         ui,
         &["shift", "2"],
         &[
-            on_first("1*[shell-one+] 2[shell-two]"),
-            focus_line(ONE, true),
-            place_line(ONE, only_window()),
-            format!("{BAR}: widget cell-2"),
+            snapshot_line("1*[shell-one+] 2[shell-two]", FIRST_AFTER_WHEEL_TURN),
+            lost,
+            got,
+            surface_line(ONE, only_window_content()),
+            any_widget_line(BAR, WorkspaceCell::Second.name()),
         ],
     )?;
     check_only_window_and_cells(
@@ -139,35 +141,15 @@ fn a_press_on_a_cell_shows_its_workspace_before_the_release(
     ui.act_and_wait(
         |ui| ui.press(MouseButton::Left),
         &[
-            snapshot("1[shell-one+] 2*[shell-two]", TWO, TWO, ""),
-            focus_line(TWO, true),
+            snapshot_line("1[shell-one+] 2*[shell-two]", SECOND),
+            lost,
+            got,
         ],
     )?;
     ui.release(MouseButton::Left)?;
     // The cursor must not cover the cell in the screenshot.
-    ui.move_to(only_window().center())?;
-    check_screen(ui, "shell-state-after-command", (2, 1), Role::Accent)
-}
-
-fn focus_bar(ui: &mut UiSession) -> Result<(), String> {
-    shortcut(ui, &["b"], &[focus_line(BAR, true)])?;
-    Ok(())
-}
-
-fn on_first(workspaces: &str) -> String {
-    snapshot(workspaces, &format!("{ONE}+"), ONE, "")
-}
-
-/// The command `GoToWorkspace` leaves the keyboard at the bar. `FocusWindow` gives it to the
-/// window.
-fn send_commands_from_the_bar(ui: &mut UiSession) -> Result<(), String> {
-    focus_bar(ui)?;
-    let line_count = key(ui, "1", &[on_first("1*[shell-one+] 2[shell-two]")])?;
-    let second = snapshot("1[shell-one+] 2*[shell-two]", TWO, TWO, "");
-    key(ui, "2", std::slice::from_ref(&second))?;
-    check_absent(ui, line_count, ": focus=")?;
-
-    key(
+    ui.move_to(only_window_content().center())?;
+    check_only_window_and_cells(
         ui,
         "shell-state-after-command",
         Focus::Focused,
@@ -195,8 +177,9 @@ fn focus_window_gives_the_keyboard_to_the_window(ui: &mut UiSession) -> Result<(
             got,
         ],
     )?;
-    focus_bar(ui)?;
-    key(
+    focus_the_bar(ui, ONE)?;
+    let [lost, got] = focus_moves(BAR, TWO);
+    key_and_wait(
         ui,
         bar_key::FOCUS_WINDOW_ON_HIDDEN_WORKSPACE,
         &[
@@ -208,42 +191,38 @@ fn focus_window_gives_the_keyboard_to_the_window(ui: &mut UiSession) -> Result<(
     Ok(())
 }
 
-/// A command of the bar shows the first window, which covers the full screen. The second
-/// window, which had the focus before, does not get the keyboard between the two. The bar does
-/// not get the keyboard again when the full screen ends.
-fn show_a_full_screen_window_from_the_bar(ui: &mut UiSession) -> Result<(), String> {
-    shortcut(ui, &["1"], &[focus_line(ONE, true)])?;
-    key(ui, "f8", &[place_line(ONE, SCREEN)])?;
-    shortcut(ui, &["2"], &[focus_line(TWO, true)])?;
-    for command in ["1", "f2"] {
-        focus_bar(ui)?;
-        let shown = [focus_line(BAR, false), focus_line(ONE, true)];
-        let line_count = key(ui, command, &shown)?;
-        // The line of the shortcut must be the first one after the command.
-        shortcut(ui, &["2"], &[focus_line(TWO, true)])?;
-        let marker = focus_line(TWO, true);
-        let lines = &ui.transcript()[line_count..];
-        let focus_count = lines.iter().filter(|line| line.contains(&marker)).count();
-        if focus_count != 1 {
-            return Err(format!("{command}: {focus_count} lines with {marker:?}"));
-        }
+fn no_other_window_gets_the_keyboard_on_the_way_to_a_full_screen(
+    ui: &mut UiSession,
+) -> Result<(), String> {
+    shortcut_and_wait(ui, &["1"], &focus_moves(TWO, ONE))?;
+    key_and_wait(
+        ui,
+        window_key::TOGGLE_FULL_SCREEN,
+        &[surface_line(ONE, DEFAULT_SCREEN)],
+    )?;
+    shortcut_and_wait(ui, &["2"], &focus_moves(ONE, TWO))?;
+    for key in [
+        bar_key::GO_TO_FIRST_WORKSPACE,
+        bar_key::FOCUS_WINDOW_ON_HIDDEN_WORKSPACE,
+    ] {
+        focus_the_bar(ui, TWO)?;
+        let line_index = key_and_wait(ui, key, &focus_moves(BAR, ONE))?;
+        // If the second window got the focus before this shortcut, it has two focus lines.
+        shortcut_and_wait(ui, &["2"], &focus_moves(ONE, TWO))?;
+        let got_focus = ui.values_after(line_index, &focus_line(TWO, true));
+        check_eq(
+            &format!("{key}: count of the times that {TWO} got the focus"),
+            got_focus.len(),
+            1,
+        )?;
     }
-    // `GoToWorkspace` does not end the activation of the bar, but the full screen does.
-    focus_bar(ui)?;
-    key(ui, "1", &[focus_line(BAR, false), focus_line(ONE, true)])?;
-    key(ui, "f8", &[place_line(ONE, only_window())])?;
-    key(ui, "x", &[format!("{ONE}: text=x")])?;
-    shortcut(ui, &["2"], &[focus_line(TWO, true)])?;
     Ok(())
 }
 
-/// The second window never got a key or a press. The window that its command opens gets the
-/// focus, because the event has the input of the user.
-fn start_a_command_and_close_windows(ui: &mut UiSession) -> Result<(), String> {
-    focus_bar(ui)?;
-    let sent = "shell-bar: sent the commands without an effect".to_owned();
-    let line_count = key(ui, "f4", &[sent])?;
-    key(
+fn the_full_screen_ends_the_activation_of_the_bar(ui: &mut UiSession) -> Result<(), String> {
+    focus_the_bar(ui, TWO)?;
+    key_and_wait(ui, bar_key::GO_TO_FIRST_WORKSPACE, &focus_moves(BAR, ONE))?;
+    key_and_wait(
         ui,
         window_key::TOGGLE_FULL_SCREEN,
         &[surface_line(ONE, only_window_content())],
@@ -274,15 +253,11 @@ fn a_command_opens_a_window_with_the_focus_and_a_wrong_command_does_nothing(
         ui,
         bar_key::RUN_NEW_WINDOW_COMMAND,
         &[
-            format!("{TWO}: command new-window"),
-            focus_line(TWO_NEW, true),
-            format!("{TWO_NEW}: widget"),
-            snapshot(
-                "1[shell-one+] 2*[shell-two,shell-two-new]",
-                TWO_NEW,
-                TWO,
-                "",
-            ),
+            command_line(TWO, command_id::NEW_WINDOW),
+            lost,
+            got,
+            any_surface_line(TWO_NEW),
+            snapshot_line("1[shell-one+] 2*[shell-two,shell-two-new]", SECOND_NEW),
         ],
     )?;
     for id in [command_id::DISABLED_EXPORT, command_id::UNKNOWN] {
@@ -291,32 +266,74 @@ fn a_command_opens_a_window_with_the_focus_and_a_wrong_command_does_nothing(
     ui.check_no_line(line_index, any_client::CLOSED_LINE)
 }
 
-/// The notification sets the value, and the observer and the bar read it. The value goes
-/// away with the program.
-fn change_a_status_value(ui: &mut UiSession) -> Result<(), String> {
-    let changed = |value: &str| {
-        [
-            format!("shell-observer: status notifications.count={value}"),
-            format!("{BAR}: count={value}"),
-        ]
-    };
-    // The notification is hidden and gives the keyboard back, so the bar keeps it.
-    focus_bar(ui)?;
-    let line_count = key(ui, "f6", &changed("Some(\"1\")"))?;
-    check_absent(ui, line_count, &focus_line(BAR, false))?;
-    key(ui, "esc", &[focus_line(BAR, false)])?;
-
-    // The notification is visible now. It takes the keyboard and gives it back to the bar.
-    focus_bar(ui)?;
-    let line_count = key(ui, "f6", &changed("Some(\"2\")"))?;
-    wait_for_all(
+fn a_window_draws_its_new_size_without_an_input(ui: &mut UiSession) -> Result<(), String> {
+    focus_the_bar(ui, TWO_NEW)?;
+    let line_index = key_and_wait(
         ui,
-        line_count,
-        &[focus_line(BAR, false), focus_line(BAR, true)],
+        bar_key::CLOSE_VISIBLE_WINDOW_WITHOUT_FOCUS,
+        &[
+            closed_line(TWO),
+            snapshot_line("1[shell-one+] 2*[shell-two-new]", SECOND_NEW),
+            surface_line(TWO_NEW, only_window_content()),
+        ],
     )?;
-    check_absent(ui, line_count, &focus_line(TWO_NEW, true))?;
-    key(ui, "f7", &changed("None"))?;
-    Ok(())
+    check_only_window_and_cells(
+        ui,
+        "shell-state-new-size",
+        Focus::Unfocused,
+        WorkspaceCell::Second,
+    )?;
+    ui.check_no_line(line_index, any_client::FOCUS_LINE)?;
+    move_focus_with_esc(ui, BAR, TWO_NEW)
+}
+
+fn close_window_reaches_a_hidden_workspace(ui: &mut UiSession) -> Result<(), String> {
+    focus_the_bar(ui, TWO_NEW)?;
+    key_and_wait(
+        ui,
+        bar_key::CLOSE_WINDOW_ON_HIDDEN_WORKSPACE,
+        &[
+            closed_line(ONE),
+            snapshot_line("2*[shell-two-new]", SECOND_NEW),
+        ],
+    )?;
+    move_focus_with_esc(ui, BAR, TWO_NEW)
+}
+
+fn notification_count_lines(count: Option<&str>) -> [String; 2] {
+    [
+        format!("{OBSERVER}: status {NOTIFICATION_COUNT_STATUS_KEY}={count:?}"),
+        format!("{BAR}: count={count:?}"),
+    ]
+}
+
+fn a_hidden_notification_leaves_the_keyboard_at_the_bar(ui: &mut UiSession) -> Result<(), String> {
+    focus_the_bar(ui, TWO_NEW)?;
+    let line_index = key_and_wait(
+        ui,
+        bar_key::ADD_NOTIFICATION,
+        &notification_count_lines(Some("1")),
+    )?;
+    ui.check_no_line(line_index, &focus_line(BAR, false))?;
+    move_focus_with_esc(ui, BAR, TWO_NEW)
+}
+
+fn a_visible_notification_gives_the_keyboard_back_to_the_bar(
+    ui: &mut UiSession,
+) -> Result<(), String> {
+    focus_the_bar(ui, TWO_NEW)?;
+    let line_index = key_and_wait(
+        ui,
+        bar_key::ADD_NOTIFICATION,
+        &notification_count_lines(Some("2")),
+    )?;
+    let got_and_lost = [
+        focus_line(NOTIFICATION, true),
+        focus_line(NOTIFICATION, false),
+    ];
+    ui.wait_for_lines(line_index, &got_and_lost)?;
+    wait_for_focus_state(ui, BAR, true)?;
+    ui.check_no_line(line_index, &focus_line(TWO_NEW, true))
 }
 
 fn the_status_value_goes_away_with_its_program(ui: &mut UiSession) -> Result<(), String> {
