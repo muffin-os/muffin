@@ -9,11 +9,8 @@ use raw_client::RawWindow;
 use test_guest::exit_on_error;
 
 fn run() -> io::Result<()> {
-    let window = ColorWindow::show("lower", scene_colors::lower(), |width, height| Rect {
-        x: width / 8,
-        y: height / 8,
-        width: width / 2,
-        height: height / 2,
+    let mut window = ColorWindow::show("lower", scene_colors::lower(), |width, height| {
+        (width / 2, height / 2)
     })?;
     let status = Command::new("/bin/scene-upper").spawn()?.wait()?;
     let key_presses = KeyPresses::listen()?;

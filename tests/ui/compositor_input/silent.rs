@@ -6,17 +6,18 @@ use std::process::{Command, exit};
 use std::{io, thread};
 
 use compositor_protocol::connect;
-use compositor_protocol::window::{NewWindowRequest, WindowRequest, call};
+use compositor_protocol::window::{OpenWindowRequest, WindowRequest, call};
 
 fn run() -> io::Result<()> {
     let stream = connect()?;
     call(
         &stream,
-        WindowRequest::NewWindow(NewWindowRequest {
-            x: 0,
-            y: 0,
-            width: 1,
-            height: 1,
+        WindowRequest::OpenWindow(OpenWindowRequest {
+            title: "silent".to_owned(),
+            app_id: "input-silent".to_owned(),
+            icon: "window".to_owned(),
+            preferred_width: 1,
+            preferred_height: 1,
         }),
     )?;
     Command::new("/bin/input-second").spawn()?;

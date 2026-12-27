@@ -15,14 +15,10 @@
 //! `Configure`, `NewBuffer`, `Damage`, `Finish` and `Destroy` are also for a layer surface and for
 //! a popup.
 //!
-//! A new client uses `OpenWindow`. The request `NewWindow` is for a client
-//! that decides the place of its window itself. It gives a window with its first
-//! buffer, and no `Configure` follows it.
-//!
-//! After `WindowResponse::NewBuffer` and `WindowResponse::NewWindow`, the
-//! compositor sends one descriptor of the buffer with `SCM_RIGHTS`, attached to
-//! the one byte that follows the response. A client takes it with `recvmsg` on
-//! that byte; a plain read of the byte closes the descriptor.
+//! After [`WindowResponse::NewBuffer`], the compositor sends one descriptor of the
+//! buffer with `SCM_RIGHTS`, attached to the one byte that follows the response. A
+//! client takes it with `recvmsg` on that byte; a plain read of the byte closes the
+//! descriptor.
 //!
 //! A buffer has `height` rows of `width` pixels with no padding between rows.
 //! Each pixel is one `u32` in `0xAARRGGBB` form.
@@ -133,24 +129,6 @@ pub struct NewBufferResponse {
     pub height: u32,
 }
 
-/// Asks for a window with exactly this place and with its first buffer. The
-/// window is above all older windows and replaces the surface that the client has.
-/// It is on the screen after the first `Finish` that follows a `Damage`.
-///
-/// A new client uses [`OpenWindowRequest`].
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewWindowRequest {
-    /// The screen column of the left edge of the window, in pixels.
-    pub x: u32,
-    /// The screen row of the top edge of the window, in pixels.
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewWindowResponse {}
-
 /// Answers the [`PingEvent`] with the same `serial`.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PongRequest {
@@ -250,7 +228,6 @@ pub enum WindowRequest {
     SetCommands(SetCommandsRequest),
     Pong(PongRequest),
     NewBuffer(NewBufferRequest),
-    NewWindow(NewWindowRequest),
     Damage(DamageRequest),
     Finish(FinishRequest),
     Destroy(DestroyRequest),
@@ -264,7 +241,6 @@ pub enum WindowResponse {
     SetCommands(SetCommandsResponse),
     Pong(PongResponse),
     NewBuffer(NewBufferResponse),
-    NewWindow(NewWindowResponse),
     Damage(DamageResponse),
     Finish(FinishResponse),
     Destroy(DestroyResponse),

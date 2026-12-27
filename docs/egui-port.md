@@ -353,7 +353,6 @@ The compositor decides the size and the position of each window that a client op
 - A client sends `OpenWindow` with its preferred size. The compositor answers and then sends `Configure` with the size and the screen position.
 - The client asks for a buffer of the new size with `NewBuffer`. It draws only into its last buffer. The old buffer stays on the screen until the first `Finish` with damage of the new one.
 - The compositor can send `Configure` at any time. `App` then draws its next frame in the new size.
-- With the older request `NewWindow`, the client decides the position and the size itself, and no `Configure` follows. Only clients of tests use this request.
 
 The compositor also sends `Ping` to the client of a window. The first `Ping` comes immediately after the window opens, and each later one comes one second after the last answer. The client of a layer surface or of a popup gets no `Ping`. A window whose client does not answer for 2 seconds gets the flag `no answer`, and the compositor prints a line.
 

@@ -237,8 +237,8 @@ mod tests {
     use crate::layer::{HiddenEvent, ShowRequest, ShowResponse};
     use crate::seat::{FocusEvent, GetClipboardResponse, KeyChange, KeyEvent, MAX_CLIPBOARD_BYTES};
     use crate::window::{
-        DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse, NewWindowRequest,
-        NewWindowResponse,
+        DamageRequest, DisplayInfoRequest, DisplayInfoResponse, FinishRequest, FinishResponse,
+        ScreenRect,
     };
 
     #[test]
@@ -291,8 +291,8 @@ mod tests {
     }
 
     #[test]
-    fn given_new_window_request_when_written_and_read_then_equal() {
-        let request = Request::Window(WindowRequest::NewWindow(NewWindowRequest {
+    fn given_damage_request_when_written_and_read_then_equal() {
+        let request = Request::Window(WindowRequest::Damage(DamageRequest {
             x: 160,
             y: 120,
             width: 256,
@@ -307,8 +307,8 @@ mod tests {
     }
 
     #[test]
-    fn given_new_window_response_when_written_and_read_then_equal() {
-        let response = Response::Window(WindowResponse::NewWindow(NewWindowResponse {}));
+    fn given_finish_response_when_written_and_read_then_equal() {
+        let response = Response::Window(WindowResponse::Finish(FinishResponse {}));
         let mut bytes = Vec::new();
         write_message(&mut bytes, &response).unwrap();
 

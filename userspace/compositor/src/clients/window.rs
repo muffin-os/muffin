@@ -6,9 +6,9 @@ use compositor_layers::placement;
 use compositor_protocol::window::{
     ConfigureEvent, DamageResponse, DestroyRequest, DestroyResponse, DisplayInfoRequest,
     DisplayInfoResponse, FinishRequest, FinishResponse, NewBufferRequest, NewBufferResponse,
-    NewWindowRequest, NewWindowResponse, OpenWindowRequest, OpenWindowResponse, PingEvent,
-    PongRequest, PongResponse, SetCommandsRequest, SetCommandsResponse, SetTitleRequest,
-    SetTitleResponse, WindowCommand, WindowEvent, WindowRequest, WindowResponse,
+    OpenWindowRequest, OpenWindowResponse, PingEvent, PongRequest, PongResponse,
+    SetCommandsRequest, SetCommandsResponse, SetTitleRequest, SetTitleResponse, WindowCommand,
+    WindowEvent, WindowRequest, WindowResponse,
 };
 use compositor_protocol::{Response, shell};
 use compositor_scene::Screen;
@@ -20,7 +20,6 @@ use super::opened_surface::OpenedSurface;
 use super::surface::{ClientSurface, FadeStep, FinishedBuffer, Visibility};
 use super::{ClientId, Clients};
 
-/// This is the data that the client gives about its window.
 #[derive(Default)]
 struct WindowData {
     title: String,
@@ -67,33 +66,26 @@ impl WindowData {
 
 pub struct Window {
     data: WindowData,
-    /// The window prefers this width and height. This is `None` when the client
-    /// decided the place of its window itself.
-    preferred_size: Option<(u32, u32)>,
+    /// The window prefers this width and height.
+    preferred_size: (u32, u32),
     surface: ClientSurface,
     heartbeat: Heartbeat,
 }
 
 impl Window {
-    /// This function opens a window in the center of the work area.
+    /// This function opens a window in the center of the work area. The window is above
+    /// all older windows and has no buffer.
     fn open_centered(
         data: WindowData,
         preferred_size: (u32, u32),
         work_area: Rect,
         screen: &mut Screen,
     ) -> Self {
-        Self {
-            preferred_size: Some(preferred_size),
-            ..Self::open_at(data, placement::center(work_area, preferred_size), screen)
-        }
-    }
-
-    /// The new window is above all older windows. It has no buffer.
-    fn open_at(data: WindowData, rect: Rect, screen: &mut Screen) -> Self {
+        let rect = placement::center(work_area, preferred_size);
         println!("compositor: new window {}x{}", rect.width, rect.height);
         Self {
             data,
-            preferred_size: None,
+            preferred_size,
             surface: ClientSurface::new(rect, Layer::Window, Appearance::Opaque, screen),
             heartbeat: Heartbeat::new(Instant::now()),
         }
@@ -119,7 +111,7 @@ impl Window {
         work_area: Rect,
         stack: &mut SurfaceStack<T>,
     ) -> Option<ConfigureEvent> {
-        let rect = placement::center(work_area, self.preferred_size?);
+        let rect = placement::center(work_area, self.preferred_size);
         self.surface.set_rect(rect, stack)
     }
 
@@ -236,24 +228,6 @@ pub fn answer(
                 width: texture.width(),
                 height: texture.height(),
             })
-        }
-        WindowRequest::NewWindow(NewWindowRequest {
-            x,
-            y,
-            width,
-            height,
-        }) => {
-            let rect = Rect {
-                x,
-                y,
-                width,
-                height,
-            };
-            change = Some(close_old(top_level, screen, is_probing)?);
-            let mut window = Window::open_at(WindowData::default(), rect, screen);
-            fd = Some(window.surface.add_buffer(screen)?.fd());
-            *top_level = Some(TopLevel::Window(window));
-            WindowResponse::NewWindow(NewWindowResponse {})
         }
         WindowRequest::Damage(request) => {
             let top_level = top_level.as_mut().ok_or_else(no_surface)?;
