@@ -177,23 +177,40 @@ fn frame_number_at_enter(ui: &mut UiSession) -> Result<u64, String> {
         .map_err(|e| format!("frame number {number:?}: {e}"))
 }
 
+fn check_idle_terminal_draws_no_frame(ui: &mut UiSession) -> Result<(), String> {
+    ui.sleep(MAX_TIME_TO_DRAW_KEY)?;
+    let first = frame_number_at_enter(ui)?;
+    ui.sleep(SHORT_IDLE_TIME)?;
+    let after_short_wait = frame_number_at_enter(ui)?;
+    ui.sleep(LONG_IDLE_TIME)?;
+    let after_long_wait = frame_number_at_enter(ui)?;
+    // Each `Enter` causes the same number of frames.
+    check_eq(
+        "frames during a long wait",
+        after_long_wait - after_short_wait,
+        after_short_wait - first,
+    )
+}
+
+fn park_pointer_in_neighbor(ui: &mut UiSession) -> Result<(), String> {
+    // The neighbor is alone on the screen until the terminal opens. It can print its new
+    // place later than the terminal prints its first lines.
+    ui.wait_until("the neighbor is beside the terminal", |ui| {
+        ui.widgets(["neighbor-area", "shell-frame"])
+            .is_ok_and(|[neighbor, terminal]| neighbor.x_end() <= terminal.x)
+    })?;
+    let neighbor = ui.widget("neighbor-area")?;
+    ui.move_to(neighbor.center())
+}
+
+fn move_focus_to_terminal(ui: &mut UiSession) -> Result<(), String> {
+    ui.chord(&["meta_l", "right"])
+}
+
 fn use_terminal(ui: &mut UiSession) -> Result<(), String> {
     ui.wait_for("shell: ready")?;
     ui.wait_for("compositor: window \"/\" app=shell icon=terminal")?;
-    // The window of the terminal has the focus. The pointer must not cover a part.
-    let neighbor = ui.widget("neighbor-area")?;
-    ui.move_to(neighbor.center())?;
-    enter(ui, "ls", "shell: lost+found/")?;
-    act_and_wait(ui, &["compositor: window \"/bin\" app=shell"], |ui| {
-        ui.type_text("cd /bin")?;
-        ui.key("ret")
-    })?;
-    enter(ui, "ls", "shell: terminal-neighbor")?;
-    check_look(ui, "terminal-light", look)?;
-    enter(ui, "cd /", "shell: /bin> cd /")?;
-    copy_output(ui, look)?;
-    check_idle(ui)?;
-    open_menus(ui)?;
+    park_pointer_in_neighbor(ui)?;
 
     let light = Look::built_in(Base::Light);
     run_command(ui, "ls", "shell: lost+found/")?;

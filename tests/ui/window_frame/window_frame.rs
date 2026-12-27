@@ -203,8 +203,10 @@ fn move_to_title(ui: &mut UiSession, window: &str) -> Result<(), String> {
 
 fn check_looks(ui: &mut UiSession) -> Result<(), String> {
     for window in [HOME, NOTE] {
-        let content = part(ui, window, "content")?;
-        expect("place of the client", ui.widget(window)?, content)?;
+        // The first window gets a new place when the second one opens. It can print this place
+        // after the lines of the second window.
+        let content = FrameParts::of(ui, window)?.content;
+        ui.wait_for_lines(0, &[WidgetLine::of_surface(window, content).to_string()])?;
     }
     let windows = [(HOME, Focus::Unfocused), (NOTE, Focus::Focused)];
     check_frames(ui, "window-frame-light", &light(), &windows)?;
